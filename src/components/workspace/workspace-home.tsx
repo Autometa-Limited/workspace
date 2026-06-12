@@ -9,6 +9,7 @@ import { createPage, createDatabase } from "@/lib/actions/workspace";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
 import { RenderStoredIcon } from "./render-stored-icon";
+import { Display, SectionLabel } from "./typography";
 
 interface PageNode {
   id: string;
@@ -190,14 +191,11 @@ export function WorkspaceHome({
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground">
             Workspace
           </p>
-          <h1
-            className="mt-4 text-4xl font-bold leading-[1.05] tracking-tight sm:text-5xl"
-            style={{ fontFamily: "var(--font-heading)" }}
-          >
+          <Display className="mt-4">
             Your all-in-one
             <br />
             workspace.
-          </h1>
+          </Display>
           <p
             className="mt-4 text-lg text-muted-foreground"
             style={{ fontFamily: "var(--font-body)" }}
@@ -249,9 +247,9 @@ export function WorkspaceHome({
       {/* Teamspaces */}
       {teamspaces.length > 0 && (
         <div className="mt-12">
-          <h2 className="mb-4 text-sm font-bold uppercase tracking-wide text-muted-foreground">
-            Teamspaces
-          </h2>
+          <div className="mb-4">
+            <SectionLabel>Teamspaces</SectionLabel>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {teamspaces.map((ts) => (
               <div
@@ -296,11 +294,10 @@ function Section({
 }) {
   return (
     <div className="mb-10">
-      <h2 className="mb-4 flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-muted-foreground">
+      <div className="mb-4 flex items-center gap-2">
         {icon}
-        {title}
-        <ArrowRight className="h-3.5 w-3.5 opacity-0" />
-      </h2>
+        <SectionLabel>{title}</SectionLabel>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{children}</div>
     </div>
   );
