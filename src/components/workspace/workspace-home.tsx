@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { createPage, createDatabase } from "@/lib/actions/workspace";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
+import { RenderStoredIcon } from "./render-stored-icon";
 
 interface PageNode {
   id: string;
@@ -29,38 +30,90 @@ interface TeamspaceNode {
   icon: string | null;
 }
 
-// A light, hand-drawn-style workspace doodle. Uses currentColor only, so it
-// inherits the active theme (no hardcoded colors).
+// A hand-drawn-style workspace scene — layered pages, a database, a check seal
+// and a little plant. currentColor + theme tokens only, so it adapts to any
+// theme (no hardcoded colors).
 function WorkspaceDoodle() {
   return (
     <svg
-      viewBox="0 0 240 200"
+      viewBox="0 0 280 230"
       fill="none"
-      className="h-44 w-56 text-foreground/80"
+      className="h-52 w-64 shrink-0 text-foreground"
       aria-hidden
     >
+      {/* dashed orbit */}
+      <path
+        d="M40 150C10 120 30 60 100 56s150-6 150 60-110 78-170 44"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        className="opacity-20"
+        strokeDasharray="2 9"
+        strokeLinecap="round"
+      />
+
       <g
         stroke="currentColor"
-        strokeWidth="2"
+        strokeWidth="2.25"
         strokeLinecap="round"
         strokeLinejoin="round"
       >
         {/* back page */}
-        <rect x="46" y="40" width="96" height="120" rx="8" className="opacity-40" />
+        <rect
+          x="120"
+          y="44"
+          width="92"
+          height="120"
+          rx="10"
+          className="opacity-25"
+        />
         {/* mid page */}
-        <rect x="66" y="28" width="96" height="120" rx="8" className="opacity-70" />
-        {/* front page */}
-        <rect x="86" y="16" width="100" height="124" rx="8" fill="hsl(var(--background))" />
-        <line x1="100" y1="44" x2="160" y2="44" />
-        <line x1="100" y1="62" x2="172" y2="62" className="opacity-70" />
-        <line x1="100" y1="80" x2="150" y2="80" className="opacity-70" />
-        {/* little database stack */}
-        <ellipse cx="62" cy="170" rx="26" ry="8" className="text-primary" />
-        <path d="M36 170v14c0 4.4 11.6 8 26 8s26-3.6 26-8v-14" className="text-primary" />
-        {/* sparkle */}
-        <path d="M196 30l3 9 9 3-9 3-3 9-3-9-9-3 9-3 3-9z" className="text-primary" />
-        {/* swoosh */}
-        <path d="M24 96c-10 16-8 30 6 36" className="opacity-50" strokeDasharray="3 7" />
+        <rect
+          x="104"
+          y="54"
+          width="92"
+          height="120"
+          rx="10"
+          fill="hsl(var(--muted))"
+          className="opacity-70"
+        />
+        {/* front page with folded corner */}
+        <path
+          d="M88 70a10 10 0 0 1 10-10h62l24 24v90a10 10 0 0 1-10 10H98a10 10 0 0 1-10-10V70z"
+          fill="hsl(var(--card))"
+        />
+        <path d="M160 60v14a10 10 0 0 0 10 10h14" />
+        <line x1="104" y1="100" x2="168" y2="100" />
+        <line x1="104" y1="118" x2="176" y2="118" className="opacity-60" />
+        <line x1="104" y1="136" x2="148" y2="136" className="opacity-60" />
+
+        {/* database cylinder */}
+        <g className="text-primary" stroke="currentColor">
+          <ellipse cx="58" cy="150" rx="30" ry="10" fill="hsl(var(--primary)/0.12)" />
+          <path d="M28 150v26c0 5.5 13.4 10 30 10s30-4.5 30-10v-26" />
+          <path d="M28 163c0 5.5 13.4 10 30 10s30-4.5 30-10" className="opacity-70" />
+        </g>
+
+        {/* check seal badge */}
+        <g className="text-primary" stroke="currentColor">
+          <path
+            d="M214 36l7 5 8-3 3 8 8 4-3 8 3 8-8 4-3 8-8-3-7 5-7-5-8 3-3-8-8-4 3-8-3-8 8-4 3-8 8 3 7-5z"
+            fill="hsl(var(--primary)/0.12)"
+            strokeWidth="2"
+          />
+          <path d="M204 60l6 6 12-13" strokeWidth="2.5" />
+        </g>
+
+        {/* little plant */}
+        <g className="text-primary" stroke="currentColor">
+          <path d="M232 196v-26" />
+          <path d="M232 178c-9 0-15-6-15-15 9 0 15 6 15 15z" fill="hsl(var(--primary)/0.12)" />
+          <path d="M232 184c9 0 15-6 15-15-9 0-15 6-15 15z" fill="hsl(var(--primary)/0.12)" />
+          <path d="M222 196h20" />
+        </g>
+
+        {/* sparkles */}
+        <path d="M86 40l2.5 7 7 2.5-7 2.5-2.5 7-2.5-7-7-2.5 7-2.5 2.5-7z" className="text-primary" strokeWidth="1.75" />
+        <path d="M150 200l2 5.5 5.5 2-5.5 2-2 5.5-2-5.5-5.5-2 5.5-2 2-5.5z" className="opacity-50" strokeWidth="1.5" />
       </g>
     </svg>
   );
@@ -79,7 +132,7 @@ function Card({
     >
       <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted text-muted-foreground group-hover:bg-background">
         {page.icon ? (
-          <span className="text-lg leading-none">{page.icon}</span>
+          <RenderStoredIcon value={page.icon} size={18} />
         ) : isDb ? (
           <Database className="h-4 w-4" />
         ) : (
@@ -207,7 +260,7 @@ export function WorkspaceHome({
               >
                 <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
                   {ts.icon ? (
-                    <span className="text-lg leading-none">{ts.icon}</span>
+                    <RenderStoredIcon value={ts.icon} size={18} />
                   ) : (
                     <FolderOpen className="h-4 w-4" />
                   )}

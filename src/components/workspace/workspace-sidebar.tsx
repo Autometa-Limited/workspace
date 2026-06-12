@@ -31,6 +31,7 @@ import {
   createDatabase,
 } from "@/lib/actions/workspace";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
+import { RenderStoredIcon } from "./render-stored-icon";
 
 interface PageNode {
   id: string;
@@ -112,7 +113,7 @@ export function WorkspaceSidebar({
       href={href(p)}
       className="flex items-center gap-2 rounded px-2 py-1 hover:bg-muted"
     >
-      {pageIcon(p.page_type)}
+      {p.icon ? <RenderStoredIcon value={p.icon} size={16} /> : pageIcon(p.page_type)}
       <span className="truncate">{p.title || "Untitled"}</span>
     </Link>
   );

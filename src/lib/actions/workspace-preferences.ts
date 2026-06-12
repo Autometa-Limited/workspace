@@ -28,12 +28,17 @@ export interface WorkspacePreferences {
 // Resolve the Supabase auth user id directly — the CurrentUser type
 // from user.ts doesn't expose it and the preference is keyed by it
 // (so the same person hopping between orgs keeps their theme).
+// No-login test mode: when there's no Supabase session, fall back to the
+// staging QA Tester's auth id so theme prefs persist without login. Remove when
+// real auth is added.
+const TEST_AUTH_USER_ID = "fc0ebd35-df77-49d5-8ad7-c045c5aac1fd";
+
 async function getAuthUserId(): Promise<string | null> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  return user?.id ?? null;
+  return user?.id ?? TEST_AUTH_USER_ID;
 }
 
 /** Look up the caller's saved theme. Falls back to the default when
