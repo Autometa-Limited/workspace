@@ -3,41 +3,51 @@ import {
   getTeamspaces,
   getFavoritePages,
 } from "@/lib/data/workspace";
-import { WorkspaceDashboard } from "@/components/workspace/workspace-dashboard";
+import { WorkspaceHome } from "@/components/workspace/workspace-home";
 import { getMyWorkspacePreferences } from "@/lib/actions/workspace-preferences";
 
-// No-login test home: the workspace dashboard (pages/databases/teamspaces grid)
-// against the staging DB. Clean URL — no /org/<slug> segment.
+// No-login test home: an editorial, Notion-style workspace home (hero +
+// illustration + pages/databases/teamspaces) against the staging DB.
 const STAGING_ORG_ID = "9ee90cf8-5895-4694-8e3f-cacd63ee727b";
 
-interface WorkspacePageProps {
-  searchParams: Promise<{ ts?: string }>;
-}
-
-export default async function WorkspaceHome({
-  searchParams,
-}: WorkspacePageProps) {
-  const { ts } = await searchParams;
-
-  const [pages, teamspaces, favoritePages, themePrefs] = await Promise.all([
+export default async function WorkspaceHomePage() {
+  const [pages, teamspaces, favorites, prefs] = await Promise.all([
     getWorkspaceTree(STAGING_ORG_ID),
     getTeamspaces(STAGING_ORG_ID),
     getFavoritePages(STAGING_ORG_ID),
     getMyWorkspacePreferences(),
   ]);
 
-  const topPages = pages.filter(
-    (p) => !p.parent_id && !p.is_archived && p.page_type !== "database_row",
-  );
+  const pageNodes = pages
+    .filter((p) => !p.is_archived)
+    .map((p) => ({
+      id: p.id,
+      title: p.title,
+      icon: p.icon,
+      page_type: p.page_type,
+      parent_id: p.parent_id ?? null,
+      teamspace_id: p.teamspace_id ?? null,
+    }));
+
+  const teamspaceNodes = teamspaces.map((t) => ({
+    id: t.id as string,
+    name: t.name,
+    icon: t.icon,
+  }));
+
+  const favoriteNodes = (favorites ?? []).map((f) => ({
+    id: f.id,
+    title: f.title,
+    icon: f.icon,
+    page_type: f.page_type,
+  }));
 
   return (
-    <WorkspaceDashboard
-      pages={topPages}
-      teamspaces={teamspaces}
-      favoritePages={favoritePages}
-      orgSlug="staging"
-      initialTeamspaceId={ts}
-      initialThemeId={themePrefs.theme_id}
+    <WorkspaceHome
+      pages={pageNodes}
+      teamspaces={teamspaceNodes}
+      favorites={favoriteNodes}
+      initialThemeId={prefs.theme_id}
     />
   );
 }
