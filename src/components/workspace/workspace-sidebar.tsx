@@ -30,6 +30,7 @@ import {
   createPage,
   createDatabase,
 } from "@/lib/actions/workspace";
+import { ImportMarkdownDialog } from "./import-markdown-dialog";
 
 interface PageNode {
   id: string;
@@ -77,6 +78,7 @@ export function WorkspaceSidebar({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [importOpen, setImportOpen] = useState(false);
 
   const go = (p: { id: string; title: string | null } | null) => {
     if (p) router.push(href(p));
@@ -206,10 +208,8 @@ export function WorkspaceSidebar({
                     <LayoutTemplate className="mr-2 h-4 w-4" /> Manage templates
                   </Link>
                 </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link href="/workspace/import">
-                    <Download className="mr-2 h-4 w-4" /> Import markdown
-                  </Link>
+                <DropdownMenuItem onClick={() => setImportOpen(true)}>
+                  <Download className="mr-2 h-4 w-4" /> Import markdown
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={newTeamspace}>
@@ -250,9 +250,11 @@ export function WorkspaceSidebar({
 
       <div className="space-y-1 border-t px-2 py-3">
         <Row icon={<LayoutTemplate className="h-4 w-4 text-muted-foreground" />} label="Templates" href="/workspace/templates" />
-        <Row icon={<Download className="h-4 w-4 text-muted-foreground" />} label="Import" href="/workspace/import" />
+        <Row icon={<Download className="h-4 w-4 text-muted-foreground" />} label="Import" onClick={() => setImportOpen(true)} />
         <Row icon={<Trash2 className="h-4 w-4 text-muted-foreground" />} label="Trash" href="/workspace/trash" />
       </div>
+
+      <ImportMarkdownDialog open={importOpen} onOpenChange={setImportOpen} />
     </aside>
   );
 }
