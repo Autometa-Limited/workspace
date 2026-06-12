@@ -3,6 +3,11 @@ import {
   getWorkspacePage,
   getPageAncestors,
   getFavoritePages,
+  getDatabaseProperties,
+  getDatabaseRows,
+  getDatabaseViews,
+  getDatabaseTemplates,
+  getWorkspaceChildren,
 } from "@/lib/data/workspace";
 import { isPageFavorited } from "@/lib/actions/workspace";
 import { WorkspacePageClient } from "@/components/workspace/workspace-page-client";
@@ -45,19 +50,58 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
     page_type: f.page_type,
   }));
 
+  const layoutProps = {
+    orgSlug: "staging",
+    pageId,
+    pageIcon: page.icon,
+    pageType: page.page_type,
+    breadcrumbs,
+    currentUserId: TEST_USER.id,
+    favorites: favoritesForHeader,
+    isFavorited: favorited,
+    isLocked: page.is_locked ?? false,
+    customize: page.customize ?? null,
+  };
+
+  // ── Database page: the table/board/calendar needs its properties, rows and
+  // views; without them the database renders empty. ───────────────────────────
+  if (page.page_type === "database") {
+    const [properties, rowsData, views, allChildren, templates] =
+      await Promise.all([
+        getDatabaseProperties(pageId),
+        getDatabaseRows(pageId),
+        getDatabaseViews(pageId),
+        getWorkspaceChildren(pageId),
+        getDatabaseTemplates(pageId, STAGING_ORG_ID),
+      ]);
+    const childPages = allChildren.filter((p) => p.page_type === "page");
+
+    return (
+      <WorkspacePageLayout {...layoutProps}>
+        <WorkspacePageClient
+          page={page}
+          properties={properties}
+          rows={rowsData.rows}
+          values={rowsData.values}
+          views={views}
+          childPages={childPages}
+          orgSlug="staging"
+          breadcrumbs={breadcrumbs}
+          currentUserId={TEST_USER.id}
+          currentUserName={TEST_USER.name}
+          initialThreadsState={null}
+          commentCount={0}
+          workspacePages={[]}
+          templates={templates}
+          backlinks={[]}
+        />
+      </WorkspacePageLayout>
+    );
+  }
+
+  // ── Regular page ────────────────────────────────────────────────────────────
   return (
-    <WorkspacePageLayout
-      orgSlug="staging"
-      pageId={pageId}
-      pageIcon={page.icon}
-      pageType={page.page_type}
-      breadcrumbs={breadcrumbs}
-      currentUserId={TEST_USER.id}
-      favorites={favoritesForHeader}
-      isFavorited={favorited}
-      isLocked={page.is_locked ?? false}
-      customize={page.customize ?? null}
-    >
+    <WorkspacePageLayout {...layoutProps}>
       <WorkspacePageClient
         page={page}
         orgSlug="staging"
