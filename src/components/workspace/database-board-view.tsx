@@ -1166,7 +1166,7 @@ export function DatabaseBoardView({
                 }
                 onNewTemplate={() => {
                   router.push(
-                    `/org/${orgSlug}/workspace/templates?database=${databaseId}`,
+                    `/workspace/templates?database=${databaseId}`,
                   );
                 }}
                 trigger={

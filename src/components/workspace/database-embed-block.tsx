@@ -327,7 +327,7 @@ export const DatabaseEmbedRenderer = memo(function DatabaseEmbedRenderer({
           page heading, not as a card chrome with an icon. Link to the
           full database page on click. */}
       <Link
-        href={`/org/${orgSlug}/workspace/${databaseId}`}
+        href={`/workspace/${databaseId}`}
         className="block text-xl font-bold hover:underline mb-2"
         onClick={(e) => e.stopPropagation()}
       >

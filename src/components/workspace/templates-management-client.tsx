@@ -125,7 +125,7 @@ export function TemplatesManagementClient({
         </div>
         <div className="flex items-center gap-2">
           <Button asChild variant="outline" size="sm">
-            <Link href={`/org/${orgSlug}/workspace`}>Back to workspace</Link>
+            <Link href={`/workspace`}>Back to workspace</Link>
           </Button>
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <Plus className="h-3.5 w-3.5 mr-1.5" />
@@ -172,7 +172,7 @@ export function TemplatesManagementClient({
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-muted-foreground">
                   <Database className="h-4 w-4" />
                   <Link
-                    href={`/org/${orgSlug}/workspace/${g.databaseId}`}
+                    href={`/workspace/${g.databaseId}`}
                     className="hover:text-foreground transition-colors"
                   >
                     {g.dbName}
@@ -240,7 +240,7 @@ export function TemplatesManagementClient({
                       asChild
                       title="Edit in database"
                     >
-                      <Link href={`/org/${orgSlug}/workspace/${g.databaseId}`}>
+                      <Link href={`/workspace/${g.databaseId}`}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Link>
                     </Button>

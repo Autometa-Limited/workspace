@@ -271,7 +271,7 @@ export function WorkspaceHeader({
     if (parent?.id) {
       router.push(workspacePageHref(orgSlug, parent));
     } else {
-      router.push(`/org/${orgSlug}/workspace`);
+      router.push(`/workspace`);
     }
   };
 
@@ -297,7 +297,7 @@ export function WorkspaceHeader({
       if (copy) {
         // Navigate to the duplicate so the user can rename it
         // immediately. workspacePageHref needs orgSlug + the page id.
-        router.push(`/org/${orgSlug}/workspace/${copy.id}`);
+        router.push(`/workspace/${copy.id}`);
       } else {
         alert("Could not duplicate this page.");
       }

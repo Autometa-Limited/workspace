@@ -1264,7 +1264,7 @@ export function CommentsSidebar({
 
         // Send notifications for @mentions
         const mentionedIds = extractMentionedIds(content);
-        const absolutePageUrl = `https://v2okr.vercel.app/org/${orgSlug}/workspace/${pageId}`;
+        const absolutePageUrl = `https://v2okr.vercel.app/workspace/${pageId}`;
         for (const personId of mentionedIds) {
           await createNotification(
             personId,
@@ -1272,7 +1272,7 @@ export function CommentsSidebar({
             "mention",
             `${currentUserName || "Someone"} mentioned you in a comment`,
             content.slice(0, 120),
-            `/org/${orgSlug}/workspace/${pageId}`,
+            `/workspace/${pageId}`,
             {
               event: "comment",
               actorName: currentUserName || "Someone",

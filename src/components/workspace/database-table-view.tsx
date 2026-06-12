@@ -3127,7 +3127,7 @@ export function DatabaseTableView({
           (() => {
             const onNewTemplate = () =>
               router.push(
-                `/org/${orgSlug}/workspace/templates?database=${databaseId}`,
+                `/workspace/templates?database=${databaseId}`,
               );
             const defaultTpl = templates.find((t) => t.is_default);
             const picker = (triggerNode: React.ReactNode) => (

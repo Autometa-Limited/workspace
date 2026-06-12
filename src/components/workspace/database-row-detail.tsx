@@ -1302,7 +1302,7 @@ export function DatabaseRowDetail({
       // Send notifications for newly assigned people
       if (assignedPersonIds && assignedPersonIds.length > 0 && currentUserId) {
         const notifyIds: string[] = [];
-        const pageUrl = `https://v2okr.vercel.app/org/${orgSlug}/workspace/${page.id}`;
+        const pageUrl = `https://v2okr.vercel.app/workspace/${page.id}`;
         for (const personId of assignedPersonIds) {
           if (personId !== currentUserId) {
             notifyIds.push(personId);

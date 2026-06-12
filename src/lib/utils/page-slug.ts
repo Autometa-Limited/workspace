@@ -61,5 +61,5 @@ export function workspacePageHref(
   orgSlug: string,
   page: { id: string; title?: string | null },
 ): string {
-  return `/org/${orgSlug}/workspace/${buildPageSlug(page.title ?? null, page.id)}`;
+  return `/workspace/${buildPageSlug(page.title ?? null, page.id)}`;
 }

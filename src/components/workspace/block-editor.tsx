@@ -1453,7 +1453,7 @@ export function BlockEditor({
       // Send mention notification
       if (orgId && currentUserName && item.id !== currentUserId) {
         const link = orgSlug
-          ? `/org/${orgSlug}/workspace/${pageId}`
+          ? `/workspace/${pageId}`
           : undefined;
         const absoluteLink = link
           ? `https://v2okr.vercel.app${link}`
