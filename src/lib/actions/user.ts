@@ -125,13 +125,37 @@ function personRowToCurrentUser(
   };
 }
 
+// No-login test mode: when there's no Supabase session, fall back to a fixed
+// staging person (QA Tester) so the workspace renders without auth. Remove this
+// when real login is added.
+const TEST_PERSON_ID = "0a60e74f-5663-4203-b182-d5ed510606c0";
+async function getTestStagingUser(): Promise<CurrentUser | null> {
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("people")
+    .select(PERSON_SELECT)
+    .eq("id", TEST_PERSON_ID)
+    .single();
+  const person = (data as unknown as PersonRow) ?? null;
+  if (!person) return null;
+  const { data: tm } = await admin
+    .from("person_teams")
+    .select("team_id")
+    .eq("person_id", person.id)
+    .is("left_team_at", null);
+  return personRowToCurrentUser(
+    person,
+    (tm || []).map((x) => x.team_id),
+  );
+}
+
 export async function getCurrentUser(): Promise<CurrentUser | null> {
   const supabase = await createClient();
 
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return null;
+  if (!user) return getTestStagingUser();
 
   // Use admin client to bypass RLS for lookups
   const admin = createAdminClient();
@@ -203,7 +227,7 @@ export async function getCurrentUserForOrg(
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return null;
+  if (!user) return getTestStagingUser();
 
   // Use admin client to bypass RLS for lookups
   const admin = createAdminClient();
