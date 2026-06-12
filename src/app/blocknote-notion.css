@@ -1,0 +1,520 @@
+/* ==========================================================================
+   BlockNote → Notion-style overrides
+   Target: @blocknote/shadcn 0.47.x. Loaded after BlockNote's own stylesheets
+   in the BlockEditor component so these rules win.
+   ========================================================================== */
+
+/* ---------- Editor container ---------- */
+/* Override BlockNote's hardcoded color tokens so the editor inherits
+   the app's theme. Without this BlockNote ships #ffffff/#1f1f1f for
+   light/dark which doesn't match the warm-tinted app background and
+   creates a visible seam between page and editor. Also matches text
+   color so body content reads identical to the page title. */
+.bn-container,
+.bn-container[data-color-scheme="light"],
+.bn-container[data-color-scheme="dark"] {
+  --bn-font-family:
+    "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial,
+    sans-serif;
+  --bn-colors-editor-background: hsl(var(--background)) !important;
+  --bn-colors-editor-text: hsl(var(--foreground)) !important;
+  --bn-colors-menu-background: hsl(var(--popover)) !important;
+  --bn-colors-menu-text: hsl(var(--popover-foreground)) !important;
+  --bn-colors-side-menu: hsl(var(--muted-foreground)) !important;
+  --bn-colors-border: hsl(var(--border)) !important;
+  --bn-colors-shadow: hsl(var(--background)) !important;
+  /* Toggle chevron + drag-handle hover background. Default ships as a
+     near-white tint that disappears against our dark theme AND swallows
+     the chevron itself (chevron uses --bn-colors-editor-text = white,
+     hovered bg ≈ white → no contrast). Route it through the theme's
+     muted token so it stays visible in both schemes. */
+  --bn-colors-hovered-background: hsl(var(--muted)) !important;
+  font-family: var(--bn-font-family);
+}
+
+.bn-editor {
+  font-size: 16px;
+  line-height: 1.55;
+  background-color: hsl(var(--background)) !important;
+  color: hsl(var(--foreground)) !important;
+  /* Outer wrapper (in workspace-page-client.tsx) handles horizontal
+     padding so the editor body aligns with the page title. Side menu
+     uses a negative offset to render in the gutter to the left. */
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+.bn-editor[contenteditable="true"],
+.bn-editor[contenteditable="false"] {
+  max-width: 100%;
+}
+
+/* ---------- Off-viewport rendering optimisation ----------
+ * `content-visibility: auto` lets the browser skip layout + paint of
+ * blocks that are scrolled out of view, dramatically reducing initial
+ * Speed Index on long documents (think 100+ block scripts) where the
+ * majority of blocks are below the fold.
+ *
+ * `contain-intrinsic-size` hints at the average block height so the
+ * scrollbar geometry is roughly correct before any blocks below the
+ * fold have been painted — without it, `Cmd+End` and other
+ * scroll-to-bottom shortcuts produce visible jank on first jump.
+ *
+ * The DOM tree itself stays intact, so ProseMirror's selection
+ * model, drag-and-drop, and comment anchoring all continue to work
+ * identically. The only difference is paint cost.
+ *
+ * Disabled inside `data-active-selection` ranges (set by the editor
+ * when a multi-block selection straddles off-screen content) so that
+ * caret rendering and selection highlights don't suffer the
+ * estimated-vs-actual-size correction. */
+.bn-block-outer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
+}
+
+/* Headings + media blocks have larger natural height — give the browser
+ * a more accurate hint so the off-screen estimate doesn't collapse the
+ * scroll geometry. */
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="heading"]) {
+  contain-intrinsic-size: auto 48px;
+}
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="image"]),
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="video"]),
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="codeBlock"]) {
+  contain-intrinsic-size: auto 200px;
+}
+
+/* ---------- Block spacing ----------
+   Maximally compact stacking: negative margin pulls adjacent blocks
+   visibly together so pressing Enter after a pageLink leaves no visible
+   gap at all. Headings keep their own larger top margins via the
+   `:has(... heading)` overrides immediately below — visual hierarchy
+   is preserved where it matters. */
+.bn-block-outer:not(:first-child) {
+  margin-top: 1px;
+}
+
+/* Generous space before headings */
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="heading"][data-level="1"]) {
+  margin-top: 32px;
+}
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="heading"][data-level="2"]) {
+  margin-top: 24px;
+}
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="heading"][data-level="3"]) {
+  margin-top: 16px;
+}
+
+/* ---------- Headings ---------- */
+.bn-block-content[data-content-type="heading"][data-level="1"] {
+  font-size: 30px !important;
+  line-height: 1.2 !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.01em;
+  padding-top: 6px;
+  padding-bottom: 4px;
+}
+
+.bn-block-content[data-content-type="heading"][data-level="2"] {
+  font-size: 24px !important;
+  line-height: 1.3 !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.005em;
+  padding-top: 4px;
+  padding-bottom: 2px;
+}
+
+.bn-block-content[data-content-type="heading"][data-level="3"] {
+  font-size: 20px !important;
+  line-height: 1.3 !important;
+  font-weight: 600 !important;
+  padding-top: 4px;
+  padding-bottom: 2px;
+}
+
+/* ---------- Paragraph ----------
+   Compact: zero padding + line-height 1 for tight stacking when
+   paragraphs follow pageLink blocks. Maryam's preference after
+   iterating 1.55 → 1.3 → 1.0 → 0.8 → 1 on 2026-05-21 (0.8 clipped
+   descenders/ascenders, settled at 1 for readability + tightness).
+   The inter-block dead zone slash failure is mitigated by the
+   `slashMenuGetItems` gate + toast warning in block-editor.tsx —
+   see memory `project-blocknote-deadzone-slash-ux`. Headings keep
+   their own breathing room via the `.bn-block-outer:has(... heading)`
+   rules above (32 / 24 / 16px top margin per heading level). */
+.bn-block-content[data-content-type="paragraph"] {
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 16px;
+  line-height: 1.2;
+}
+
+/* ---------- Lists ---------- */
+.bn-block-content[data-content-type="bulletListItem"]
+  > .bn-inline-content::before,
+.bn-block-content[data-content-type="numberedListItem"]
+  > .bn-inline-content::before {
+  color: hsl(var(--muted-foreground));
+}
+
+/* ---------- Quote ----------
+   BlockNote's core stylesheet draws its own 2px gray border-left on the
+   inner <blockquote> element. Without overriding that we'd stack our 3px
+   themed border on the outer wrapper next to BlockNote's 2px gray one
+   and render two parallel lines. Move all styling onto the inner element
+   so there's a single border. */
+.bn-block-content[data-content-type="quote"] {
+  margin-left: 0;
+}
+.bn-block-content[data-content-type="quote"] blockquote {
+  border-left: 3px solid hsl(var(--foreground)) !important;
+  padding-left: 14px !important;
+  font-style: normal;
+  color: hsl(var(--foreground)) !important;
+  margin: 0;
+}
+
+/* ---------- Code ---------- */
+/* Box ONLY the <pre> container. The previous rule also boxed the inner
+   <code>, producing a bordered/padded box INSIDE the pre's box — the
+   cramped, doubled-up look. The <code> is now transparent and just inherits
+   the monospace font; long lines scroll horizontally instead of wrapping
+   into a tangle. */
+.bn-block-content[data-content-type="codeBlock"] pre {
+  background: hsl(var(--muted) / 0.5) !important;
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+  padding: 12px 14px !important;
+  font-size: 13.5px !important;
+  line-height: 1.5;
+  font-family:
+    ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono",
+    Menlo, monospace !important;
+  overflow-x: auto;
+}
+.bn-block-content[data-content-type="codeBlock"] code {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  font-family: inherit !important;
+  font-size: inherit !important;
+  white-space: pre;
+}
+
+/* ---------- Divider ---------- */
+.bn-block-content[data-content-type="divider"] hr,
+.bn-block-content[data-content-type="horizontalRule"] hr {
+  border: none;
+  border-top: 1px solid hsl(var(--border)) !important;
+  margin: 6px 0 !important;
+}
+
+/* ---------- Inline marks ---------- */
+.bn-inline-content code {
+  background: hsl(var(--muted) / 0.6);
+  color: hsl(var(--foreground));
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 0.88em;
+  border: 1px solid hsl(var(--border) / 0.5);
+}
+
+.bn-inline-content a {
+  color: hsl(var(--foreground));
+  text-decoration: underline;
+  text-decoration-color: hsl(var(--muted-foreground) / 0.5);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.15s ease;
+}
+
+.bn-inline-content a:hover {
+  text-decoration-color: hsl(var(--foreground));
+}
+
+/* ---------- Slash / suggestion menu (Notion-style) ----------
+   The shadcn variant of BlockNote renders each item as
+     <div role="option">
+       <div data-position="left">{icon}</div>     (only when icon set)
+       <div class="flex-1">
+         <div class="text-base">{title}</div>
+         <div class="text-xs">{subtext}</div>     (rendered even when empty)
+       </div>
+     </div>
+   so we have to target by structure (data-position, role) instead of
+   the older bn-suggestion-menu-item-* class names. */
+.bn-suggestion-menu {
+  background: hsl(var(--popover)) !important;
+  border: 1px solid hsl(var(--border)) !important;
+  border-radius: 8px !important;
+  box-shadow:
+    0 4px 6px -1px rgb(0 0 0 / 0.08),
+    0 10px 25px -3px rgb(0 0 0 / 0.12) !important;
+  padding: 4px !important;
+  min-width: min(260px, calc(100vw - 16px)) !important;
+  max-width: min(340px, calc(100vw - 16px)) !important;
+  max-height: 360px !important;
+  overflow-y: auto !important;
+  font-family: var(--bn-font-family) !important;
+  color: hsl(var(--popover-foreground)) !important;
+}
+
+/* Group label ("Basic blocks", "Other", etc.) */
+.bn-suggestion-menu-label,
+.bn-suggestion-menu > div:first-child[class*="font-medium"]:not([role]) {
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  color: hsl(var(--muted-foreground)) !important;
+  padding: 6px 8px 2px !important;
+}
+
+/* Compact item row */
+.bn-suggestion-menu [role="option"] {
+  padding: 4px 8px !important;
+  gap: 8px !important;
+  border-radius: 4px !important;
+  min-height: 28px !important;
+  align-items: center !important;
+  cursor: pointer !important;
+  color: hsl(var(--popover-foreground)) !important;
+  transition: background 0.08s ease;
+}
+
+.bn-suggestion-menu [role="option"]:hover,
+.bn-suggestion-menu [role="option"][aria-selected="true"] {
+  background: hsl(var(--muted)) !important;
+}
+
+/* Icon container — kill the p-3 padding so it's just a 16px slot */
+.bn-suggestion-menu [role="option"] > [data-position="left"] {
+  padding: 0 !important;
+  width: 18px !important;
+  height: 18px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.bn-suggestion-menu [role="option"] > [data-position="left"] svg {
+  width: 16px !important;
+  height: 16px !important;
+}
+
+/* Body wrapper (title only — subtext is hidden by BlockNote's size:"small") */
+.bn-suggestion-menu [role="option"] > div.flex-1 {
+  min-width: 0 !important;
+  overflow: hidden !important;
+  white-space: nowrap !important;
+}
+
+/* Title */
+.bn-suggestion-menu [role="option"] > div.flex-1 > div:first-child {
+  font-size: 14px !important;
+  line-height: 1.3 !important;
+  font-weight: 400 !important;
+  color: hsl(var(--popover-foreground)) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+/* Right-side badge (e.g. "New") */
+.bn-suggestion-menu [role="option"] > [data-position="right"] {
+  margin-left: auto !important;
+  flex-shrink: 0 !important;
+  font-size: 11px !important;
+}
+
+/* ---------- Formatting toolbar (floating bubble) ---------- */
+.bn-formatting-toolbar {
+  background: hsl(var(--popover)) !important;
+  border: 1px solid hsl(var(--border)) !important;
+  border-radius: 8px !important;
+  box-shadow:
+    0 2px 4px -1px rgb(0 0 0 / 0.06),
+    0 8px 20px -4px rgb(0 0 0 / 0.15) !important;
+  padding: 4px !important;
+  gap: 1px !important;
+  display: flex !important;
+  align-items: center !important;
+  font-family: var(--bn-font-family) !important;
+}
+
+.bn-formatting-toolbar button,
+.bn-toolbar button {
+  height: 30px !important;
+  min-width: 30px !important;
+  border-radius: 5px !important;
+  padding: 0 8px !important;
+  font-size: 14px !important;
+  color: hsl(var(--foreground)) !important;
+  transition: background 0.08s ease;
+}
+
+.bn-formatting-toolbar button:hover,
+.bn-toolbar button:hover {
+  background: hsl(var(--muted)) !important;
+}
+
+.bn-formatting-toolbar button[data-state="on"] {
+  background: hsl(var(--muted)) !important;
+  color: hsl(var(--foreground)) !important;
+}
+
+/* Toolbar separator */
+.bn-formatting-toolbar [role="separator"] {
+  width: 1px !important;
+  height: 18px !important;
+  background: hsl(var(--border)) !important;
+  margin: 0 2px !important;
+}
+
+/* ---------- Side menu (drag handle + plus) ---------- */
+/* Render the +/⋮⋮ in a gutter to the LEFT of the content column.
+   Negative margin pulls them out of the editor's content area so the
+   block text stays aligned with the page title above.
+   Don't override visibility — BlockNote already handles hover-to-show. */
+.bn-side-menu {
+  display: flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  margin-left: -52px !important;
+  padding-right: 8px !important;
+}
+
+.bn-side-menu button {
+  color: hsl(var(--muted-foreground)) !important;
+  border-radius: 4px !important;
+  width: 22px !important;
+  height: 22px !important;
+  padding: 0 !important;
+  transition:
+    background 0.1s ease,
+    color 0.1s ease;
+}
+
+.bn-side-menu button:hover {
+  background: hsl(var(--muted)) !important;
+  color: hsl(var(--foreground)) !important;
+}
+
+/* ---------- Drag handle dropdown menu ---------- */
+.bn-drag-handle-menu {
+  background: hsl(var(--popover)) !important;
+  border: 1px solid hsl(var(--border)) !important;
+  border-radius: 8px !important;
+  box-shadow:
+    0 2px 4px -1px rgb(0 0 0 / 0.06),
+    0 8px 20px -4px rgb(0 0 0 / 0.15) !important;
+  padding: 4px !important;
+  font-family: var(--bn-font-family) !important;
+}
+
+.bn-drag-handle-menu-item {
+  border-radius: 5px !important;
+  padding: 5px 8px !important;
+  font-size: 13px !important;
+  color: hsl(var(--foreground)) !important;
+}
+
+.bn-drag-handle-menu-item:hover,
+.bn-drag-handle-menu-item[data-state="open"] {
+  background: hsl(var(--muted)) !important;
+}
+
+/* ---------- Placeholder ---------- */
+.bn-block-content
+  > [data-content-type]
+  [data-placeholder]:empty::before,
+.bn-inline-content[data-placeholder]::before {
+  color: hsl(var(--muted-foreground) / 0.5) !important;
+  font-style: normal !important;
+}
+
+/* ---------- Selection ---------- */
+.bn-editor *::selection {
+  background: hsl(var(--primary) / 0.18) !important;
+}
+
+/* ---------- Threads sidebar ---------- */
+.bn-threads-sidebar {
+  background: hsl(var(--card)) !important;
+  border-left: 1px solid hsl(var(--border)) !important;
+  font-family: var(--bn-font-family) !important;
+}
+
+/* ---------- Dead pageMention paragraphs ---------- */
+/* When the only inline content in a paragraph is a pageMention whose target
+   page has been archived (mention.tsx tags it data-page-mention-deleted),
+   collapse the whole block so the user doesn't see a phantom blank line
+   where the deleted reference used to be. */
+.bn-block-outer:has(
+    > .bn-block
+      > .bn-block-content[data-content-type="paragraph"]
+      > .bn-inline-content
+      > [data-page-mention-deleted="true"]:only-child
+  ) {
+  display: none !important;
+}
+
+
+/* ---------- Dark-mode inline background colors ----------
+   BlockNote ships Notion's LIGHT-mode highlight palette (e.g. yellow
+   `#fbf3db`, brown `#e9e5e3`). On our dark background those near-white
+   tints wash out — the highlight is barely visible. Notion's dark mode
+   uses saturated rgba tints layered on the dark surface; mirror that
+   here. Light mode keeps the upstream defaults (they look correct on
+   white). Selectors match BlockNote's three application contexts: inline
+   marks (data-style-type), block-level prop (data-background-color), and
+   the :has() reflection BlockNote uses to colour the block-content
+   wrapper. */
+.bn-container[data-color-scheme="dark"] [data-style-type="backgroundColor"][data-value="gray"],
+.bn-container[data-color-scheme="dark"] [data-background-color="gray"],
+.bn-container[data-color-scheme="dark"] .bn-block:has(> .bn-block-content[data-background-color="gray"]) {
+  background-color: rgba(155, 155, 155, 0.3) !important;
+}
+.bn-container[data-color-scheme="dark"] [data-style-type="backgroundColor"][data-value="brown"],
+.bn-container[data-color-scheme="dark"] [data-background-color="brown"],
+.bn-container[data-color-scheme="dark"] .bn-block:has(> .bn-block-content[data-background-color="brown"]) {
+  background-color: rgba(168, 113, 88, 0.4) !important;
+}
+.bn-container[data-color-scheme="dark"] [data-style-type="backgroundColor"][data-value="red"],
+.bn-container[data-color-scheme="dark"] [data-background-color="red"],
+.bn-container[data-color-scheme="dark"] .bn-block:has(> .bn-block-content[data-background-color="red"]) {
+  background-color: rgba(255, 73, 73, 0.3) !important;
+}
+.bn-container[data-color-scheme="dark"] [data-style-type="backgroundColor"][data-value="orange"],
+.bn-container[data-color-scheme="dark"] [data-background-color="orange"],
+.bn-container[data-color-scheme="dark"] .bn-block:has(> .bn-block-content[data-background-color="orange"]) {
+  background-color: rgba(255, 152, 51, 0.35) !important;
+}
+.bn-container[data-color-scheme="dark"] [data-style-type="backgroundColor"][data-value="yellow"],
+.bn-container[data-color-scheme="dark"] [data-background-color="yellow"],
+.bn-container[data-color-scheme="dark"] .bn-block:has(> .bn-block-content[data-background-color="yellow"]) {
+  background-color: rgba(202, 138, 4, 0.4) !important;
+}
+.bn-container[data-color-scheme="dark"] [data-style-type="backgroundColor"][data-value="green"],
+.bn-container[data-color-scheme="dark"] [data-background-color="green"],
+.bn-container[data-color-scheme="dark"] .bn-block:has(> .bn-block-content[data-background-color="green"]) {
+  background-color: rgba(82, 199, 165, 0.3) !important;
+}
+.bn-container[data-color-scheme="dark"] [data-style-type="backgroundColor"][data-value="blue"],
+.bn-container[data-color-scheme="dark"] [data-background-color="blue"],
+.bn-container[data-color-scheme="dark"] .bn-block:has(> .bn-block-content[data-background-color="blue"]) {
+  background-color: rgba(101, 158, 224, 0.35) !important;
+}
+.bn-container[data-color-scheme="dark"] [data-style-type="backgroundColor"][data-value="purple"],
+.bn-container[data-color-scheme="dark"] [data-background-color="purple"],
+.bn-container[data-color-scheme="dark"] .bn-block:has(> .bn-block-content[data-background-color="purple"]) {
+  background-color: rgba(174, 142, 217, 0.35) !important;
+}
+.bn-container[data-color-scheme="dark"] [data-style-type="backgroundColor"][data-value="pink"],
+.bn-container[data-color-scheme="dark"] [data-background-color="pink"],
+.bn-container[data-color-scheme="dark"] .bn-block:has(> .bn-block-content[data-background-color="pink"]) {
+  background-color: rgba(232, 142, 191, 0.35) !important;
+}
