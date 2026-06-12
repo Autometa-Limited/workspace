@@ -3,6 +3,8 @@ import {
   getWorkspacePage,
   getPageAncestors,
   getFavoritePages,
+  getTeamspaces,
+  getWorkspaceTree,
   getDatabaseProperties,
   getDatabaseRows,
   getDatabaseViews,
@@ -15,7 +17,8 @@ import { WorkspacePageLayout } from "@/components/workspace/workspace-page-layou
 import { resolvePageId } from "@/lib/utils/page-slug";
 
 // No-login test page route — clean URL (/workspace/<page-slug>) with the
-// breadcrumb header + favorite star. Identity is the fixed staging QA Tester.
+// breadcrumb header + favorite star + teamspace selector. Identity is the fixed
+// staging QA Tester.
 const STAGING_ORG_ID = "9ee90cf8-5895-4694-8e3f-cacd63ee727b";
 const TEST_USER = { id: "0a60e74f-5663-4203-b182-d5ed510606c0", name: "QA Tester" };
 
@@ -28,12 +31,15 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
   const pageId = resolvePageId(segment);
   if (!pageId) notFound();
 
-  const [page, ancestors, favorited, favorites] = await Promise.all([
-    getWorkspacePage(pageId, STAGING_ORG_ID),
-    getPageAncestors(pageId, STAGING_ORG_ID),
-    isPageFavorited(pageId),
-    getFavoritePages(STAGING_ORG_ID),
-  ]);
+  const [page, ancestors, favorited, favorites, teamspaces, treePages] =
+    await Promise.all([
+      getWorkspacePage(pageId, STAGING_ORG_ID),
+      getPageAncestors(pageId, STAGING_ORG_ID),
+      isPageFavorited(pageId),
+      getFavoritePages(STAGING_ORG_ID),
+      getTeamspaces(STAGING_ORG_ID),
+      getWorkspaceTree(STAGING_ORG_ID),
+    ]);
   if (!page) notFound();
 
   // Ancestors come depth-ascending (self first); reverse so the breadcrumb
@@ -50,12 +56,50 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
     page_type: f.page_type,
   }));
 
+  // Build the teamspace tree (each with its top-level pages) for the header's
+  // teamspace selector — otherwise it reads "No teamspaces yet".
+  const topLevel = treePages.filter(
+    (p) => !p.parent_id && !p.is_archived && p.page_type !== "database_row",
+  );
+  const pagesByTeamspace = new Map<
+    string | null,
+    { id: string; title: string; page_type: string; icon: string | null }[]
+  >();
+  for (const p of topLevel) {
+    const key = p.teamspace_id ?? null;
+    const bucket = pagesByTeamspace.get(key) ?? [];
+    bucket.push({ id: p.id, title: p.title, page_type: p.page_type, icon: p.icon });
+    pagesByTeamspace.set(key, bucket);
+  }
+  const privatePages = pagesByTeamspace.get(null) ?? [];
+  const teamspaceTree = [
+    ...teamspaces.map((t) => ({
+      id: t.id as string,
+      name: t.name,
+      icon: t.icon,
+      pages: pagesByTeamspace.get(t.id) ?? [],
+    })),
+    ...(privatePages.length > 0
+      ? [{ id: null as null, name: "Private", icon: null, pages: privatePages }]
+      : []),
+  ];
+  const rootTeamspaceId = ancestors[0]?.teamspace_id ?? null;
+  const currentTeamspace =
+    teamspaceTree.find((t) => t.id === rootTeamspaceId) ??
+    teamspaceTree.find((t) => t.id === null) ??
+    null;
+  const currentTeamspaceName = currentTeamspace?.name ?? "Workspace";
+  const currentTeamspaceIcon = currentTeamspace?.icon ?? null;
+
   const layoutProps = {
     orgSlug: "staging",
     pageId,
     pageIcon: page.icon,
     pageType: page.page_type,
     breadcrumbs,
+    teamspaces: teamspaceTree,
+    currentTeamspaceName,
+    currentTeamspaceIcon,
     currentUserId: TEST_USER.id,
     favorites: favoritesForHeader,
     isFavorited: favorited,
