@@ -10,6 +10,8 @@ import {
   getFavoritePages,
 } from "@/lib/data/workspace";
 import { getUserVisibleTeamsForUser } from "@/lib/actions/teams";
+import { getMyWorkspacePreferences } from "@/lib/actions/workspace-preferences";
+import { getWorkspaceTheme } from "@/lib/workspace/themes";
 import { UserProvider } from "@/contexts/user-context";
 import { OrgConfigProvider } from "@/contexts/org-config-context";
 import { PresenceProvider } from "@/contexts/presence-context";
@@ -30,15 +32,22 @@ export default async function WorkspaceLayout({
   if (!org) redirect("/");
 
   const user = await getCurrentUserForOrg(org.id);
-  const [organizations, teams, pages, teamspaces, favorites] = await Promise.all(
-    [
+  const [organizations, teams, pages, teamspaces, favorites, prefs] =
+    await Promise.all([
       getOrganizations(),
       user ? getUserVisibleTeamsForUser(user) : Promise.resolve([]),
       getWorkspaceTree(org.id),
       getTeamspaces(org.id),
       getFavoritePages(org.id),
-    ],
-  );
+      getMyWorkspacePreferences(),
+    ]);
+
+  // Per-user workspace theme — applied as a wsp-theme-<id> class on the main
+  // content (globals.css defines the palette/font overrides). "auto" inherits
+  // next-themes; named themes also force their dark/light mode.
+  const theme = getWorkspaceTheme(prefs.theme_id);
+  const themeClass = theme.mode === "auto" ? "" : `wsp-theme-${theme.id}`;
+  const darkClass = theme.mode === "dark" ? "dark" : "";
 
   const sidebarProps = {
     user,
@@ -107,7 +116,10 @@ export default async function WorkspaceLayout({
                   favorites={sidebarFavorites}
                 />
               </div>
-              <main className="app-wash flex-1 overflow-y-auto overflow-x-hidden bg-background">
+              <main
+                className={`${themeClass} ${darkClass} app-wash flex-1 overflow-y-auto overflow-x-hidden bg-background text-foreground`}
+                data-workspace-theme={theme.id}
+              >
                 {children}
               </main>
             </div>
