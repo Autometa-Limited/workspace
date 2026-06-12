@@ -10,10 +10,18 @@ import {
   getDatabaseViews,
   getDatabaseTemplates,
   getWorkspaceChildren,
+  getRowSubpages,
+  getPageCommentCount,
+  getPageBacklinks,
 } from "@/lib/data/workspace";
-import { isPageFavorited } from "@/lib/actions/workspace";
+import {
+  isPageFavorited,
+  getRowValues,
+  getThreadsState,
+} from "@/lib/actions/workspace";
 import { WorkspacePageClient } from "@/components/workspace/workspace-page-client";
 import { WorkspacePageLayout } from "@/components/workspace/workspace-page-layout";
+import { DatabaseRowDetail } from "@/components/workspace/database-row-detail";
 import { resolvePageId } from "@/lib/utils/page-slug";
 
 // No-login test page route — clean URL (/workspace/<page-slug>) with the
@@ -106,6 +114,47 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
     isLocked: page.is_locked ?? false,
     customize: page.customize ?? null,
   };
+
+  // ── Database row: opening a row in a database renders the row-detail view
+  // (its property values + body), not a plain page. ────────────────────────────
+  if (page.page_type === "database_row" && page.parent_id) {
+    const [
+      properties,
+      rowValues,
+      subpages,
+      threadsState,
+      commentCount,
+      templates,
+      backlinks,
+    ] = await Promise.all([
+      getDatabaseProperties(page.parent_id),
+      getRowValues(pageId),
+      getRowSubpages(pageId),
+      getThreadsState(pageId),
+      getPageCommentCount(pageId),
+      getDatabaseTemplates(page.parent_id, STAGING_ORG_ID),
+      getPageBacklinks(pageId),
+    ]);
+
+    return (
+      <WorkspacePageLayout {...layoutProps}>
+        <DatabaseRowDetail
+          page={page}
+          properties={properties}
+          values={rowValues}
+          subpages={subpages}
+          people={[]}
+          orgSlug="staging"
+          currentUserId={TEST_USER.id}
+          currentUserName={TEST_USER.name}
+          initialThreadsState={threadsState}
+          commentCount={commentCount}
+          templates={templates}
+          backlinks={backlinks}
+        />
+      </WorkspacePageLayout>
+    );
+  }
 
   // ── Database page: the table/board/calendar needs its properties, rows and
   // views; without them the database renders empty. ───────────────────────────
