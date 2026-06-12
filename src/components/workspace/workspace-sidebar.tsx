@@ -1,6 +1,8 @@
 "use client";
 
+import { useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Star,
   FileText,
@@ -8,8 +10,10 @@ import {
   Trash2,
   LayoutTemplate,
   Home,
+  Plus,
 } from "lucide-react";
 import { buildPageSlug } from "@/lib/utils/page-slug";
+import { createTeamspace } from "@/lib/actions/workspace";
 
 interface PageNode {
   id: string;
@@ -57,6 +61,25 @@ export function WorkspaceSidebar({
   teamspaces: TeamspaceNode[];
   favorites: FavNode[];
 }) {
+  const router = useRouter();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [pending, startTransition] = useTransition();
+
+  const submit = () => {
+    const n = name.trim();
+    if (!n) {
+      setAdding(false);
+      return;
+    }
+    startTransition(async () => {
+      await createTeamspace(n);
+      setName("");
+      setAdding(false);
+      router.refresh();
+    });
+  };
+
   const top = pages.filter(
     (p) => !p.parent_id && p.page_type !== "database_row",
   );
@@ -103,18 +126,51 @@ export function WorkspaceSidebar({
         )}
 
         <div>
-          <div className="mb-1 px-2 text-xs font-medium uppercase text-muted-foreground">
-            Workspace
+          <div className="mb-1 flex items-center justify-between px-2">
+            <span className="text-xs font-medium uppercase text-muted-foreground">
+              Workspace
+            </span>
+            <button
+              type="button"
+              onClick={() => setAdding(true)}
+              title="New teamspace"
+              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
           </div>
+          {adding && (
+            <input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submit();
+                if (e.key === "Escape") {
+                  setAdding(false);
+                  setName("");
+                }
+              }}
+              onBlur={submit}
+              placeholder="Teamspace name…"
+              disabled={pending}
+              className="mb-1 w-full rounded border bg-background px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-ring"
+            />
+          )}
           {teamspaces.map((ts) => {
             const items = byTeamspace(ts.id);
-            if (items.length === 0) return null;
             return (
               <div key={ts.id} className="mb-2">
                 <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
                   {ts.name}
                 </div>
-                {items.map(Item)}
+                {items.length > 0 ? (
+                  items.map(Item)
+                ) : (
+                  <div className="px-2 py-1 text-xs text-muted-foreground/60">
+                    No pages yet
+                  </div>
+                )}
               </div>
             );
           })}
