@@ -184,7 +184,7 @@ export function WorkspaceHome({
     });
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-14 sm:px-10">
+    <div className="mx-auto max-w-5xl px-6 py-10 sm:px-10">
       {/* Hero */}
       <section className="flex flex-col items-start justify-between gap-8 md:flex-row md:items-center">
         <div className="max-w-xl">

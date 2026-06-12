@@ -117,7 +117,7 @@ export default async function WorkspaceLayout({
                 />
               </div>
               <main
-                className={`${themeClass} ${darkClass} app-wash flex-1 overflow-y-auto overflow-x-hidden bg-background text-foreground`}
+                className={`${themeClass} ${darkClass} app-wash scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden bg-background text-foreground`}
                 data-workspace-theme={theme.id}
               >
                 {children}

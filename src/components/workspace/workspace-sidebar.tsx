@@ -145,7 +145,7 @@ export function WorkspaceSidebar({
   };
 
   return (
-    <aside className="flex h-screen w-64 shrink-0 flex-col overflow-y-auto border-r bg-background text-sm">
+    <aside className="flex h-screen w-64 shrink-0 flex-col overflow-hidden border-r bg-background text-sm">
       <div className="border-b px-3 py-3">
         <Link
           href="/workspace"
@@ -161,7 +161,7 @@ export function WorkspaceSidebar({
         <Row icon={<FilePlus2 className="h-4 w-4 text-muted-foreground" />} label="New page" onClick={newPage} />
       </div>
 
-      <nav className="flex-1 space-y-4 px-2 py-1">
+      <nav className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-2 py-1">
         {favorites.length > 0 && (
           <div>
             <div className="mb-1 px-2 text-xs font-bold uppercase tracking-wide text-foreground">
