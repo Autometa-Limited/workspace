@@ -1,0 +1,461 @@
+/**
+ * Workspace icon registry — 222 Phosphor icons that users can pick from
+ * for their pages. Kept in its own module so that:
+ *
+ *   1. icon-picker.tsx (already lazy-loaded via next/dynamic) bundles all
+ *      222 icons into the picker chunk.
+ *   2. render-stored-icon.tsx loads this module ONLY on demand (when a
+ *      stored "icon:Name" value is encountered), so non-picker consumers
+ *      like the workspace header / breadcrumbs / cards don't pull the
+ *      ~700 KB icon set into their initial bundle.
+ *
+ * Adding a new icon here is a 2-step change: add the import, add the
+ * registry entry. Keep the order alphabetical-ish within categories so
+ * the picker grid stays predictable.
+ */
+
+import type { Icon as PhosphorIconType } from "@phosphor-icons/react";
+
+import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
+import { Folder } from "@phosphor-icons/react/dist/csr/Folder";
+import { FolderOpen } from "@phosphor-icons/react/dist/csr/FolderOpen";
+import { Database } from "@phosphor-icons/react/dist/csr/Database";
+import { Table } from "@phosphor-icons/react/dist/csr/Table";
+import { Kanban } from "@phosphor-icons/react/dist/csr/Kanban";
+import { Calendar } from "@phosphor-icons/react/dist/csr/Calendar";
+import { ClipboardText } from "@phosphor-icons/react/dist/csr/ClipboardText";
+import { Note } from "@phosphor-icons/react/dist/csr/Note";
+import { Notebook } from "@phosphor-icons/react/dist/csr/Notebook";
+import { Book } from "@phosphor-icons/react/dist/csr/Book";
+import { Bookmark } from "@phosphor-icons/react/dist/csr/Bookmark";
+import { Star } from "@phosphor-icons/react/dist/csr/Star";
+import { Heart } from "@phosphor-icons/react/dist/csr/Heart";
+import { Check } from "@phosphor-icons/react/dist/csr/Check";
+import { Flag } from "@phosphor-icons/react/dist/csr/Flag";
+import { Fire } from "@phosphor-icons/react/dist/csr/Fire";
+import { Lightbulb } from "@phosphor-icons/react/dist/csr/Lightbulb";
+import { Lightning } from "@phosphor-icons/react/dist/csr/Lightning";
+import { MagnifyingGlass } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { Target } from "@phosphor-icons/react/dist/csr/Target";
+import { Trophy } from "@phosphor-icons/react/dist/csr/Trophy";
+import { Rocket } from "@phosphor-icons/react/dist/csr/Rocket";
+import { Gear } from "@phosphor-icons/react/dist/csr/Gear";
+import { Wrench } from "@phosphor-icons/react/dist/csr/Wrench";
+import { Hammer } from "@phosphor-icons/react/dist/csr/Hammer";
+import { Bug } from "@phosphor-icons/react/dist/csr/Bug";
+import { ShieldCheck } from "@phosphor-icons/react/dist/csr/ShieldCheck";
+import { Lock } from "@phosphor-icons/react/dist/csr/Lock";
+import { Key } from "@phosphor-icons/react/dist/csr/Key";
+import { House } from "@phosphor-icons/react/dist/csr/House";
+import { Briefcase } from "@phosphor-icons/react/dist/csr/Briefcase";
+import { Buildings } from "@phosphor-icons/react/dist/csr/Buildings";
+import { Users } from "@phosphor-icons/react/dist/csr/Users";
+import { User } from "@phosphor-icons/react/dist/csr/User";
+import { UserCircle } from "@phosphor-icons/react/dist/csr/UserCircle";
+import { ChatCircle } from "@phosphor-icons/react/dist/csr/ChatCircle";
+import { Envelope } from "@phosphor-icons/react/dist/csr/Envelope";
+import { Phone } from "@phosphor-icons/react/dist/csr/Phone";
+import { Globe } from "@phosphor-icons/react/dist/csr/Globe";
+import { Link } from "@phosphor-icons/react/dist/csr/Link";
+import { Image as ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
+import { Camera } from "@phosphor-icons/react/dist/csr/Camera";
+import { Video } from "@phosphor-icons/react/dist/csr/Video";
+import { Microphone } from "@phosphor-icons/react/dist/csr/Microphone";
+import { Headphones } from "@phosphor-icons/react/dist/csr/Headphones";
+import { MusicNote } from "@phosphor-icons/react/dist/csr/MusicNote";
+import { FilmReel } from "@phosphor-icons/react/dist/csr/FilmReel";
+import { ChartBar } from "@phosphor-icons/react/dist/csr/ChartBar";
+import { ChartLine } from "@phosphor-icons/react/dist/csr/ChartLine";
+import { TrendUp } from "@phosphor-icons/react/dist/csr/TrendUp";
+import { Money } from "@phosphor-icons/react/dist/csr/Money";
+import { CurrencyDollar } from "@phosphor-icons/react/dist/csr/CurrencyDollar";
+import { CreditCard } from "@phosphor-icons/react/dist/csr/CreditCard";
+import { ShoppingCart } from "@phosphor-icons/react/dist/csr/ShoppingCart";
+import { Package } from "@phosphor-icons/react/dist/csr/Package";
+import { Truck } from "@phosphor-icons/react/dist/csr/Truck";
+import { Airplane } from "@phosphor-icons/react/dist/csr/Airplane";
+import { Car } from "@phosphor-icons/react/dist/csr/Car";
+import { Bicycle } from "@phosphor-icons/react/dist/csr/Bicycle";
+import { PaperPlaneTilt } from "@phosphor-icons/react/dist/csr/PaperPlaneTilt";
+import { Megaphone } from "@phosphor-icons/react/dist/csr/Megaphone";
+import { Bell } from "@phosphor-icons/react/dist/csr/Bell";
+import { Smiley } from "@phosphor-icons/react/dist/csr/Smiley";
+import { SmileyWink } from "@phosphor-icons/react/dist/csr/SmileyWink";
+import { SmileyXEyes } from "@phosphor-icons/react/dist/csr/SmileyXEyes";
+import { Coffee } from "@phosphor-icons/react/dist/csr/Coffee";
+import { ForkKnife } from "@phosphor-icons/react/dist/csr/ForkKnife";
+import { Pizza } from "@phosphor-icons/react/dist/csr/Pizza";
+import { Hamburger } from "@phosphor-icons/react/dist/csr/Hamburger";
+import { Cake } from "@phosphor-icons/react/dist/csr/Cake";
+import { BeerBottle } from "@phosphor-icons/react/dist/csr/BeerBottle";
+import { PawPrint } from "@phosphor-icons/react/dist/csr/PawPrint";
+import { Tree } from "@phosphor-icons/react/dist/csr/Tree";
+import { Sun } from "@phosphor-icons/react/dist/csr/Sun";
+import { Moon } from "@phosphor-icons/react/dist/csr/Moon";
+import { CloudRain } from "@phosphor-icons/react/dist/csr/CloudRain";
+import { Snowflake } from "@phosphor-icons/react/dist/csr/Snowflake";
+import { MapPin } from "@phosphor-icons/react/dist/csr/MapPin";
+import { Compass } from "@phosphor-icons/react/dist/csr/Compass";
+import { Clock } from "@phosphor-icons/react/dist/csr/Clock";
+import { Timer } from "@phosphor-icons/react/dist/csr/Timer";
+import { Alarm } from "@phosphor-icons/react/dist/csr/Alarm";
+import { CheckCircle } from "@phosphor-icons/react/dist/csr/CheckCircle";
+import { XCircle } from "@phosphor-icons/react/dist/csr/XCircle";
+import { Warning } from "@phosphor-icons/react/dist/csr/Warning";
+import { Info } from "@phosphor-icons/react/dist/csr/Info";
+import { Question } from "@phosphor-icons/react/dist/csr/Question";
+import { Plus } from "@phosphor-icons/react/dist/csr/Plus";
+import { Minus } from "@phosphor-icons/react/dist/csr/Minus";
+import { ArrowUp } from "@phosphor-icons/react/dist/csr/ArrowUp";
+import { ArrowDown } from "@phosphor-icons/react/dist/csr/ArrowDown";
+import { ArrowLeft } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { ArrowRight } from "@phosphor-icons/react/dist/csr/ArrowRight";
+import { ArrowsClockwise } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
+import { CircleNotch } from "@phosphor-icons/react/dist/csr/CircleNotch";
+import { Spinner } from "@phosphor-icons/react/dist/csr/Spinner";
+import { Circle } from "@phosphor-icons/react/dist/csr/Circle";
+import { Square } from "@phosphor-icons/react/dist/csr/Square";
+import { Triangle } from "@phosphor-icons/react/dist/csr/Triangle";
+import { Hexagon } from "@phosphor-icons/react/dist/csr/Hexagon";
+import { Diamond } from "@phosphor-icons/react/dist/csr/Diamond";
+import { Eye } from "@phosphor-icons/react/dist/csr/Eye";
+import { EyeSlash } from "@phosphor-icons/react/dist/csr/EyeSlash";
+import { MagnifyingGlassPlus } from "@phosphor-icons/react/dist/csr/MagnifyingGlassPlus";
+import { Tag } from "@phosphor-icons/react/dist/csr/Tag";
+import { Hash } from "@phosphor-icons/react/dist/csr/Hash";
+import { At } from "@phosphor-icons/react/dist/csr/At";
+import { Paperclip } from "@phosphor-icons/react/dist/csr/Paperclip";
+import { PushPin } from "@phosphor-icons/react/dist/csr/PushPin";
+import { Trash } from "@phosphor-icons/react/dist/csr/Trash";
+import { PencilSimple } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { FilePlus } from "@phosphor-icons/react/dist/csr/FilePlus";
+import { FileArchive } from "@phosphor-icons/react/dist/csr/FileArchive";
+import { FileCode } from "@phosphor-icons/react/dist/csr/FileCode";
+import { Folders } from "@phosphor-icons/react/dist/csr/Folders";
+import { Cloud } from "@phosphor-icons/react/dist/csr/Cloud";
+import { CloudSun } from "@phosphor-icons/react/dist/csr/CloudSun";
+import { CloudMoon } from "@phosphor-icons/react/dist/csr/CloudMoon";
+import { CloudLightning } from "@phosphor-icons/react/dist/csr/CloudLightning";
+import { Rainbow } from "@phosphor-icons/react/dist/csr/Rainbow";
+import { Wind } from "@phosphor-icons/react/dist/csr/Wind";
+import { Thermometer } from "@phosphor-icons/react/dist/csr/Thermometer";
+import { Mountains } from "@phosphor-icons/react/dist/csr/Mountains";
+import { Waves } from "@phosphor-icons/react/dist/csr/Waves";
+import { Leaf } from "@phosphor-icons/react/dist/csr/Leaf";
+import { Flower } from "@phosphor-icons/react/dist/csr/Flower";
+import { PlantIcon } from "@phosphor-icons/react/dist/csr/Plant";
+import { Sparkle } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { Bird } from "@phosphor-icons/react/dist/csr/Bird";
+import { Dog } from "@phosphor-icons/react/dist/csr/Dog";
+import { Cat } from "@phosphor-icons/react/dist/csr/Cat";
+import { Fish } from "@phosphor-icons/react/dist/csr/Fish";
+import { Horse } from "@phosphor-icons/react/dist/csr/Horse";
+import { Butterfly } from "@phosphor-icons/react/dist/csr/Butterfly";
+import { Atom } from "@phosphor-icons/react/dist/csr/Atom";
+import { Brain } from "@phosphor-icons/react/dist/csr/Brain";
+import { Heartbeat } from "@phosphor-icons/react/dist/csr/Heartbeat";
+import { FirstAidKit } from "@phosphor-icons/react/dist/csr/FirstAidKit";
+import { Pill } from "@phosphor-icons/react/dist/csr/Pill";
+import { Syringe } from "@phosphor-icons/react/dist/csr/Syringe";
+import { Microscope } from "@phosphor-icons/react/dist/csr/Microscope";
+import { TestTube } from "@phosphor-icons/react/dist/csr/TestTube";
+import { Flask } from "@phosphor-icons/react/dist/csr/Flask";
+import { GraduationCap } from "@phosphor-icons/react/dist/csr/GraduationCap";
+import { Student } from "@phosphor-icons/react/dist/csr/Student";
+import { Chalkboard } from "@phosphor-icons/react/dist/csr/Chalkboard";
+import { Books } from "@phosphor-icons/react/dist/csr/Books";
+import { Pencil } from "@phosphor-icons/react/dist/csr/Pencil";
+import { PenNib } from "@phosphor-icons/react/dist/csr/PenNib";
+import { PaintBrush } from "@phosphor-icons/react/dist/csr/PaintBrush";
+import { PaintBucket } from "@phosphor-icons/react/dist/csr/PaintBucket";
+import { Palette } from "@phosphor-icons/react/dist/csr/Palette";
+import { Scissors } from "@phosphor-icons/react/dist/csr/Scissors";
+import { Ruler } from "@phosphor-icons/react/dist/csr/Ruler";
+import { Pen } from "@phosphor-icons/react/dist/csr/Pen";
+import { Gavel } from "@phosphor-icons/react/dist/csr/Gavel";
+import { Balloon } from "@phosphor-icons/react/dist/csr/Balloon";
+import { Gift } from "@phosphor-icons/react/dist/csr/Gift";
+import { GameController } from "@phosphor-icons/react/dist/csr/GameController";
+import { Ticket } from "@phosphor-icons/react/dist/csr/Ticket";
+import { FilmSlate } from "@phosphor-icons/react/dist/csr/FilmSlate";
+import { MusicNotes } from "@phosphor-icons/react/dist/csr/MusicNotes";
+import { Guitar } from "@phosphor-icons/react/dist/csr/Guitar";
+import { Barcode } from "@phosphor-icons/react/dist/csr/Barcode";
+import { QrCode } from "@phosphor-icons/react/dist/csr/QrCode";
+import { Scan } from "@phosphor-icons/react/dist/csr/Scan";
+import { Radio } from "@phosphor-icons/react/dist/csr/Radio";
+import { TelevisionSimple } from "@phosphor-icons/react/dist/csr/TelevisionSimple";
+import { Monitor } from "@phosphor-icons/react/dist/csr/Monitor";
+import { Laptop } from "@phosphor-icons/react/dist/csr/Laptop";
+import { Desktop } from "@phosphor-icons/react/dist/csr/Desktop";
+import { DeviceMobile } from "@phosphor-icons/react/dist/csr/DeviceMobile";
+import { Watch } from "@phosphor-icons/react/dist/csr/Watch";
+import { Mouse } from "@phosphor-icons/react/dist/csr/Mouse";
+import { Keyboard } from "@phosphor-icons/react/dist/csr/Keyboard";
+import { Printer } from "@phosphor-icons/react/dist/csr/Printer";
+import { HardDrives } from "@phosphor-icons/react/dist/csr/HardDrives";
+import { Cpu } from "@phosphor-icons/react/dist/csr/Cpu";
+import { Robot } from "@phosphor-icons/react/dist/csr/Robot";
+import { Toolbox } from "@phosphor-icons/react/dist/csr/Toolbox";
+import { Screwdriver } from "@phosphor-icons/react/dist/csr/Screwdriver";
+import { Wall } from "@phosphor-icons/react/dist/csr/Wall";
+import { Anchor } from "@phosphor-icons/react/dist/csr/Anchor";
+import { Boat } from "@phosphor-icons/react/dist/csr/Boat";
+import { Train } from "@phosphor-icons/react/dist/csr/Train";
+import { Bus } from "@phosphor-icons/react/dist/csr/Bus";
+import { MotorcycleIcon } from "@phosphor-icons/react/dist/csr/Motorcycle";
+import { Subway } from "@phosphor-icons/react/dist/csr/Subway";
+import { Tractor } from "@phosphor-icons/react/dist/csr/Tractor";
+import { Factory } from "@phosphor-icons/react/dist/csr/Factory";
+import { Bank } from "@phosphor-icons/react/dist/csr/Bank";
+import { Building } from "@phosphor-icons/react/dist/csr/Building";
+import { Church } from "@phosphor-icons/react/dist/csr/Church";
+import { Hospital } from "@phosphor-icons/react/dist/csr/Hospital";
+import { Storefront } from "@phosphor-icons/react/dist/csr/Storefront";
+import { PersonSimple } from "@phosphor-icons/react/dist/csr/PersonSimple";
+import { PersonSimpleRun } from "@phosphor-icons/react/dist/csr/PersonSimpleRun";
+import { PersonSimpleBike } from "@phosphor-icons/react/dist/csr/PersonSimpleBike";
+import { BabyCarriage } from "@phosphor-icons/react/dist/csr/BabyCarriage";
+import { Handshake } from "@phosphor-icons/react/dist/csr/Handshake";
+import { Crown } from "@phosphor-icons/react/dist/csr/Crown";
+import { Medal } from "@phosphor-icons/react/dist/csr/Medal";
+import { SealCheck } from "@phosphor-icons/react/dist/csr/SealCheck";
+import { Basket } from "@phosphor-icons/react/dist/csr/Basket";
+import { ShoppingBag } from "@phosphor-icons/react/dist/csr/ShoppingBag";
+import { Wallet } from "@phosphor-icons/react/dist/csr/Wallet";
+import { PiggyBank } from "@phosphor-icons/react/dist/csr/PiggyBank";
+import { Coin } from "@phosphor-icons/react/dist/csr/Coin";
+import { Receipt } from "@phosphor-icons/react/dist/csr/Receipt";
+import { CalendarBlank } from "@phosphor-icons/react/dist/csr/CalendarBlank";
+import { CalendarCheck } from "@phosphor-icons/react/dist/csr/CalendarCheck";
+import { CalendarPlus } from "@phosphor-icons/react/dist/csr/CalendarPlus";
+import { HourglassMedium } from "@phosphor-icons/react/dist/csr/HourglassMedium";
+import { Lifebuoy } from "@phosphor-icons/react/dist/csr/Lifebuoy";
+import { Umbrella } from "@phosphor-icons/react/dist/csr/Umbrella";
+import { Tent } from "@phosphor-icons/react/dist/csr/Tent";
+import { Campfire } from "@phosphor-icons/react/dist/csr/Campfire";
+
+export type { PhosphorIconType };
+
+export const ICON_SET: { name: string; Icon: PhosphorIconType }[] = [
+  { name: "FileText", Icon: FileText },
+  { name: "Folder", Icon: Folder },
+  { name: "FolderOpen", Icon: FolderOpen },
+  { name: "Database", Icon: Database },
+  { name: "Table", Icon: Table },
+  { name: "Kanban", Icon: Kanban },
+  { name: "Calendar", Icon: Calendar },
+  { name: "ClipboardText", Icon: ClipboardText },
+  { name: "Note", Icon: Note },
+  { name: "Notebook", Icon: Notebook },
+  { name: "Book", Icon: Book },
+  { name: "Bookmark", Icon: Bookmark },
+  { name: "Star", Icon: Star },
+  { name: "Heart", Icon: Heart },
+  { name: "Check", Icon: Check },
+  { name: "Flag", Icon: Flag },
+  { name: "Fire", Icon: Fire },
+  { name: "Lightbulb", Icon: Lightbulb },
+  { name: "Lightning", Icon: Lightning },
+  { name: "MagnifyingGlass", Icon: MagnifyingGlass },
+  { name: "Target", Icon: Target },
+  { name: "Trophy", Icon: Trophy },
+  { name: "Rocket", Icon: Rocket },
+  { name: "Gear", Icon: Gear },
+  { name: "Wrench", Icon: Wrench },
+  { name: "Hammer", Icon: Hammer },
+  { name: "Bug", Icon: Bug },
+  { name: "ShieldCheck", Icon: ShieldCheck },
+  { name: "Lock", Icon: Lock },
+  { name: "Key", Icon: Key },
+  { name: "House", Icon: House },
+  { name: "Briefcase", Icon: Briefcase },
+  { name: "Buildings", Icon: Buildings },
+  { name: "Users", Icon: Users },
+  { name: "User", Icon: User },
+  { name: "UserCircle", Icon: UserCircle },
+  { name: "ChatCircle", Icon: ChatCircle },
+  { name: "Envelope", Icon: Envelope },
+  { name: "Phone", Icon: Phone },
+  { name: "Globe", Icon: Globe },
+  { name: "Link", Icon: Link },
+  { name: "Image", Icon: ImageIcon },
+  { name: "Camera", Icon: Camera },
+  { name: "Video", Icon: Video },
+  { name: "Microphone", Icon: Microphone },
+  { name: "Headphones", Icon: Headphones },
+  { name: "MusicNote", Icon: MusicNote },
+  { name: "FilmReel", Icon: FilmReel },
+  { name: "ChartBar", Icon: ChartBar },
+  { name: "ChartLine", Icon: ChartLine },
+  { name: "TrendUp", Icon: TrendUp },
+  { name: "Money", Icon: Money },
+  { name: "CurrencyDollar", Icon: CurrencyDollar },
+  { name: "CreditCard", Icon: CreditCard },
+  { name: "ShoppingCart", Icon: ShoppingCart },
+  { name: "Package", Icon: Package },
+  { name: "Truck", Icon: Truck },
+  { name: "Airplane", Icon: Airplane },
+  { name: "Car", Icon: Car },
+  { name: "Bicycle", Icon: Bicycle },
+  { name: "PaperPlaneTilt", Icon: PaperPlaneTilt },
+  { name: "Megaphone", Icon: Megaphone },
+  { name: "Bell", Icon: Bell },
+  { name: "Smiley", Icon: Smiley },
+  { name: "SmileyWink", Icon: SmileyWink },
+  { name: "SmileyXEyes", Icon: SmileyXEyes },
+  { name: "Coffee", Icon: Coffee },
+  { name: "ForkKnife", Icon: ForkKnife },
+  { name: "Pizza", Icon: Pizza },
+  { name: "Hamburger", Icon: Hamburger },
+  { name: "Cake", Icon: Cake },
+  { name: "BeerBottle", Icon: BeerBottle },
+  { name: "PawPrint", Icon: PawPrint },
+  { name: "Tree", Icon: Tree },
+  { name: "Sun", Icon: Sun },
+  { name: "Moon", Icon: Moon },
+  { name: "CloudRain", Icon: CloudRain },
+  { name: "Snowflake", Icon: Snowflake },
+  { name: "MapPin", Icon: MapPin },
+  { name: "Compass", Icon: Compass },
+  { name: "Clock", Icon: Clock },
+  { name: "Timer", Icon: Timer },
+  { name: "Alarm", Icon: Alarm },
+  { name: "CheckCircle", Icon: CheckCircle },
+  { name: "XCircle", Icon: XCircle },
+  { name: "Warning", Icon: Warning },
+  { name: "Info", Icon: Info },
+  { name: "Question", Icon: Question },
+  { name: "Plus", Icon: Plus },
+  { name: "Minus", Icon: Minus },
+  { name: "ArrowUp", Icon: ArrowUp },
+  { name: "ArrowDown", Icon: ArrowDown },
+  { name: "ArrowLeft", Icon: ArrowLeft },
+  { name: "ArrowRight", Icon: ArrowRight },
+  { name: "ArrowsClockwise", Icon: ArrowsClockwise },
+  { name: "CircleNotch", Icon: CircleNotch },
+  { name: "Spinner", Icon: Spinner },
+  { name: "Circle", Icon: Circle },
+  { name: "Square", Icon: Square },
+  { name: "Triangle", Icon: Triangle },
+  { name: "Hexagon", Icon: Hexagon },
+  { name: "Diamond", Icon: Diamond },
+  { name: "Eye", Icon: Eye },
+  { name: "EyeSlash", Icon: EyeSlash },
+  { name: "MagnifyingGlassPlus", Icon: MagnifyingGlassPlus },
+  { name: "Tag", Icon: Tag },
+  { name: "Hash", Icon: Hash },
+  { name: "At", Icon: At },
+  { name: "Paperclip", Icon: Paperclip },
+  { name: "PushPin", Icon: PushPin },
+  { name: "Trash", Icon: Trash },
+  { name: "PencilSimple", Icon: PencilSimple },
+  { name: "FilePlus", Icon: FilePlus },
+  { name: "FileArchive", Icon: FileArchive },
+  { name: "FileCode", Icon: FileCode },
+  { name: "Folders", Icon: Folders },
+  { name: "Cloud", Icon: Cloud },
+  { name: "CloudSun", Icon: CloudSun },
+  { name: "CloudMoon", Icon: CloudMoon },
+  { name: "CloudLightning", Icon: CloudLightning },
+  { name: "Rainbow", Icon: Rainbow },
+  { name: "Wind", Icon: Wind },
+  { name: "Thermometer", Icon: Thermometer },
+  { name: "Mountains", Icon: Mountains },
+  { name: "Waves", Icon: Waves },
+  { name: "Leaf", Icon: Leaf },
+  { name: "Flower", Icon: Flower },
+  { name: "Plant", Icon: PlantIcon },
+  { name: "Sparkle", Icon: Sparkle },
+  { name: "Bird", Icon: Bird },
+  { name: "Dog", Icon: Dog },
+  { name: "Cat", Icon: Cat },
+  { name: "Fish", Icon: Fish },
+  { name: "Horse", Icon: Horse },
+  { name: "Butterfly", Icon: Butterfly },
+  { name: "Atom", Icon: Atom },
+  { name: "Brain", Icon: Brain },
+  { name: "Heartbeat", Icon: Heartbeat },
+  { name: "FirstAidKit", Icon: FirstAidKit },
+  { name: "Pill", Icon: Pill },
+  { name: "Syringe", Icon: Syringe },
+  { name: "Microscope", Icon: Microscope },
+  { name: "TestTube", Icon: TestTube },
+  { name: "Flask", Icon: Flask },
+  { name: "GraduationCap", Icon: GraduationCap },
+  { name: "Student", Icon: Student },
+  { name: "Chalkboard", Icon: Chalkboard },
+  { name: "Books", Icon: Books },
+  { name: "Pencil", Icon: Pencil },
+  { name: "PenNib", Icon: PenNib },
+  { name: "PaintBrush", Icon: PaintBrush },
+  { name: "PaintBucket", Icon: PaintBucket },
+  { name: "Palette", Icon: Palette },
+  { name: "Scissors", Icon: Scissors },
+  { name: "Ruler", Icon: Ruler },
+  { name: "Pen", Icon: Pen },
+  { name: "Gavel", Icon: Gavel },
+  { name: "Balloon", Icon: Balloon },
+  { name: "Gift", Icon: Gift },
+  { name: "GameController", Icon: GameController },
+  { name: "Ticket", Icon: Ticket },
+  { name: "FilmSlate", Icon: FilmSlate },
+  { name: "MusicNotes", Icon: MusicNotes },
+  { name: "Guitar", Icon: Guitar },
+  { name: "Barcode", Icon: Barcode },
+  { name: "QrCode", Icon: QrCode },
+  { name: "Scan", Icon: Scan },
+  { name: "Radio", Icon: Radio },
+  { name: "TelevisionSimple", Icon: TelevisionSimple },
+  { name: "Monitor", Icon: Monitor },
+  { name: "Laptop", Icon: Laptop },
+  { name: "Desktop", Icon: Desktop },
+  { name: "DeviceMobile", Icon: DeviceMobile },
+  { name: "Watch", Icon: Watch },
+  { name: "Mouse", Icon: Mouse },
+  { name: "Keyboard", Icon: Keyboard },
+  { name: "Printer", Icon: Printer },
+  { name: "HardDrives", Icon: HardDrives },
+  { name: "Cpu", Icon: Cpu },
+  { name: "Robot", Icon: Robot },
+  { name: "Toolbox", Icon: Toolbox },
+  { name: "Screwdriver", Icon: Screwdriver },
+  { name: "Wall", Icon: Wall },
+  { name: "Anchor", Icon: Anchor },
+  { name: "Boat", Icon: Boat },
+  { name: "Train", Icon: Train },
+  { name: "Bus", Icon: Bus },
+  { name: "Motorcycle", Icon: MotorcycleIcon },
+  { name: "Subway", Icon: Subway },
+  { name: "Tractor", Icon: Tractor },
+  { name: "Factory", Icon: Factory },
+  { name: "Bank", Icon: Bank },
+  { name: "Building", Icon: Building },
+  { name: "Church", Icon: Church },
+  { name: "Hospital", Icon: Hospital },
+  { name: "Storefront", Icon: Storefront },
+  { name: "PersonSimple", Icon: PersonSimple },
+  { name: "PersonSimpleRun", Icon: PersonSimpleRun },
+  { name: "PersonSimpleBike", Icon: PersonSimpleBike },
+  { name: "BabyCarriage", Icon: BabyCarriage },
+  { name: "Handshake", Icon: Handshake },
+  { name: "Crown", Icon: Crown },
+  { name: "Medal", Icon: Medal },
+  { name: "SealCheck", Icon: SealCheck },
+  { name: "Basket", Icon: Basket },
+  { name: "ShoppingBag", Icon: ShoppingBag },
+  { name: "Wallet", Icon: Wallet },
+  { name: "PiggyBank", Icon: PiggyBank },
+  { name: "Coin", Icon: Coin },
+  { name: "Receipt", Icon: Receipt },
+  { name: "CalendarBlank", Icon: CalendarBlank },
+  { name: "CalendarCheck", Icon: CalendarCheck },
+  { name: "CalendarPlus", Icon: CalendarPlus },
+  { name: "HourglassMedium", Icon: HourglassMedium },
+  { name: "Lifebuoy", Icon: Lifebuoy },
+  { name: "Umbrella", Icon: Umbrella },
+  { name: "Tent", Icon: Tent },
+  { name: "Campfire", Icon: Campfire },
+];
+
+export const ICON_BY_NAME = new Map(ICON_SET.map((e) => [e.name, e.Icon]));

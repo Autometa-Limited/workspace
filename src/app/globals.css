@@ -1,0 +1,570 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Notion-inspired neutrals + Autometa orange accent.
+ *
+ * Notion's distinctive warmth comes from a ~40-45° hue on its "grays"
+ * (a slight yellow tint) instead of a neutral 0° gray. Text is not pure
+ * black (#37352F, HSL ~45 8% 20%) and panel surfaces are not pure white
+ * (#F7F6F3 sidebar, ~45 20% 96%).
+ *
+ * Primary/accent stays on Autometa's brand orange (HSL 24 95% 53%) so
+ * the workspace feels consistent with the OKR and other org surfaces
+ * instead of swapping to Notion's signature blue.
+ */
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 45 8% 20%;
+    --card: 0 0% 100%;
+    --card-foreground: 45 8% 20%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 45 8% 20%;
+    /* Primary stays near-black for buttons so the brand orange is reserved
+       for accent moments (active sidebar row, focus ring, badges). Notion
+       does the same — their CTA buttons are charcoal, the red shows up
+       only in the logo and highlights. */
+    --primary: 30 8% 17%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 45 20% 96%;
+    --secondary-foreground: 45 8% 20%;
+    --muted: 45 20% 96%;
+    --muted-foreground: 45 5% 49%;
+    --accent: 45 15% 92%;
+    --accent-foreground: 45 8% 20%;
+    --destructive: 0 72% 56%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 40 5% 91%;
+    --input: 40 5% 91%;
+    /* Focus ring keeps Autometa orange so form fields still feel on-brand. */
+    --ring: 24 95% 53%;
+    /* Brand accent — single source of truth for orange highlights, washes,
+       chips, selected states. Components use `brand` (Tailwind) instead of
+       hardcoded orange-*; an org can override --brand to re-theme. */
+    --brand: 24 95% 53%;
+    --brand-foreground: 0 0% 100%;
+    /* Semantic status colors — single source of truth. Use Tailwind
+       success/warning/info (or Badge variants) instead of bg-green-500 etc. */
+    --success: 142 68% 40%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 92% 48%;
+    --warning-foreground: 0 0% 100%;
+    --info: 217 88% 56%;
+    --info-foreground: 0 0% 100%;
+    /* Single radius standard — every rounded-sm/md/lg derives from this
+       (see tailwind borderRadius). Bump here to re-round the whole app;
+       components must not hardcode rounded-xl/full. */
+    --radius: 0.625rem;
+
+    /* Sidebar: dark charcoal panel with orange active highlight, same
+       Notion move — dark rail against a light content area makes the app
+       chrome disappear and the current section's orange accent pop. */
+    --sidebar-background: 30 6% 13%;
+    --sidebar-foreground: 30 5% 78%;
+    --sidebar-primary: 24 95% 53%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 30 5% 20%;
+    --sidebar-accent-foreground: 30 5% 95%;
+    --sidebar-border: 30 5% 20%;
+    --sidebar-ring: 24 95% 53%;
+    --chart-1: 24 95% 53%;
+    --chart-2: 160 55% 45%;
+    --chart-3: 35 85% 58%;
+    --chart-4: 280 55% 60%;
+    --chart-5: 340 70% 58%;
+  }
+
+  .dark {
+    /* Notion dark: bg #1F1F1F, panel #252525, sidebar slightly deeper.
+       Hue stays warm (30-45°) so dark mode doesn't feel sterile. */
+    --background: 30 5% 12%;
+    --foreground: 30 10% 94%;
+    --card: 30 5% 14%;
+    --card-foreground: 30 10% 94%;
+    --popover: 30 5% 15%;
+    --popover-foreground: 30 10% 94%;
+    --primary: 24 95% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 30 5% 18%;
+    --secondary-foreground: 30 10% 94%;
+    --muted: 30 5% 16%;
+    --muted-foreground: 30 5% 65%;
+    --accent: 30 5% 20%;
+    --accent-foreground: 30 10% 94%;
+    --destructive: 4 80% 65%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 30 5% 22%;
+    --input: 30 5% 22%;
+    --ring: 24 95% 60%;
+    --brand: 24 95% 60%;
+    --brand-foreground: 0 0% 100%;
+    --success: 142 60% 50%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 90% 58%;
+    --warning-foreground: 0 0% 100%;
+    --info: 217 88% 66%;
+    --info-foreground: 0 0% 100%;
+
+    /* Sidebar slightly darker than bg so panel boundary reads cleanly. */
+    --sidebar-background: 30 5% 10%;
+    --sidebar-foreground: 30 10% 85%;
+    --sidebar-primary: 24 95% 60%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 30 5% 16%;
+    --sidebar-accent-foreground: 30 10% 94%;
+    --sidebar-border: 30 5% 18%;
+    --sidebar-ring: 24 95% 60%;
+    --chart-1: 24 95% 60%;
+    --chart-2: 160 55% 55%;
+    --chart-3: 35 85% 65%;
+    --chart-4: 280 55% 70%;
+    --chart-5: 340 70% 65%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* ── App page wash ───────────────────────────────────────────────────
+   Subtle, theme-aware brand wash for dashboard pages. Token-driven
+   (--brand), so it follows light/dark and any per-org accent override.
+   Applied once in the org dashboard layout — pages don't hardcode it. */
+.app-wash {
+  background-image: linear-gradient(
+    to bottom,
+    hsl(var(--brand) / 0.05),
+    transparent 35%
+  );
+}
+
+/* Custom scrollbar */
+@layer utilities {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--muted)) transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--muted-foreground) / 0.3);
+    border-radius: 3px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--muted-foreground) / 0.5);
+  }
+}
+
+/* Always-visible scrollbar — outside @layer for max specificity on macOS */
+.scrollbar-visible {
+  overflow-x: scroll !important;
+  scrollbar-width: auto !important;
+  scrollbar-color: rgba(128, 128, 128, 0.5) rgba(128, 128, 128, 0.1) !important;
+}
+
+.scrollbar-visible::-webkit-scrollbar {
+  height: 12px !important;
+  -webkit-appearance: scrollbar !important;
+}
+
+.scrollbar-visible::-webkit-scrollbar-track {
+  background: rgba(128, 128, 128, 0.1) !important;
+  border-radius: 6px !important;
+}
+
+.scrollbar-visible::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.45) !important;
+  border-radius: 6px !important;
+  border: 2px solid transparent !important;
+  background-clip: padding-box !important;
+}
+
+.scrollbar-visible::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.65) !important;
+}
+
+/* Static blocks preview — first-paint stand-in for BlockEditor. Mounted
+   under the editor column so Chrome's LCP probe captures a real
+   server-rendered paragraph (~hundreds of ms) instead of the BlockNote
+   paragraph that only paints after Liveblocks + ProseMirror are ready
+   (~24s on cold loads). Sizes/spacing match BlockNote's bn-* classes
+   closely enough that there's no perceptible shift when the live
+   editor takes over (CLS budget stays well under 0.05). */
+.bn-static-preview {
+  padding: 1.5rem 3.5rem 0 3.5rem;
+  font-size: 1rem;
+  line-height: 1.6;
+  color: hsl(var(--foreground));
+}
+.bn-static-paragraph {
+  margin: 0 0 0.25em 0;
+  min-height: 1.5em;
+}
+.bn-static-heading {
+  font-weight: 700;
+  margin: 0.6em 0 0.25em 0;
+  line-height: 1.25;
+}
+.bn-static-preview h1.bn-static-heading {
+  font-size: 1.875rem;
+}
+.bn-static-preview h2.bn-static-heading {
+  font-size: 1.5rem;
+}
+.bn-static-preview h3.bn-static-heading {
+  font-size: 1.25rem;
+}
+.bn-static-list {
+  margin: 0 0 0.25em 0;
+  padding-left: 1.5em;
+}
+.bn-static-todo {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+  margin: 0 0 0.25em 0;
+}
+.bn-static-todo input[type="checkbox"] {
+  margin-top: 0.4em;
+}
+.bn-static-quote {
+  border-left: 3px solid hsl(var(--border));
+  padding-left: 1em;
+  margin: 0.5em 0;
+  color: hsl(var(--muted-foreground));
+}
+.bn-static-hr {
+  border: none;
+  border-top: 1px solid hsl(var(--border));
+  margin: 1em 0;
+}
+.bn-static-code {
+  background: hsl(var(--muted));
+  padding: 0.75em 1em;
+  border-radius: 0.375rem;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.875rem;
+  overflow-x: auto;
+}
+.bn-static-image {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Workspace per-user theme — applied via `.wsp-theme-<id>` class on
+   the workspace column wrapper (see WorkspaceThemeProvider). Each
+   block overrides the shared CSS variables for the scoped subtree
+   and points `--font-body` / `--font-heading` at one of the
+   `next/font` variables registered in src/app/layout.tsx.
+   OKR pages (/tasks, /sprints, /retros, /dashboard) intentionally
+   sit outside this scope so the operational surfaces stay on the
+   global Autometa theme regardless of each user's workspace pick. */
+
+/* ── Default fonts (used as fallback) ─────────────────────────────── */
+.wsp-theme-default-light,
+.wsp-theme-default-dark {
+  --font-body: var(--font-sans);
+  --font-heading: var(--font-sans);
+}
+
+/* ── Default Light: pin Autometa light palette ───────────────────────
+   Mirrors :root so even when the global <html> is in dark mode the
+   workspace subtree paints with the light Autometa palette. */
+.wsp-theme-default-light {
+  --background: 0 0% 100%;
+  --foreground: 45 8% 20%;
+  --card: 0 0% 100%;
+  --card-foreground: 45 8% 20%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 45 8% 20%;
+  --primary: 30 8% 17%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 45 20% 96%;
+  --secondary-foreground: 45 8% 20%;
+  --muted: 45 20% 96%;
+  --muted-foreground: 45 5% 49%;
+  --accent: 45 15% 92%;
+  --accent-foreground: 45 8% 20%;
+  --destructive: 0 72% 56%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 40 5% 91%;
+  --input: 40 5% 91%;
+  --ring: 24 95% 53%;
+}
+
+/* ── Default Dark: pin Autometa dark palette ─────────────────────────
+   Mirrors .dark so even when the global <html> is in light mode the
+   workspace subtree paints with the dark Autometa palette. The layout
+   also adds the `dark` class on the wrapper, so Tailwind `dark:`
+   variants flip correctly inside this subtree. */
+.wsp-theme-default-dark {
+  --background: 30 5% 12%;
+  --foreground: 30 10% 94%;
+  --card: 30 5% 14%;
+  --card-foreground: 30 10% 94%;
+  --popover: 30 5% 15%;
+  --popover-foreground: 30 10% 94%;
+  --primary: 24 95% 60%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 30 5% 18%;
+  --secondary-foreground: 30 10% 94%;
+  --muted: 30 5% 16%;
+  --muted-foreground: 30 5% 65%;
+  --accent: 30 5% 20%;
+  --accent-foreground: 30 10% 94%;
+  --destructive: 4 80% 65%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 30 5% 22%;
+  --input: 30 5% 22%;
+  --ring: 24 95% 60%;
+}
+
+/* ── Paper: cream pages + Lora serif everywhere ──────────────────── */
+.wsp-theme-paper {
+  --background: 38 50% 95%;
+  --foreground: 30 14% 16%;
+  --card: 38 45% 97%;
+  --card-foreground: 30 14% 16%;
+  --popover: 38 45% 97%;
+  --popover-foreground: 30 14% 16%;
+  --primary: 25 50% 36%;
+  --primary-foreground: 38 50% 95%;
+  --secondary: 38 35% 90%;
+  --secondary-foreground: 30 14% 16%;
+  --muted: 38 35% 90%;
+  --muted-foreground: 30 10% 40%;
+  --accent: 38 30% 85%;
+  --accent-foreground: 30 14% 16%;
+  --border: 35 25% 82%;
+  --input: 35 25% 82%;
+  --ring: 25 50% 36%;
+  --font-body: var(--font-wsp-serif);
+  --font-heading: var(--font-wsp-serif);
+}
+
+/* ── Notebook: soft beige + handwritten Caveat headings ─────────── */
+.wsp-theme-notebook {
+  --background: 38 55% 92%;
+  --foreground: 30 18% 14%;
+  --card: 38 50% 95%;
+  --card-foreground: 30 18% 14%;
+  --popover: 38 50% 95%;
+  --popover-foreground: 30 18% 14%;
+  --primary: 25 60% 42%;
+  --primary-foreground: 38 55% 92%;
+  --secondary: 38 40% 87%;
+  --secondary-foreground: 30 18% 14%;
+  --muted: 38 40% 87%;
+  --muted-foreground: 30 12% 40%;
+  --accent: 38 35% 83%;
+  --accent-foreground: 30 18% 14%;
+  --border: 35 28% 80%;
+  --input: 35 28% 80%;
+  --ring: 25 60% 42%;
+  --font-body: var(--font-wsp-serif);
+  --font-heading: var(--font-wsp-caveat);
+}
+/* Caveat is loose — bump heading size so it doesn't read as small. */
+.wsp-theme-notebook :is(h1, h2, h3, h4) {
+  font-weight: 700;
+  letter-spacing: 0.005em;
+}
+
+/* ── Sketch: off-white + Shadows Into Light headings ────────────── */
+.wsp-theme-sketch {
+  --background: 45 30% 97%;
+  --foreground: 30 8% 18%;
+  --card: 0 0% 100%;
+  --card-foreground: 30 8% 18%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 30 8% 18%;
+  --primary: 220 10% 40%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 45 18% 92%;
+  --secondary-foreground: 30 8% 18%;
+  --muted: 45 18% 92%;
+  --muted-foreground: 30 5% 45%;
+  --accent: 45 15% 88%;
+  --accent-foreground: 30 8% 18%;
+  --border: 40 8% 86%;
+  --input: 40 8% 86%;
+  --ring: 220 10% 40%;
+  --font-body: var(--font-sans);
+  --font-heading: var(--font-wsp-shadows);
+}
+
+/* ── Diary: warm rose + Indie Flower flowing hand ───────────────── */
+.wsp-theme-diary {
+  --background: 14 40% 95%;
+  --foreground: 14 20% 22%;
+  --card: 14 35% 97%;
+  --card-foreground: 14 20% 22%;
+  --popover: 14 35% 97%;
+  --popover-foreground: 14 20% 22%;
+  --primary: 6 55% 50%;
+  --primary-foreground: 14 40% 95%;
+  --secondary: 14 30% 90%;
+  --secondary-foreground: 14 20% 22%;
+  --muted: 14 30% 90%;
+  --muted-foreground: 14 12% 42%;
+  --accent: 14 28% 86%;
+  --accent-foreground: 14 20% 22%;
+  --border: 14 20% 84%;
+  --input: 14 20% 84%;
+  --ring: 6 55% 50%;
+  --font-body: var(--font-wsp-serif);
+  --font-heading: var(--font-wsp-indie);
+}
+
+/* ── Default Dark: current dark palette ─────────────────────────── */
+/* (inherits .dark root) */
+
+/* ── Midnight: deep navy + Caveat headings ──────────────────────── */
+.wsp-theme-midnight {
+  --background: 218 45% 11%;
+  --foreground: 215 25% 88%;
+  --card: 218 40% 13%;
+  --card-foreground: 215 25% 88%;
+  --popover: 218 40% 15%;
+  --popover-foreground: 215 25% 88%;
+  --primary: 210 90% 65%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 218 35% 18%;
+  --secondary-foreground: 215 25% 88%;
+  --muted: 218 35% 16%;
+  --muted-foreground: 215 15% 65%;
+  --accent: 218 35% 20%;
+  --accent-foreground: 215 25% 88%;
+  --border: 218 30% 22%;
+  --input: 218 30% 22%;
+  --ring: 210 90% 65%;
+  --font-body: var(--font-wsp-serif);
+  --font-heading: var(--font-wsp-caveat);
+}
+.wsp-theme-midnight :is(h1, h2, h3, h4) {
+  font-weight: 700;
+}
+
+/* ── Carbon: true black + pixel headings ────────────────────────── */
+.wsp-theme-carbon {
+  --background: 0 0% 4%;
+  --foreground: 0 0% 92%;
+  --card: 0 0% 7%;
+  --card-foreground: 0 0% 92%;
+  --popover: 0 0% 7%;
+  --popover-foreground: 0 0% 92%;
+  --primary: 130 60% 55%;
+  --primary-foreground: 0 0% 4%;
+  --secondary: 0 0% 12%;
+  --secondary-foreground: 0 0% 92%;
+  --muted: 0 0% 10%;
+  --muted-foreground: 0 0% 60%;
+  --accent: 0 0% 14%;
+  --accent-foreground: 0 0% 92%;
+  --border: 0 0% 18%;
+  --input: 0 0% 18%;
+  --ring: 130 60% 55%;
+  --font-body: var(--font-mono);
+  --font-heading: var(--font-wsp-pixel);
+}
+/* Press Start 2P is enormous at default font-size — shrink so the
+   pixel feel doesn't break the line height. */
+.wsp-theme-carbon h1 {
+  font-size: 1.5rem;
+  line-height: 1.4;
+}
+.wsp-theme-carbon h2 {
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+.wsp-theme-carbon h3 {
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+/* ── Twilight: warm dark mauve + Indie Flower ───────────────────── */
+.wsp-theme-twilight {
+  --background: 335 18% 14%;
+  --foreground: 14 30% 92%;
+  --card: 335 16% 17%;
+  --card-foreground: 14 30% 92%;
+  --popover: 335 16% 19%;
+  --popover-foreground: 14 30% 92%;
+  --primary: 350 70% 70%;
+  --primary-foreground: 335 18% 14%;
+  --secondary: 335 14% 22%;
+  --secondary-foreground: 14 30% 92%;
+  --muted: 335 14% 20%;
+  --muted-foreground: 14 15% 65%;
+  --accent: 335 14% 24%;
+  --accent-foreground: 14 30% 92%;
+  --border: 335 12% 26%;
+  --input: 335 12% 26%;
+  --ring: 350 70% 70%;
+  --font-body: var(--font-wsp-serif);
+  --font-heading: var(--font-wsp-indie);
+}
+
+/* ── Apply --font-body / --font-heading where they exist ────────── */
+/* Tailwind's `font-sans` / component-level `font-*` classes set
+   `font-family` directly on inner elements (buttons, inputs, page
+   cards, etc.), which beats a single rule on the wrapper through
+   inheritance. To make the theme actually apply, force every
+   descendant to inherit the wrapper's font, then override for
+   headings (heading font) and code/pre (mono regardless of theme).
+   Without the `*` rule only top-level direct-text nodes pick up the
+   theme font — exactly the bug the screenshot showed where the page
+   heading went to Caveat but every button/card label stayed Inter. */
+[class*="wsp-theme-"] {
+  font-family: var(--font-body, var(--font-sans));
+}
+[class*="wsp-theme-"] * {
+  font-family: inherit;
+}
+[class*="wsp-theme-"] :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--font-heading, var(--font-sans)) !important;
+}
+[class*="wsp-theme-"] :is(code, pre, kbd, samp) {
+  font-family: var(--font-mono);
+}
+/* BlockNote (the page editor that renders on /workspace/<pageId>)
+   hardcodes --bn-font-family to Inter and re-applies it with
+   `!important` in blocknote-notion.css. To make the theme reach the
+   page body too, override that variable inside the workspace wrapper
+   so the editor surface picks up the theme's body font. Headings
+   inside the editor still get --font-heading from the rule above. */
+[class*="wsp-theme-"] .bn-container,
+[class*="wsp-theme-"] .bn-container[data-color-scheme="light"],
+[class*="wsp-theme-"] .bn-container[data-color-scheme="dark"] {
+  --bn-font-family: var(--font-body, var(--font-sans)) !important;
+}
+
+/* Global loading bar — indeterminate animation. The 33%-wide knob slides
+   left-to-right across the top of the page while any tracked promise is
+   in flight. Keep the timing tight (1.2s) so the motion reads as "active"
+   rather than "stuck"; pair with a 200ms opacity fade on dismount in the
+   component so the bar doesn't disappear with a hard cut. */
+@keyframes loading-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}
