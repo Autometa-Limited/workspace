@@ -129,7 +129,7 @@ describe("DatabaseBoardView — '+ New page' footer", () => {
     // Navigation fires synchronously on click — the insert runs in the
     // background — so the user is never left staring at a frozen footer.
     expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0][0]).toContain("/org/acme/");
+    expect(push.mock.calls[0][0]).toContain("/workspace/");
     await waitFor(() => expect(createDatabaseRow).toHaveBeenCalled());
   });
 });

@@ -121,14 +121,16 @@ describe("resolvePageId", () => {
 });
 
 describe("workspacePageHref", () => {
-  it("builds the full org-scoped workspace URL", () => {
+  // The standalone workspace uses a clean /workspace/<slug> URL — the orgSlug
+  // arg is kept for signature compatibility but no longer appears in the path.
+  it("builds the clean workspace URL (no /org segment)", () => {
     expect(
       workspacePageHref("ai-labs", {
         id: "a0000001-0000-0000-0000-000000000001",
         title: "Content Pipeline",
       }),
     ).toBe(
-      "/org/ai-labs/workspace/content-pipeline-a0000001000000000000000000000001",
+      "/workspace/content-pipeline-a0000001000000000000000000000001",
     );
   });
 
@@ -137,6 +139,6 @@ describe("workspacePageHref", () => {
       workspacePageHref("ai-labs", {
         id: "a0000001-0000-0000-0000-000000000001",
       }),
-    ).toBe("/org/ai-labs/workspace/untitled-a0000001000000000000000000000001");
+    ).toBe("/workspace/untitled-a0000001000000000000000000000001");
   });
 });
