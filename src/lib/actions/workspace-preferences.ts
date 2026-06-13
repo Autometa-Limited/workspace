@@ -20,9 +20,19 @@ import {
   DEFAULT_WORKSPACE_THEME_ID,
   WORKSPACE_THEME_IDS,
 } from "@/lib/workspace/themes";
+import {
+  DEFAULT_HOME_ILLUSTRATION,
+  normalizeHomeIllustration,
+  type HomeIllustration,
+} from "@/lib/workspace/home-illustration";
+
+// Re-export the type so existing imports from this module keep working
+// (a type re-export is allowed in a "use server" file; a value/object is not).
+export type { HomeIllustration } from "@/lib/workspace/home-illustration";
 
 export interface WorkspacePreferences {
   theme_id: string;
+  home_illustration: HomeIllustration;
 }
 
 // Resolve the Supabase auth user id directly — the CurrentUser type
@@ -45,15 +55,25 @@ async function getAuthUserId(): Promise<string | null> {
  *  the user is unauthenticated or has no row yet. */
 export async function getMyWorkspacePreferences(): Promise<WorkspacePreferences> {
   const userId = await getAuthUserId();
-  if (!userId) return { theme_id: DEFAULT_WORKSPACE_THEME_ID };
+  if (!userId)
+    return {
+      theme_id: DEFAULT_WORKSPACE_THEME_ID,
+      home_illustration: DEFAULT_HOME_ILLUSTRATION,
+    };
   const supabase = await createAdminClient();
+  // select("*") so the read stays resilient if the home_illustration column
+  // hasn't been migrated onto this database yet — the field is simply absent
+  // and normalizes to "auto" rather than failing the whole preferences read.
   const { data } = await supabase
     .from("user_workspace_preferences")
-    .select("theme_id")
+    .select("*")
     .eq("user_id", userId)
     .maybeSingle();
   return {
     theme_id: data?.theme_id ?? DEFAULT_WORKSPACE_THEME_ID,
+    home_illustration: normalizeHomeIllustration(
+      (data as { home_illustration?: unknown } | null)?.home_illustration,
+    ),
   };
 }
 
@@ -79,6 +99,37 @@ export async function updateMyWorkspacePreferences(args: {
   );
   if (error) {
     console.error("[updateMyWorkspacePreferences] upsert failed:", error);
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
+/** Upsert the caller's home-illustration choice. Validates the shape so a
+ *  client can't store arbitrary JSON, and (for custom) requires a non-empty
+ *  string url. Does not touch theme_id — a brand-new row keeps the default. */
+export async function updateMyHomeIllustration(
+  value: HomeIllustration,
+): Promise<{ ok: boolean; error?: string }> {
+  const userId = await getAuthUserId();
+  if (!userId) return { ok: false, error: "Not signed in" };
+
+  const normalized = normalizeHomeIllustration(value);
+  // Reject a "custom" request that lost its url during normalization.
+  if (value.mode === "custom" && normalized.mode !== "custom") {
+    return { ok: false, error: "Custom illustration requires an image url" };
+  }
+
+  const supabase = await createAdminClient();
+  const { error } = await supabase.from("user_workspace_preferences").upsert(
+    {
+      user_id: userId,
+      home_illustration: normalized,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "user_id" },
+  );
+  if (error) {
+    console.error("[updateMyHomeIllustration] upsert failed:", error);
     return { ok: false, error: error.message };
   }
   return { ok: true };

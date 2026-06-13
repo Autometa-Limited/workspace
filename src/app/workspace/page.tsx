@@ -48,6 +48,7 @@ export default async function WorkspaceHomePage() {
       teamspaces={teamspaceNodes}
       favorites={favoriteNodes}
       initialThemeId={prefs.theme_id}
+      initialHomeIllustration={prefs.home_illustration}
     />
   );
 }
