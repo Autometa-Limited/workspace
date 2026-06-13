@@ -16,7 +16,13 @@ import {
   LayoutGrid,
   Download,
   Users,
+  ChevronRight,
 } from "lucide-react";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -61,6 +67,38 @@ function pageIcon(type: string) {
     <Database className="h-4 w-4 shrink-0 text-muted-foreground" />
   ) : (
     <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+  );
+}
+
+/**
+ * A collapsible sidebar section. Default-collapsed so the tree stays short and
+ * the sidebar itself doesn't need to scroll — only an expanded group reveals its
+ * rows, and any overflow scrolls inside the nav, not the whole shell.
+ */
+function CollapsibleGroup({
+  label,
+  defaultOpen = false,
+  action,
+  children,
+}: {
+  label: string;
+  defaultOpen?: boolean;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <Collapsible defaultOpen={defaultOpen} className="group/cg">
+      <div className="flex items-center justify-between pr-1">
+        <CollapsibleTrigger className="flex flex-1 items-center gap-1 rounded px-2 py-1 text-xs font-bold uppercase tracking-wide text-foreground hover:bg-muted">
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/cg:rotate-90" />
+          <span className="truncate">{label}</span>
+        </CollapsibleTrigger>
+        {action}
+      </div>
+      <CollapsibleContent className="mt-0.5 space-y-0.5">
+        {children}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -161,12 +199,9 @@ export function WorkspaceSidebar({
         <Row icon={<FilePlus2 className="h-4 w-4 text-muted-foreground" />} label="New page" onClick={newPage} />
       </div>
 
-      <nav className="scrollbar-thin flex-1 space-y-4 overflow-y-auto px-2 py-1">
+      <nav className="scrollbar-thin flex-1 space-y-2 overflow-y-auto px-2 py-1">
         {favorites.length > 0 && (
-          <div>
-            <div className="mb-1 px-2 text-xs font-bold uppercase tracking-wide text-foreground">
-              Favorites
-            </div>
+          <CollapsibleGroup label="Favorites" defaultOpen>
             {favorites.map((f) => (
               <Link
                 key={f.id}
@@ -177,75 +212,67 @@ export function WorkspaceSidebar({
                 <span className="truncate">{f.title || "Untitled"}</span>
               </Link>
             ))}
-          </div>
+          </CollapsibleGroup>
         )}
 
-        <div>
-          <div className="mb-1 flex items-center justify-between px-2">
-            <span className="text-xs font-bold uppercase tracking-wide text-foreground">
-              Teamspaces
-            </span>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                title="Add"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-56">
-                <DropdownMenuItem onClick={newPage}>
-                  <FilePlus2 className="mr-2 h-4 w-4" /> New Page
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={newDatabase}>
-                  <DatabaseZap className="mr-2 h-4 w-4" /> New Database
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link href="/workspace/templates">
-                    <LayoutGrid className="mr-2 h-4 w-4" /> Start from template
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link href="/workspace/templates">
-                    <LayoutTemplate className="mr-2 h-4 w-4" /> Manage templates
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setImportOpen(true)}>
-                  <Download className="mr-2 h-4 w-4" /> Import markdown
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={newTeamspace}>
-                  <Users className="mr-2 h-4 w-4" /> New Teamspace
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-
-          {teamspaces.map((ts) => {
-            const items = byTeamspace(ts.id);
-            return (
-              <div key={ts.id} className="mb-2">
-                <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                  {ts.name}
-                </div>
-                {items.length > 0 ? (
-                  items.map(Item)
-                ) : (
-                  <div className="px-2 py-1 text-xs text-muted-foreground/60">
-                    No pages yet
-                  </div>
-                )}
-              </div>
-            );
-          })}
+        <div className="mb-1 flex items-center justify-between px-2 pt-2">
+          <span className="text-xs font-bold uppercase tracking-wide text-foreground">
+            Teamspaces
+          </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              title="Add"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              <DropdownMenuItem onClick={newPage}>
+                <FilePlus2 className="mr-2 h-4 w-4" /> New Page
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={newDatabase}>
+                <DatabaseZap className="mr-2 h-4 w-4" /> New Database
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/workspace/templates">
+                  <LayoutGrid className="mr-2 h-4 w-4" /> Start from template
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/workspace/templates">
+                  <LayoutTemplate className="mr-2 h-4 w-4" /> Manage templates
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setImportOpen(true)}>
+                <Download className="mr-2 h-4 w-4" /> Import markdown
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={newTeamspace}>
+                <Users className="mr-2 h-4 w-4" /> New Teamspace
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
+        {teamspaces.map((ts) => {
+          const items = byTeamspace(ts.id);
+          return (
+            <CollapsibleGroup key={ts.id} label={ts.name}>
+              {items.length > 0 ? (
+                items.map(Item)
+              ) : (
+                <div className="px-2 py-1 text-xs text-muted-foreground/60">
+                  No pages yet
+                </div>
+              )}
+            </CollapsibleGroup>
+          );
+        })}
+
         {byTeamspace(null).length > 0 && (
-          <div>
-            <div className="mb-1 px-2 text-xs font-bold uppercase tracking-wide text-foreground">
-              Private
-            </div>
+          <CollapsibleGroup label="Private">
             {byTeamspace(null).map(Item)}
-          </div>
+          </CollapsibleGroup>
         )}
       </nav>
 
