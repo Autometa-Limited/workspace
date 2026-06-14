@@ -125,8 +125,11 @@ export function WorkspaceSidebar({
 
   const go = (p: { id: string; title: string | null } | null) => {
     if (p) router.push(href(p));
-    else setCreating(null);
     router.refresh();
+    // The sidebar lives in the layout and does NOT unmount on navigation, so we
+    // must clear `creating` ourselves — otherwise the "Creating…" spinner stays
+    // stuck on the row forever after the new page opens.
+    setCreating(null);
   };
 
   const newPage = () => {

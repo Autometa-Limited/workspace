@@ -259,17 +259,19 @@ export function WorkspaceHome({
   };
 
   // Page/db creation hits the DB then navigates — a ~2s round trip. Flag which
-  // action is in flight so its button can show a spinner + "Creating…" instead
-  // of sitting dead, which reads as a frozen UI. We don't clear `creating` on
-  // success: navigation unmounts this view, so the spinner stays until the new
-  // page paints (no flash back to the idle label).
+  // action is in flight so its button shows a spinner + "Creating…" during the
+  // create, instead of sitting dead (reads as frozen). Always clear `creating`
+  // once the work + navigation kick off: this home view usually unmounts on
+  // navigation, but clearing unconditionally also covers the case where it
+  // doesn't (e.g. create failed, or the route resolves to the same view) so the
+  // label can never stay stuck on "Creating…".
   const newPage = () => {
     setCreating("page");
     startTransition(async () => {
       const p = await createPage(null, "Untitled", "page");
       if (p) router.push(workspacePageHref("staging", p));
-      else setCreating(null);
       router.refresh();
+      setCreating(null);
     });
   };
   const newDatabase = () => {
@@ -277,8 +279,8 @@ export function WorkspaceHome({
     startTransition(async () => {
       const d = await createDatabase(null, "Untitled", undefined, null);
       if (d) router.push(workspacePageHref("staging", d));
-      else setCreating(null);
       router.refresh();
+      setCreating(null);
     });
   };
 
