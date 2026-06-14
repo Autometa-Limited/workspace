@@ -10,9 +10,9 @@ import {
   FolderOpen,
   Star,
   ArrowRight,
-  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { BusyInline } from "@/components/ui/spinner";
 import { createPage, createDatabase } from "@/lib/actions/workspace";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
@@ -141,19 +141,21 @@ export function WorkspaceHome({
           <div className="mt-7 flex flex-wrap items-center gap-2">
             <Button onClick={newPage} disabled={pending}>
               {creating === "page" ? (
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                <BusyInline label="Creating" />
               ) : (
-                <Plus className="mr-1.5 h-4 w-4" />
+                <>
+                  <Plus className="mr-1.5 h-4 w-4" /> New page
+                </>
               )}
-              {creating === "page" ? "Creating…" : "New page"}
             </Button>
             <Button variant="outline" onClick={newDatabase} disabled={pending}>
               {creating === "db" ? (
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                <BusyInline label="Creating" />
               ) : (
-                <Database className="mr-1.5 h-4 w-4" />
+                <>
+                  <Database className="mr-1.5 h-4 w-4" /> New database
+                </>
               )}
-              {creating === "db" ? "Creating…" : "New database"}
             </Button>
             <WorkspaceThemePicker initialThemeId={initialThemeId} />
           </div>

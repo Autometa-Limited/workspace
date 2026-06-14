@@ -1,13 +1,8 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import {
-  ImagePlus,
-  Trash2,
-  RotateCcw,
-  MoreHorizontal,
-  Loader2,
-} from "lucide-react";
+import { ImagePlus, Trash2, RotateCcw, MoreHorizontal } from "lucide-react";
+import { BusyOverlay } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -269,11 +264,7 @@ export function WorkspaceIllustration({
 
       {/* Upload feedback: while the picked file is uploading + saving, dim the
           frame and show a spinner so the swap doesn't feel frozen. */}
-      {pending && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-background/50 backdrop-blur-[1px]">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-        </div>
-      )}
+      {pending && <BusyOverlay label="Uploading" className="rounded-xl" />}
     </div>
   );
 }

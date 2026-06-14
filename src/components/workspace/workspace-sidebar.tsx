@@ -17,8 +17,8 @@ import {
   Download,
   Users,
   ChevronRight,
-  Loader2,
 } from "lucide-react";
+import { BusyInline } from "@/components/ui/spinner";
 import {
   Collapsible,
   CollapsibleContent,
@@ -188,11 +188,13 @@ export function WorkspaceSidebar({
     ) : (
       <button type="button" onClick={onClick} disabled={pending} className={cls}>
         {loading ? (
-          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+          <BusyInline label="Creating" />
         ) : (
-          icon
+          <>
+            {icon}
+            {label}
+          </>
         )}
-        {loading ? "Creating…" : label}
       </button>
     );
   };
