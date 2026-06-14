@@ -28,6 +28,7 @@ import {
   deleteTeamspace,
 } from "@/lib/actions/workspace";
 import { cn } from "@/lib/utils";
+import { StitchedBorder } from "@/components/ui/stitched-border";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
 import { RenderStoredIcon } from "./render-stored-icon";
@@ -63,8 +64,10 @@ function Card({
   onDelete?: () => void;
 }) {
   const isDb = page.page_type === "database";
-  // An untitled / never-named card gets a dashed border so it reads as a
-  // placeholder waiting for a title (vs solid for real, named content).
+  // An untitled / never-named card reads as a placeholder waiting for a title.
+  // Instead of CSS `border-dashed` (renders as tiny dots), we draw the same
+  // spaced "stitched" dashes as the home illustration frame — an SVG rect with
+  // strokeDasharray 5/9 + round caps — so the look matches across the page.
   const isUntitled =
     !page.title?.trim() || page.title.trim().toLowerCase() === "untitled";
   return (
@@ -72,8 +75,10 @@ function Card({
       <Link
         href={workspacePageHref("staging", page)}
         className={cn(
-          "flex flex-col gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-foreground/30 hover:bg-muted",
-          isUntitled && "border-dashed",
+          "flex flex-col gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-muted",
+          isUntitled
+            ? "border-transparent"
+            : "border-border hover:border-foreground/30",
         )}
       >
         <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted text-muted-foreground group-hover:bg-background">
@@ -92,6 +97,9 @@ function Card({
           </div>
         </div>
       </Link>
+      {/* Untitled cards get the shared stitched boundary (same as the
+          illustration frame). */}
+      {isUntitled && <StitchedBorder className="text-foreground/35" />}
       {/* Three-dots menu lives OUTSIDE the Link so clicking it never navigates.
           Hover-revealed (always reachable via keyboard focus). */}
       {onDelete && (

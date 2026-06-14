@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { ImagePlus, Trash2, RotateCcw, MoreHorizontal } from "lucide-react";
 import { BusyOverlay } from "@/components/ui/spinner";
+import { StitchedBorder } from "@/components/ui/stitched-border";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -91,36 +92,14 @@ function Frame({ children }: { children: React.ReactNode }) {
         className="absolute inset-0 rounded-xl bg-primary/15"
         style={BRUSH_FILTER}
       />
-      {/* Dashed inner border — "stitched onto cloth": it runs the same brush
-          displacement as the frame, so the stitch line wobbles along with the
-          fabric edge and stays inside the tinted block. Wrapper div carries the
-          inset + filter; the SVG fills it so the rect matches the box exactly
-          (an SVG sized only by CSS insets can mis-size). non-scaling-stroke
-          keeps dashes uniform; dash length / gap are tunable. */}
+      {/* Dashed inner border — "stitched onto cloth": the shared StitchedBorder,
+          run through the same brush displacement as the frame so the stitch line
+          wobbles along with the fabric edge and stays inside the tinted block. */}
       <div
         className="pointer-events-none absolute inset-3 text-foreground/40"
         style={BRUSH_FILTER}
       >
-        <svg
-          aria-hidden
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          className="h-full w-full"
-        >
-          <rect
-            x="1"
-            y="1"
-            width="98"
-            height="98"
-            rx="4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeDasharray="5 9"
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
+        <StitchedBorder rx={4} strokeWidth={1.75} />
       </div>
       <div className="absolute inset-0 flex items-center justify-center p-5">
         {children}
