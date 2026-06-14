@@ -1,9 +1,17 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FileText, Database, Plus, FolderOpen, Star, ArrowRight } from "lucide-react";
+import {
+  FileText,
+  Database,
+  Plus,
+  FolderOpen,
+  Star,
+  ArrowRight,
+  Loader2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createPage, createDatabase } from "@/lib/actions/workspace";
 import { workspacePageHref } from "@/lib/utils/page-slug";
@@ -78,6 +86,7 @@ export function WorkspaceHome({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [creating, setCreating] = useState<null | "page" | "db">(null);
   const hasTeam = teamspaces.length > 0;
 
   const top = pages.filter(
@@ -86,18 +95,29 @@ export function WorkspaceHome({
   const databases = top.filter((p) => p.page_type === "database");
   const docs = top.filter((p) => p.page_type === "page");
 
-  const newPage = () =>
+  // Page/db creation hits the DB then navigates — a ~2s round trip. Flag which
+  // action is in flight so its button can show a spinner + "Creating…" instead
+  // of sitting dead, which reads as a frozen UI. We don't clear `creating` on
+  // success: navigation unmounts this view, so the spinner stays until the new
+  // page paints (no flash back to the idle label).
+  const newPage = () => {
+    setCreating("page");
     startTransition(async () => {
       const p = await createPage(null, "Untitled", "page");
       if (p) router.push(workspacePageHref("staging", p));
+      else setCreating(null);
       router.refresh();
     });
-  const newDatabase = () =>
+  };
+  const newDatabase = () => {
+    setCreating("db");
     startTransition(async () => {
       const d = await createDatabase(null, "Untitled", undefined, null);
       if (d) router.push(workspacePageHref("staging", d));
+      else setCreating(null);
       router.refresh();
     });
+  };
 
   return (
     <div className="mx-auto max-w-5xl px-6 py-10 sm:px-10">
@@ -120,10 +140,20 @@ export function WorkspaceHome({
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-2">
             <Button onClick={newPage} disabled={pending}>
-              <Plus className="mr-1.5 h-4 w-4" /> New page
+              {creating === "page" ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="mr-1.5 h-4 w-4" />
+              )}
+              {creating === "page" ? "Creating…" : "New page"}
             </Button>
             <Button variant="outline" onClick={newDatabase} disabled={pending}>
-              <Database className="mr-1.5 h-4 w-4" /> New database
+              {creating === "db" ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <Database className="mr-1.5 h-4 w-4" />
+              )}
+              {creating === "db" ? "Creating…" : "New database"}
             </Button>
             <WorkspaceThemePicker initialThemeId={initialThemeId} />
           </div>
