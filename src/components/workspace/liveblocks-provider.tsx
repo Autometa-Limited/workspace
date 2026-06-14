@@ -24,19 +24,42 @@ interface CollaborativeRoomProps {
 const LOST_CONNECTION_TIMEOUT_MS = 30_000;
 const BACKGROUND_KEEP_ALIVE_TIMEOUT_MS = 30_000;
 
-export function CollaborativeRoom({
-  roomId,
-  children,
-}: CollaborativeRoomProps) {
+/**
+ * The single Liveblocks client for the whole workspace. Mounted ONCE in the
+ * workspace layout so it survives page-to-page navigation: the auth token and
+ * websocket stay live, and opening another page only swaps the RoomProvider
+ * room over the already-open socket — no re-auth, no fresh handshake.
+ *
+ * Previously the client lived inside every per-page editor (CollaborativeRoom),
+ * so each navigation tore the client down and reconnected from scratch — the
+ * ~3 s "Connecting…" banner the team saw on every page open. Hoisting it here
+ * makes the first page pay the handshake once; every page after is instant.
+ */
+export function WorkspaceLiveblocksRoot({ children }: { children: ReactNode }) {
   return (
     <LiveblocksProvider
       authEndpoint="/api/liveblocks-auth"
       lostConnectionTimeout={LOST_CONNECTION_TIMEOUT_MS}
       backgroundKeepAliveTimeout={BACKGROUND_KEEP_ALIVE_TIMEOUT_MS}
     >
-      <RoomProvider id={roomId} initialPresence={{}}>
-        {children}
-      </RoomProvider>
+      {children}
     </LiveblocksProvider>
+  );
+}
+
+/**
+ * A single collaborative room. Relies on WorkspaceLiveblocksRoot (the shared
+ * client) being an ancestor — it only owns the per-page RoomProvider so the
+ * client + socket are reused across navigation. Must be rendered inside the
+ * workspace layout.
+ */
+export function CollaborativeRoom({
+  roomId,
+  children,
+}: CollaborativeRoomProps) {
+  return (
+    <RoomProvider id={roomId} initialPresence={{}}>
+      {children}
+    </RoomProvider>
   );
 }
