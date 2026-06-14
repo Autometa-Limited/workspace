@@ -27,6 +27,7 @@ import {
   archivePage,
   deleteTeamspace,
 } from "@/lib/actions/workspace";
+import { cn } from "@/lib/utils";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
 import { RenderStoredIcon } from "./render-stored-icon";
@@ -62,11 +63,18 @@ function Card({
   onDelete?: () => void;
 }) {
   const isDb = page.page_type === "database";
+  // An untitled / never-named card gets a dashed border so it reads as a
+  // placeholder waiting for a title (vs solid for real, named content).
+  const isUntitled =
+    !page.title?.trim() || page.title.trim().toLowerCase() === "untitled";
   return (
     <div className="group relative">
       <Link
         href={workspacePageHref("staging", page)}
-        className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-foreground/30 hover:bg-muted"
+        className={cn(
+          "flex flex-col gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-foreground/30 hover:bg-muted",
+          isUntitled && "border-dashed",
+        )}
       >
         <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted text-muted-foreground group-hover:bg-background">
           {page.icon ? (
