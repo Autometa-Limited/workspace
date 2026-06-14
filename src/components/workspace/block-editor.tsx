@@ -86,6 +86,7 @@ import { SyncedBlockPickerDialog } from "./synced-block-picker-dialog";
 import { ImagePickerDialog } from "./image-picker-dialog";
 import { SyncedStatusDialog } from "./synced-status-dialog";
 import { createSyncedBlockReference } from "@/lib/actions/synced-blocks";
+import { BusyPill } from "@/components/ui/spinner";
 import {
   createNotification,
   sendWorkspaceAlert,
@@ -618,6 +619,11 @@ export function BlockEditor({
   const { resolvedTheme } = useTheme();
   const router = useRouter();
   const globalLoading = useGlobalLoading();
+  // Label for the floating busy pill shown during a slash-command insert that
+  // hits the server before its block appears (e.g. creating a database). null =
+  // nothing in flight. The top loading bar is too subtle for a deliberate
+  // insert, so we show a centered spinner + climbing % for reassurance.
+  const [slashBusy, setSlashBusy] = useState<string | null>(null);
   const ydocRef = useRef<Y.Doc | null>(null);
   const saveTimerRef = useRef<NodeJS.Timeout | null>(null);
   // Separate from saveTimerRef (which the Yjs threads-save effect owns) so
@@ -1566,30 +1572,45 @@ export function BlockEditor({
 
   // Handle /database slash command — inline embedded database
   const handleInsertDatabase = useCallback(async () => {
-    const db = await createPage(pageId, "Untitled Database", "database");
-    if (db) {
-      await seedDatabase(db.id);
-      editor.insertBlocks(
-        [
-          {
-            type: "databaseEmbed" as any,
-            props: { databaseId: db.id },
-          },
-        ],
-        editor.getTextCursorPosition().block,
-        "after",
-      );
+    setSlashBusy("Creating database");
+    try {
+      const db = await createPage(pageId, "Untitled Database", "database");
+      if (db) {
+        await seedDatabase(db.id);
+        editor.insertBlocks(
+          [
+            {
+              type: "databaseEmbed" as any,
+              props: { databaseId: db.id },
+            },
+          ],
+          editor.getTextCursorPosition().block,
+          "after",
+        );
+      }
+    } finally {
+      setSlashBusy(null);
     }
   }, [editor, pageId, seedDatabase]);
 
   // Handle /database-fullpage — creates a database as a child page and
   // navigates to it (no inline embed). Mirrors Notion's "Database — Full page".
+  // We leave the pill up through navigation (no finally-clear on the success
+  // path) so it stays visible until the new page paints, then unmounts with it.
   const handleInsertDatabaseFullPage = useCallback(async () => {
     if (!orgSlug) return;
-    const db = await createPage(pageId, "Untitled Database", "database");
-    if (db) {
-      await seedDatabase(db.id);
-      router.push(workspacePageHref(orgSlug, db));
+    setSlashBusy("Creating database");
+    try {
+      const db = await createPage(pageId, "Untitled Database", "database");
+      if (db) {
+        await seedDatabase(db.id);
+        router.push(workspacePageHref(orgSlug, db));
+      } else {
+        setSlashBusy(null);
+      }
+    } catch (err) {
+      setSlashBusy(null);
+      throw err;
     }
   }, [pageId, orgSlug, router, seedDatabase]);
 
@@ -2811,6 +2832,16 @@ export function BlockEditor({
     </>
   ) : null;
 
+  // Floating busy pill for slash-command inserts that wait on the server before
+  // their block appears (e.g. /database). Fixed + centered so it's the same in
+  // either render branch.
+  const slashBusyPill = slashBusy ? (
+    <BusyPill
+      label={slashBusy}
+      className="fixed bottom-6 left-1/2 z-[9999] -translate-x-1/2"
+    />
+  ) : null;
+
   // No comments — simple editor
   if (!showComments || !currentUserId) {
     return (
@@ -2830,6 +2861,7 @@ export function BlockEditor({
               onClick={handleWrapperClick}
             >
               {cardLineTooltip}
+              {slashBusyPill}
               <BlockNoteView
                 editor={editor}
                 editable={editable}
@@ -2890,6 +2922,7 @@ export function BlockEditor({
             onClick={handleWrapperClick}
           >
             {cardLineTooltip}
+            {slashBusyPill}
             <style>{fileBlockStyles}</style>
             <style>{`
         /* Notion-style yellow highlight for commented text */
