@@ -51,6 +51,7 @@ import {
   restorePage,
   updatePageTitle,
   getWorkspaceChildren,
+  reorderWorkspacePages,
 } from "@/lib/actions/workspace";
 import {
   WORKSPACE_TREE_CHANGED_EVENT,
@@ -59,8 +60,23 @@ import {
 import {
   pagesInTeamspace,
   excludeHidden,
+  reorderByIds,
   type SidebarPageNode,
 } from "@/lib/workspace/sidebar-tree";
+import {
+  DndContext,
+  closestCenter,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  verticalListSortingStrategy,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { RenderStoredIcon } from "./render-stored-icon";
 
@@ -131,11 +147,68 @@ function CollapsibleGroup({
   );
 }
 
+// ── Drag-to-reorder list of sibling rows ────────────────────────────────────
+// Wraps a sibling set in a sortable context so rows can be dragged up/down.
+// onReorder receives the full new id order; the caller persists + updates state.
+function SortableList({
+  nodes,
+  depth,
+  onReorder,
+}: {
+  nodes: PageNode[];
+  depth: number;
+  onReorder: (orderedIds: string[]) => void;
+}) {
+  // 6px activation distance so a plain click still opens the page instead of
+  // being swallowed by the drag sensor.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  );
+  const onDragEnd = (e: DragEndEvent) => {
+    const activeId = String(e.active.id);
+    const overId = e.over ? String(e.over.id) : "";
+    if (!overId || activeId === overId) return;
+    onReorder(reorderByIds(nodes, activeId, overId).map((n) => n.id));
+  };
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragEnd={onDragEnd}
+    >
+      <SortableContext
+        items={nodes.map((n) => n.id)}
+        strategy={verticalListSortingStrategy}
+      >
+        <div className="space-y-0.5">
+          {nodes.map((n) => (
+            <TreeItem key={n.id} node={n} depth={depth} />
+          ))}
+        </div>
+      </SortableContext>
+    </DndContext>
+  );
+}
+
 // ── Recursive page row ──────────────────────────────────────────────────────
 function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
   const router = useRouter();
   const pathname = usePathname();
   const ctx = useContext(TreeContext);
+
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: node.id });
+  const sortableStyle = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.5 : undefined,
+  };
 
   const [expanded, setExpanded] = useState(false);
   const [children, setChildren] = useState<PageNode[]>([]);
@@ -201,6 +274,23 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
     });
   };
 
+  // Persist a drag-reorder of this row's children, optimistically first.
+  const reorderChildren = (orderedIds: string[]) => {
+    setChildren((prev) => {
+      const byId = new Map(prev.map((c) => [c.id, c]));
+      const next = orderedIds
+        .map((id) => byId.get(id))
+        .filter((c): c is PageNode => Boolean(c));
+      // Keep any not-in-order items (e.g. mid-delete) appended.
+      const seen = new Set(orderedIds);
+      return [...next, ...prev.filter((c) => !seen.has(c.id))];
+    });
+    startTransition(async () => {
+      await reorderWorkspacePages(orderedIds);
+      broadcastWorkspaceTreeChanged();
+    });
+  };
+
   if (ctx?.hiddenIds.has(node.id)) return null;
 
   const visibleChildren = excludeHidden(children, ctx?.hiddenIds ?? new Set());
@@ -208,11 +298,17 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
   return (
     <div>
       <div
+        ref={setNodeRef}
+        {...attributes}
+        {...listeners}
         className={cn(
           "group/row flex items-center gap-1 rounded px-1 hover:bg-muted",
           active && "bg-muted",
         )}
-        style={{ paddingLeft: depth > 0 ? `${depth * 12}px` : undefined }}
+        style={{
+          ...sortableStyle,
+          paddingLeft: depth > 0 ? `${depth * 12}px` : undefined,
+        }}
       >
         {canNest ? (
           <button
@@ -252,6 +348,7 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
           <>
             <Link
               href={to}
+              draggable={false}
               className="flex min-w-0 flex-1 items-center gap-2 py-1"
             >
               {node.icon ? (
@@ -296,11 +393,13 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
       </div>
 
       {expanded && (
-        <div className="mt-0.5 space-y-0.5">
+        <div className="mt-0.5">
           {visibleChildren.length > 0 ? (
-            visibleChildren.map((c) => (
-              <TreeItem key={c.id} node={c} depth={depth + 1} />
-            ))
+            <SortableList
+              nodes={visibleChildren}
+              depth={depth + 1}
+              onReorder={reorderChildren}
+            />
           ) : loaded ? (
             <div
               className="px-2 py-1 text-xs text-muted-foreground/60"
@@ -338,6 +437,10 @@ export function WorkspaceSidebar({
   // Optimistically-removed page ids — keeps a deleted row gone the instant the
   // user clicks Delete, before the server round trip + refresh lands.
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
+  // Local copy of the page list so drag-reorder reflects instantly; re-synced
+  // whenever fresh server props arrive.
+  const [localPages, setLocalPages] = useState<PageNode[]>(pages);
+  useEffect(() => setLocalPages(pages), [pages]);
 
   // Live sync: any workspace tree mutation (here, on Home, or elsewhere)
   // broadcasts WORKSPACE_TREE_CHANGED_EVENT. This sidebar is server-prop-fed,
@@ -433,7 +536,26 @@ export function WorkspaceSidebar({
   };
 
   const topFor = (tsId: string | null) =>
-    excludeHidden(pagesInTeamspace(pages, tsId), hiddenIds);
+    excludeHidden(pagesInTeamspace(localPages, tsId), hiddenIds);
+
+  // Persist a drag-reorder of a top-level group, optimistically first. Only the
+  // dragged group's ids are repositioned; they keep their slots in the flat
+  // list so other groups are untouched.
+  const reorderTopLevel = (orderedIds: string[]) => {
+    setLocalPages((prev) => {
+      const idSet = new Set(orderedIds);
+      const byId = new Map(prev.map((p) => [p.id, p]));
+      const newOrder = orderedIds
+        .map((id) => byId.get(id))
+        .filter((p): p is PageNode => Boolean(p));
+      let k = 0;
+      return prev.map((p) => (idSet.has(p.id) ? newOrder[k++] : p));
+    });
+    startTransition(async () => {
+      await reorderWorkspacePages(orderedIds);
+      broadcastWorkspaceTreeChanged();
+    });
+  };
 
   const Row = ({
     icon,
@@ -556,7 +678,11 @@ export function WorkspaceSidebar({
             return (
               <CollapsibleGroup key={ts.id} label={ts.name}>
                 {items.length > 0 ? (
-                  items.map((p) => <TreeItem key={p.id} node={p} depth={0} />)
+                  <SortableList
+                    nodes={items}
+                    depth={0}
+                    onReorder={reorderTopLevel}
+                  />
                 ) : (
                   <div className="px-2 py-1 text-xs text-muted-foreground/60">
                     No pages yet
@@ -568,9 +694,11 @@ export function WorkspaceSidebar({
 
           {topFor(null).length > 0 && (
             <CollapsibleGroup label="Private">
-              {topFor(null).map((p) => (
-                <TreeItem key={p.id} node={p} depth={0} />
-              ))}
+              <SortableList
+                nodes={topFor(null)}
+                depth={0}
+                onReorder={reorderTopLevel}
+              />
             </CollapsibleGroup>
           )}
         </nav>

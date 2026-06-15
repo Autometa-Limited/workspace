@@ -4,6 +4,7 @@ import {
   pagesInTeamspace,
   selectChildPages,
   excludeHidden,
+  reorderByIds,
   type SidebarPageNode,
 } from "@/lib/workspace/sidebar-tree";
 
@@ -76,5 +77,42 @@ describe("excludeHidden", () => {
       "a",
       "c",
     ]);
+  });
+});
+
+describe("reorderByIds", () => {
+  const list = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+
+  it("moves an item down to the target slot", () => {
+    expect(reorderByIds(list, "a", "c").map((p) => p.id)).toEqual([
+      "b",
+      "c",
+      "a",
+      "d",
+    ]);
+  });
+
+  it("moves an item up to the target slot", () => {
+    expect(reorderByIds(list, "d", "b").map((p) => p.id)).toEqual([
+      "a",
+      "d",
+      "b",
+      "c",
+    ]);
+  });
+
+  it("returns the same reference when active === over", () => {
+    expect(reorderByIds(list, "b", "b")).toBe(list);
+  });
+
+  it("returns the original when an id is missing", () => {
+    expect(reorderByIds(list, "x", "b")).toBe(list);
+    expect(reorderByIds(list, "a", "z")).toBe(list);
+  });
+
+  it("does not mutate the input array", () => {
+    const copy = [...list];
+    reorderByIds(list, "a", "d");
+    expect(list).toEqual(copy);
   });
 });

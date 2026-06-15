@@ -58,3 +58,23 @@ export function excludeHidden<T extends { id: string }>(
 ): T[] {
   return hidden.size === 0 ? pages : pages.filter((p) => !hidden.has(p.id));
 }
+
+/**
+ * Move the node with `activeId` to where `overId` currently sits (drag-to-
+ * reorder among siblings). Returns a new array; the input is unchanged. If
+ * either id is missing or they're equal, the original list is returned as-is.
+ */
+export function reorderByIds<T extends { id: string }>(
+  nodes: T[],
+  activeId: string,
+  overId: string,
+): T[] {
+  if (activeId === overId) return nodes;
+  const from = nodes.findIndex((n) => n.id === activeId);
+  const to = nodes.findIndex((n) => n.id === overId);
+  if (from === -1 || to === -1) return nodes;
+  const next = nodes.slice();
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}
