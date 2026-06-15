@@ -566,14 +566,15 @@ function ConnectionBanner({
   if (status === "connected" && !syncTimedOut) return null;
   // Brief pre-handshake — also stay quiet.
   if (status === "initial" && !syncTimedOut) return null;
-  // Inside the navigation grace window — suppress the connecting /
-  // reconnecting flash that fires on every breadcrumb-back. Hard
-  // disconnect or sync timeout still surfaces immediately.
-  if (
-    !graceElapsed &&
-    !syncTimedOut &&
-    (status === "connecting" || status === "reconnecting")
-  ) {
+  // Initial connection handshake is normal and expected — never alarm the user
+  // with "Connecting…" on a fresh page open (the server-rendered content is
+  // already on screen). A first connect that genuinely stalls still surfaces
+  // via syncTimedOut ("Slow connection…") after the timeout below.
+  if (status === "connecting" && !syncTimedOut) return null;
+  // Inside the navigation grace window — suppress the reconnecting flash that
+  // fires on breadcrumb-back. Hard disconnect or sync timeout still surfaces
+  // immediately.
+  if (!graceElapsed && !syncTimedOut && status === "reconnecting") {
     return null;
   }
 
