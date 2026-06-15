@@ -62,6 +62,10 @@ import { mentionSchema, getMentionItems, getPageMentionItems } from "./mention";
 import { multiColumnDropCursor } from "@blocknote/xl-multi-column";
 import { computeAnchorFromSelection } from "@/lib/utils/comment-anchor";
 import { DatabaseEmbedContext } from "./database-embed-block";
+import {
+  connectionBannerState,
+  type RoomStatus,
+} from "./connection-banner-state";
 import { PageLinkContext } from "./page-link-block";
 import { SyncedBlockContext } from "./synced-block";
 import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
@@ -546,13 +550,6 @@ async function retryAsync<T>(
 // banner. `initial` is the brief pre-handshake window — we don't surface it
 // because it'd flash on every fresh page load. Everything else means the
 // editor is either disconnected or trying to recover.
-type RoomStatus =
-  | "initial"
-  | "connecting"
-  | "connected"
-  | "reconnecting"
-  | "disconnected";
-
 function ConnectionBanner({
   status,
   syncTimedOut,
@@ -562,33 +559,10 @@ function ConnectionBanner({
   syncTimedOut: boolean;
   graceElapsed: boolean;
 }) {
-  // Healthy + synced fast — no banner.
-  if (status === "connected" && !syncTimedOut) return null;
-  // Brief pre-handshake — also stay quiet.
-  if (status === "initial" && !syncTimedOut) return null;
-  // Initial connection handshake is normal and expected — never alarm the user
-  // with "Connecting…" on a fresh page open (the server-rendered content is
-  // already on screen). A first connect that genuinely stalls still surfaces
-  // via syncTimedOut ("Slow connection…") after the timeout below.
-  if (status === "connecting" && !syncTimedOut) return null;
-  // Inside the navigation grace window — suppress the reconnecting flash that
-  // fires on breadcrumb-back. Hard disconnect or sync timeout still surfaces
-  // immediately.
-  if (!graceElapsed && !syncTimedOut && status === "reconnecting") {
-    return null;
-  }
-
-  const isHardError = status === "disconnected";
-  let message: string;
-  if (status === "disconnected") {
-    message = "Realtime connection lost — your edits aren't being saved";
-  } else if (status === "reconnecting") {
-    message = "Reconnecting…";
-  } else if (syncTimedOut) {
-    message = "Slow connection — collaborators may not see your edits yet";
-  } else {
-    message = "Connecting…";
-  }
+  // Decision logic lives in connection-banner-state.ts (pure + unit-tested).
+  const state = connectionBannerState(status, syncTimedOut, graceElapsed);
+  if (!state) return null;
+  const { message, isHardError } = state;
 
   return (
     <div
