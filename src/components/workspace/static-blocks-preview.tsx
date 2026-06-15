@@ -109,12 +109,76 @@ function renderInline(
   });
 }
 
+// A paragraph whose ONLY content is a single page-mention renders in the live
+// editor as a full-width block card (mention.tsx, isStandalone). Detect that
+// shape so the static first-paint can draw the SAME card instead of a plain
+// "New page" text link — otherwise the user sees the title as text for the
+// whole sync window and then watches it morph into a card.
+function standalonePageMention(content: unknown): InlineNode | null {
+  if (!Array.isArray(content)) return null;
+  const meaningful = (content as InlineNode[]).filter(
+    (n) => n && (n.type === "pageMention" || (n.text && n.text.trim() !== "")),
+  );
+  if (meaningful.length === 1 && meaningful[0].type === "pageMention") {
+    return meaningful[0];
+  }
+  return null;
+}
+
+// Matches mention.tsx's standalone `cardClass` (sans hover/cursor, which are
+// pointless on the throwaway preview) so the first paint and the live card are
+// visually identical and the swap is seamless.
+const STATIC_CARD_CLASS =
+  "flex w-full items-center gap-3 px-4 py-2 my-0.5 rounded-md bg-muted/30 text-foreground no-underline";
+
+function StaticPageCard({
+  node,
+  orgSlug,
+}: {
+  node: InlineNode;
+  orgSlug: string | undefined;
+}) {
+  const props = (node.props ?? {}) as { pageId?: string; pageTitle?: string };
+  const title = props.pageTitle || "Untitled";
+  const inner = (
+    <>
+      <span className="shrink-0 inline-flex items-center">
+        {/* Phosphor FileText (regular) — same glyph mention.tsx renders. */}
+        <svg
+          viewBox="0 0 256 256"
+          className="h-5 w-5 text-muted-foreground/70"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216ZM168,136a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z" />
+        </svg>
+      </span>
+      <span className="text-[15px] font-medium truncate underline decoration-muted-foreground/40 underline-offset-[3px]">
+        {title}
+      </span>
+    </>
+  );
+  if (props.pageId && orgSlug) {
+    const href = workspacePageHref(orgSlug, { id: props.pageId, title });
+    return (
+      <a href={href} className={STATIC_CARD_CLASS}>
+        {inner}
+      </a>
+    );
+  }
+  return <div className={STATIC_CARD_CLASS}>{inner}</div>;
+}
+
 function renderBlock(
   b: BlockNode,
   orgSlug: string | undefined,
   idx: number,
 ): React.ReactNode {
   const k = b.id ?? `b${idx}`;
+  // Standalone page-mention → draw the card (matches the live editor) so the
+  // first paint doesn't show bare title text that later morphs into a card.
+  const sm = standalonePageMention(b.content);
+  if (sm) return <StaticPageCard key={k} node={sm} orgSlug={orgSlug} />;
   const inline = renderInline(b.content as InlineNode[] | undefined, orgSlug, k);
   switch (b.type) {
     case "paragraph":
