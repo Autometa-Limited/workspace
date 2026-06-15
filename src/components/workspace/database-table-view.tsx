@@ -52,6 +52,12 @@ import { normalizeExternalUrl } from "@/lib/utils/external-url";
 import { ROLLUP_AGGREGATIONS } from "@/lib/utils/rollup";
 import { evaluateFormula } from "@/lib/utils/formula-eval";
 import { TemplatePicker } from "./template-picker";
+import {
+  EmbedSafeMenu,
+  EmbedSafeMenuItem,
+  EmbedSafeMenuSeparator,
+  EmbedSafeSubMenu,
+} from "./embed-safe-menu";
 import { FileCellDisplay, FileCellEditor } from "./file-property-cell";
 import type { SimplePerson } from "@/lib/types/people";
 import { Badge } from "@/components/ui/badge";
@@ -91,17 +97,6 @@ import { Phone } from "@phosphor-icons/react/dist/csr/Phone";
 import { Clock } from "@phosphor-icons/react/dist/csr/Clock";
 import { UserCircle } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { Function as FunctionIcon } from "@phosphor-icons/react/dist/csr/Function";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
-  DropdownMenuTrigger,
-  DropdownMenuCheckboxItem,
-} from "@/components/ui/dropdown-menu";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -1306,115 +1301,129 @@ function ColumnHeaderMenu({
   }
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          className="flex items-center gap-1.5 w-full text-left"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <PropertyIcon type={property.type} className="h-3.5 w-3.5 shrink-0" />
-          {property.name}
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-44">
-        <DropdownMenuItem onClick={() => setRenaming(true)}>
+    <>
+      <EmbedSafeMenu
+        align="start"
+        contentClassName="w-44"
+        trigger={
+          <button
+            type="button"
+            className="flex items-center gap-1.5 w-full text-left"
+          >
+            <PropertyIcon
+              type={property.type}
+              className="h-3.5 w-3.5 shrink-0"
+            />
+            {property.name}
+          </button>
+        }
+      >
+        <EmbedSafeMenuItem onSelect={() => setRenaming(true)}>
           <Pencil className="h-4 w-4 mr-2" />
           Rename
-        </DropdownMenuItem>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <PropertyIcon type={property.type} className="h-4 w-4 mr-2" />
-            Change type
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="w-40">
-            {PROPERTY_TYPES.map((t) => (
-              <DropdownMenuItem
-                key={t.value}
-                onClick={() => {
-                  if (t.value === property.type) return;
-                  startTransition(async () => {
-                    await updateDatabaseProperty(property.id, {
-                      type: t.value,
-                    });
-                    onDeleted();
+        </EmbedSafeMenuItem>
+        <EmbedSafeSubMenu
+          label={
+            <>
+              <PropertyIcon type={property.type} className="h-4 w-4 mr-2" />
+              Change type
+            </>
+          }
+        >
+          {PROPERTY_TYPES.map((t) => (
+            <EmbedSafeMenuItem
+              key={t.value}
+              onSelect={() => {
+                if (t.value === property.type) return;
+                startTransition(async () => {
+                  await updateDatabaseProperty(property.id, {
+                    type: t.value,
                   });
-                }}
-                className={cn(
-                  t.value === property.type && "bg-muted font-medium",
-                )}
-              >
-                <PropertyIcon type={t.value} className="h-4 w-4 mr-2" />
-                {t.label}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
+                  onDeleted();
+                });
+              }}
+              className={cn(
+                t.value === property.type && "bg-muted font-medium",
+              )}
+            >
+              <PropertyIcon type={t.value} className="h-4 w-4 mr-2" />
+              {t.label}
+            </EmbedSafeMenuItem>
+          ))}
+        </EmbedSafeSubMenu>
         {property.type === "rollup" && (
-          <DropdownMenuItem onClick={() => setRollupConfigOpen(true)}>
+          <EmbedSafeMenuItem onSelect={() => setRollupConfigOpen(true)}>
             <PropertyIcon type="rollup" className="h-4 w-4 mr-2" />
             Configure rollup
-          </DropdownMenuItem>
+          </EmbedSafeMenuItem>
         )}
         {isOptionType && (
-          <DropdownMenuItem onClick={() => setOptionsOpen(true)}>
+          <EmbedSafeMenuItem onSelect={() => setOptionsOpen(true)}>
             <PropertyIcon type={property.type} className="h-4 w-4 mr-2" />
             Edit options
-          </DropdownMenuItem>
+          </EmbedSafeMenuItem>
         )}
         {property.type === "date" && (
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <PropertyIcon type="date" className="h-4 w-4 mr-2" />
-              Date settings
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-52">
-              {(() => {
-                const opts = (property.options || {}) as Record<string, unknown>;
-                const includeTime = !!opts.include_time;
-                const includeEnd = !!opts.include_end;
-                const toggle = (key: string, next: boolean) => {
-                  startTransition(async () => {
-                    await updateDatabaseProperty(property.id, {
-                      options: { ...opts, [key]: next },
-                    });
-                    onDeleted();
+          <EmbedSafeSubMenu
+            label={
+              <>
+                <PropertyIcon type="date" className="h-4 w-4 mr-2" />
+                Date settings
+              </>
+            }
+          >
+            {(() => {
+              const opts = (property.options || {}) as Record<string, unknown>;
+              const includeTime = !!opts.include_time;
+              const includeEnd = !!opts.include_end;
+              const toggle = (key: string, next: boolean) => {
+                startTransition(async () => {
+                  await updateDatabaseProperty(property.id, {
+                    options: { ...opts, [key]: next },
                   });
-                };
-                return (
-                  <>
-                    <DropdownMenuCheckboxItem
-                      checked={includeTime}
-                      onCheckedChange={(c) => toggle("include_time", !!c)}
-                    >
-                      Include time
-                    </DropdownMenuCheckboxItem>
-                    <DropdownMenuCheckboxItem
-                      checked={includeEnd}
-                      onCheckedChange={(c) => toggle("include_end", !!c)}
-                    >
-                      Allow date range
-                    </DropdownMenuCheckboxItem>
-                  </>
-                );
-              })()}
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
+                  onDeleted();
+                });
+              };
+              return (
+                <>
+                  <EmbedSafeMenuItem
+                    closeOnSelect={false}
+                    onSelect={() => toggle("include_time", !includeTime)}
+                  >
+                    <span className="mr-2 w-4 text-center">
+                      {includeTime ? "✓" : ""}
+                    </span>
+                    Include time
+                  </EmbedSafeMenuItem>
+                  <EmbedSafeMenuItem
+                    closeOnSelect={false}
+                    onSelect={() => toggle("include_end", !includeEnd)}
+                  >
+                    <span className="mr-2 w-4 text-center">
+                      {includeEnd ? "✓" : ""}
+                    </span>
+                    Allow date range
+                  </EmbedSafeMenuItem>
+                </>
+              );
+            })()}
+          </EmbedSafeSubMenu>
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          className="text-destructive focus:text-destructive"
-          onClick={() => {
+        <EmbedSafeMenuSeparator />
+        <EmbedSafeMenuItem
+          className="text-destructive"
+          disabled={isPending}
+          onSelect={() => {
             startTransition(async () => {
               await deleteDatabaseProperty(property.id);
               onDeleted();
             });
           }}
-          disabled={isPending}
         >
           <Trash2 className="h-4 w-4 mr-2" />
           Delete column
-        </DropdownMenuItem>
-      </DropdownMenuContent>
+        </EmbedSafeMenuItem>
+      </EmbedSafeMenu>
       {property.type === "rollup" && (
         <RollupConfigDialog
           open={rollupConfigOpen}
@@ -1432,7 +1441,7 @@ function ColumnHeaderMenu({
           onSaved={onDeleted}
         />
       )}
-    </DropdownMenu>
+    </>
   );
 }
 
@@ -1517,7 +1526,7 @@ function RollupConfigDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange} modal={false}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Configure rollup</DialogTitle>
@@ -1703,7 +1712,7 @@ function EditOptionsDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange} modal={false}>
       <DialogContent className="sm:max-w-[420px]">
         <DialogHeader>
           <DialogTitle>Edit options — {property.name}</DialogTitle>
@@ -1919,13 +1928,19 @@ function AddPropertyButton({
 
   return (
     <>
+      {/* Keep editor focus on pointer/mouse-down so clicking "+" inside the
+          inline-DB embed doesn't blur the ProseMirror editor (which would
+          remount the embed and discard this open state before the dialog
+          shows — the "+ just scrolls to top, nothing happens" bug). */}
       <button
         className="flex items-center gap-1 px-3 py-1.5 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-muted/30 transition-colors whitespace-nowrap"
+        onPointerDown={(e) => e.preventDefault()}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen(true)}
       >
         <Plus className="h-3.5 w-3.5" />
       </button>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={setOpen} modal={false}>
         <DialogContent className="sm:max-w-[400px]">
           <DialogHeader>
             <DialogTitle>Add Property</DialogTitle>

@@ -525,6 +525,15 @@ export const DatabaseEmbed = createReactBlockSpec(
     content: "none",
   },
   {
+    // The embed renders inside a ProseMirror node view. By default a
+    // `content: "none"` block is a selectable atom, so clicking inside it can
+    // make ProseMirror set a NodeSelection on the block (the editor jumps to it
+    // and the page scrolls). Marking the node non-selectable keeps clicks on the
+    // interactive table from selecting the embed. The actual "menu won't open /
+    // table reloads" bug is fixed by making the in-table menus/dialogs
+    // focus-safe (see EmbedSafeMenu + `modal={false}` dialogs in
+    // database-table-view.tsx); this is a defensive complement to that.
+    meta: { selectable: false },
     render: (props) => {
       const dbId = props.block.props.databaseId;
       return (
