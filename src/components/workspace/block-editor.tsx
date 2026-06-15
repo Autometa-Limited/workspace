@@ -512,6 +512,13 @@ function OrphanFilteredThreadsSidebar() {
     return result;
   }, [editor, threads, docVersion]);
 
+  // No open threads → render nothing. Otherwise the empty sidebar shows as a
+  // stray white 320px box (with a left border) next to the editor on pages that
+  // use the comments layout (e.g. database rows) — it reads as a glitch. When a
+  // comment is added the sidebar appears; the editor simply uses the full width
+  // until then.
+  if (liveThreads.length === 0) return null;
+
   return (
     <div className="bn-threads-sidebar w-full md:w-[320px] shrink-0 border-t md:border-t-0 md:border-l overflow-y-auto md:max-h-[calc(100vh-200px)] p-2">
       {liveThreads.map((thread) => (
