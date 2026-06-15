@@ -729,9 +729,16 @@ export function BlockEditor({
       setSyncTimedOut(false);
       return;
     }
-    const t = setTimeout(() => setSyncTimedOut(true), 12_000);
+    // Only surface "Slow connection…" if the sync is genuinely stuck — not for
+    // the transient stalls that happen from Pakistan ↔ Liveblocks (~300ms RTT)
+    // when a heartbeat queues behind an auth re-fetch on session rotation. The
+    // SDK reconnects under the hood and edits still persist to Supabase, so a
+    // sub-30s stall is noise (matches lostConnectionTimeout = 30s). Reset and
+    // restart per room so navigation doesn't carry a stale timer.
+    setSyncTimedOut(false);
+    const t = setTimeout(() => setSyncTimedOut(true), 30_000);
     return () => clearTimeout(t);
-  }, [providerSynced]);
+  }, [providerSynced, room]);
 
   // Once the editor has been mounted for 3 s, allow the connecting
   // banner to surface. Reset (via dependency on `room`) when the user
