@@ -59,7 +59,11 @@ export function EmbedSafeMenu({
   const place = useCallback(() => {
     const t = triggerRef.current;
     if (!t) return;
-    const r = t.getBoundingClientRect();
+    // The wrapper span uses `display: contents`, which has no box of its own and
+    // returns an empty (0,0) rect — that would pin the panel to the top-left of
+    // the page. Measure the real trigger element (the button) inside it instead.
+    const anchor = (t.firstElementChild as HTMLElement | null) ?? t;
+    const r = anchor.getBoundingClientRect();
     setCoords({
       top: r.bottom + 4,
       left: r.left,
