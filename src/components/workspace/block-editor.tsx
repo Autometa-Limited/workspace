@@ -2771,13 +2771,116 @@ export function BlockEditor({
     e.stopPropagation();
   };
 
-  // (Removed) the "Press Enter to add an editable line" red ping + tooltip.
-  // It fired whenever the caret landed on a line whose only content is a page
-  // card (a child-page link) — which happens on normal clicks on pages that
-  // start with sub-page links — so it read as an error/bug rather than a hint.
-  // The mousedown guard above already keeps the caret from dropping beside a
-  // card; the page cards remain fully clickable, so no alarm is needed.
-  const cardLineTooltip = null;
+  // Keyboard fallback for the same card-only-line problem. The mousedown
+  // guard above stops the MOUSE from dropping a caret beside a page card, but
+  // arrow-key navigation can still land the caret on a card-only line (it's a
+  // text paragraph under the hood). Rather than fight ProseMirror's keyboard
+  // selection, we DETECT that state on selectionchange and surface a red ping
+  // + a tooltip telling the user to press Enter for a real editable line. The
+  // page link itself stays non-text; this just makes the "why can't I type
+  // here" moment obvious instead of a silent stray cursor.
+  const [cardLineHint, setCardLineHint] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!editor || !editable) return;
+    const TEXT = new Set([
+      "paragraph",
+      "heading",
+      "bulletListItem",
+      "numberedListItem",
+      "checkListItem",
+      "quote",
+      "toggleListItem",
+    ]);
+    // Track the currently-flagged block so repeated selectionchange events on
+    // the same line don't thrash React state.
+    let activeBlock: HTMLElement | null = null;
+    const clear = () => {
+      if (activeBlock) {
+        activeBlock = null;
+        setCardLineHint(null);
+      }
+    };
+    const onSel = () => {
+      // Read domElement fresh each time — it can be null when this effect
+      // first runs (editor created before its DOM mounts), so capturing it
+      // once would silently disable the whole feature.
+      const dom = editor.domElement;
+      if (!dom) return clear();
+      const sel = window.getSelection();
+      if (!sel || !sel.anchorNode || !dom.contains(sel.anchorNode))
+        return clear();
+      let n: Node | null = sel.anchorNode;
+      let block: HTMLElement | null = null;
+      while (n && n !== dom) {
+        if (n instanceof HTMLElement && n.hasAttribute("data-content-type")) {
+          block = n;
+          break;
+        }
+        n = n.parentNode;
+      }
+      if (!block || !TEXT.has(block.getAttribute("data-content-type") || ""))
+        return clear();
+      const card = block.querySelector(
+        '[data-page-mention-id], [contenteditable="false"]',
+      );
+      if (!card) return clear();
+      const bt = (block.textContent || "").trim();
+      const ct = (card.textContent || "").trim();
+      if (bt && bt !== ct) return clear(); // real prose around a card → fine
+      if (activeBlock === block) return; // same line, already shown
+      activeBlock = block;
+      const r = block.getBoundingClientRect();
+      setCardLineHint({
+        top: r.top,
+        left: r.left,
+        width: r.width,
+        height: r.height,
+      });
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => {
+      document.removeEventListener("selectionchange", onSel);
+      activeBlock = null;
+      setCardLineHint(null);
+    };
+  }, [editor, editable]);
+
+  // Rendered as React overlays (NOT a class on the ProseMirror block, which
+  // ProseMirror strips on its next redraw): a pulsing red ring over the
+  // card-only line plus a tooltip telling the user to press Enter.
+  const cardLineTooltip = cardLineHint ? (
+    <>
+      {/* small pulsing red "ping" dot just left of the card-only line */}
+      <div
+        data-testid="card-line-ping"
+        aria-hidden
+        className="fixed z-[9998] pointer-events-none"
+        style={{
+          top: cardLineHint.top + cardLineHint.height / 2 - 5,
+          left: Math.max(4, cardLineHint.left - 18),
+        }}
+      >
+        <span className="relative flex h-2.5 w-2.5">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75" />
+          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-600" />
+        </span>
+      </div>
+      {/* tooltip telling the user how to get an editable line */}
+      <div
+        data-testid="card-line-hint"
+        role="status"
+        className="fixed z-[9999] -translate-y-full pointer-events-none select-none rounded-md bg-red-600 px-2 py-1 text-xs font-medium text-white shadow-lg"
+        style={{ top: cardLineHint.top - 4, left: cardLineHint.left }}
+      >
+        Press Enter to add an editable line
+      </div>
+    </>
+  ) : null;
 
   // Floating busy pill for slash-command inserts that wait on the server before
   // their block appears (e.g. /database). Fixed + centered so it's the same in
