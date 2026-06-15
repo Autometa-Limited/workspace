@@ -462,6 +462,28 @@
   display: none !important;
 }
 
+/* ---------- Standalone pageMention card line ---------- */
+/* A standalone page-mention (mention.tsx, data-standalone) renders as a
+   full-width block card. Because it lives inside a normal paragraph, the
+   paragraph keeps an empty text line-box BELOW the card (~1 line tall) — a
+   dead zone where clicking drops a stray caret on the card-only line, which
+   fires the "Press Enter to add an editable line" alert and makes the card
+   look like it sits too low. Collapse the paragraph's line-box so it hugs the
+   card; the card itself keeps a normal line-height for its label. */
+.bn-block-content[data-content-type="paragraph"]:has(
+    [data-page-mention-id][data-standalone]
+  ),
+.bn-block-content[data-content-type="paragraph"]:has(
+    [data-page-mention-id][data-standalone]
+  )
+  > .bn-inline-content {
+  line-height: 0;
+}
+.bn-block-content[data-content-type="paragraph"]
+  [data-page-mention-id][data-standalone] {
+  line-height: normal;
+}
+
 
 /* ---------- Dark-mode inline background colors ----------
    BlockNote ships Notion's LIGHT-mode highlight palette (e.g. yellow
