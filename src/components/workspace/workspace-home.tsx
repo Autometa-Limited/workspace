@@ -27,6 +27,7 @@ import {
   archivePage,
   deleteTeamspace,
 } from "@/lib/actions/workspace";
+import { broadcastWorkspaceTreeChanged } from "@/lib/workspace/tree-broadcast";
 import { cn } from "@/lib/utils";
 import { StitchedBorder } from "@/components/ui/stitched-border";
 import { workspacePageHref } from "@/lib/utils/page-slug";
@@ -187,6 +188,7 @@ export function WorkspaceHome({
       const ok = await archivePage(id);
       if (ok) {
         toast.success(`${kind} moved to Trash`);
+        broadcastWorkspaceTreeChanged();
         router.refresh();
       } else {
         unhide([id]);
@@ -213,6 +215,7 @@ export function WorkspaceHome({
       const failed = ids.filter((_, i) => !results[i]);
       if (failed.length) unhide(failed);
       toast.success(`Moved ${okCount} ${kind} to Trash`);
+      broadcastWorkspaceTreeChanged();
       router.refresh();
     });
   };
@@ -231,6 +234,7 @@ export function WorkspaceHome({
       const ok = await deleteTeamspace(id);
       if (ok) {
         toast.success("Teamspace deleted");
+        broadcastWorkspaceTreeChanged();
         router.refresh();
       } else {
         unhide([id]);
@@ -254,6 +258,7 @@ export function WorkspaceHome({
       const failed = ids.filter((_, i) => !results[i]);
       if (failed.length) unhide(failed);
       toast.success("Teamspaces deleted");
+      broadcastWorkspaceTreeChanged();
       router.refresh();
     });
   };
@@ -270,6 +275,7 @@ export function WorkspaceHome({
     startTransition(async () => {
       const p = await createPage(null, "Untitled", "page");
       if (p) router.push(workspacePageHref("staging", p));
+      broadcastWorkspaceTreeChanged();
       router.refresh();
       setCreating(null);
     });
@@ -279,6 +285,7 @@ export function WorkspaceHome({
     startTransition(async () => {
       const d = await createDatabase(null, "Untitled", undefined, null);
       if (d) router.push(workspacePageHref("staging", d));
+      broadcastWorkspaceTreeChanged();
       router.refresh();
       setCreating(null);
     });
