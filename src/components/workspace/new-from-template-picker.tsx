@@ -18,10 +18,6 @@ import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
 import { Database } from "@phosphor-icons/react/dist/csr/Database";
 import { MagnifyingGlass } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 
-// Shared template picker surfaced from the sidebar "+" menu and the
-// workspace dashboard. Lists every template in the org grouped by the
-// database that owns it; picking one creates a row in that database
-// from the template and routes to the new row.
 
 type TemplateRow = {
   id: string;

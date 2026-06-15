@@ -1,20 +1,5 @@
 "use client";
 
-/**
- * RenderStoredIcon — renders a workspace page's stored icon value, which
- * can be:
- *   - an emoji char ("📝")
- *   - an icon ref ("icon:Hexagon" or "icon:Hexagon:orange")
- *   - empty / null
- *
- * Lazy-loads the 222-icon Phosphor registry from ./icon-set ONLY when an
- * "icon:Name" value is encountered. Emoji values render synchronously
- * with no extra chunk fetch. This keeps the ~700 KB icon set out of the
- * initial bundle of every consumer (workspace header, breadcrumbs,
- * board cards, backlinks, etc.) while still letting users render
- * Phosphor-based page icons after a small async load.
- */
-
 import { useEffect, useState, type ComponentType } from "react";
 import { cn } from "@/lib/utils";
 
