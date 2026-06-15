@@ -2,6 +2,8 @@
 
 import { useRef, useState, useTransition } from "react";
 import { ImagePlus, Trash2, RotateCcw, MoreHorizontal } from "lucide-react";
+import { BusyOverlay } from "@/components/ui/spinner";
+import { StitchedBorder } from "@/components/ui/stitched-border";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,7 +28,11 @@ import { cn } from "@/lib/utils";
  * Theme-aware defaults: the built-in line-art is rendered as a CSS mask over a
  * `bg-foreground` fill, so the strokes take the active theme's foreground colour
  * (and the white scan background drops away) — light, dark, paper, etc. all
- * match. Custom uploads are real images, so they render as-is.
+ * match.
+ *
+ * Custom uploads share the SAME frame: a user image is dropped into the brush
+ * frame and stitched border (object-contain so it never distorts), so it reads
+ * as part of the illustration set rather than a bare pasted photo.
  *
  * Responsive: the frame owns a constant aspect ratio and the art is
  * contained/centered, so the page widening/narrowing only scales the frame —
@@ -86,41 +92,33 @@ function Frame({ children }: { children: React.ReactNode }) {
         className="absolute inset-0 rounded-xl bg-primary/15"
         style={BRUSH_FILTER}
       />
-      {/* Dashed inner border — "stitched onto cloth": it runs the same brush
-          displacement as the frame, so the stitch line wobbles along with the
-          fabric edge and stays inside the tinted block. Wrapper div carries the
-          inset + filter; the SVG fills it so the rect matches the box exactly
-          (an SVG sized only by CSS insets can mis-size). non-scaling-stroke
-          keeps dashes uniform; dash length / gap are tunable. */}
+      {/* Dashed inner border — "stitched onto cloth": the shared StitchedBorder,
+          run through the same brush displacement as the frame so the stitch line
+          wobbles along with the fabric edge and stays inside the tinted block. */}
       <div
         className="pointer-events-none absolute inset-3 text-foreground/40"
         style={BRUSH_FILTER}
       >
-        <svg
-          aria-hidden
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          className="h-full w-full"
-        >
-          <rect
-            x="1"
-            y="1"
-            width="98"
-            height="98"
-            rx="4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeDasharray="5 9"
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
+        <StitchedBorder rx={4} strokeWidth={1.75} />
       </div>
       <div className="absolute inset-0 flex items-center justify-center p-5">
         {children}
       </div>
     </div>
+  );
+}
+
+/** A user-uploaded image, dropped into the frame. object-contain so the photo
+ *  keeps its aspect ratio and never crops/stretches as the frame scales. */
+function CustomArt({ url }: { url: string }) {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={url}
+      alt=""
+      className="h-full w-full rounded-lg object-contain"
+      style={BRUSH_FILTER}
+    />
   );
 }
 
@@ -235,21 +233,17 @@ export function WorkspaceIllustration({
         </DropdownMenu>
       </div>
 
-      {state.mode === "custom" ? (
-        <div className="relative aspect-[4/3] w-full">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={state.url}
-            alt=""
-            className="absolute inset-1 rounded-xl object-cover"
-            style={BRUSH_FILTER}
-          />
-        </div>
-      ) : (
-        <Frame>
+      <Frame>
+        {state.mode === "custom" ? (
+          <CustomArt url={state.url} />
+        ) : (
           <DefaultArt src={hasTeam ? TEAM_MASK : SOLO_MASK} />
-        </Frame>
-      )}
+        )}
+      </Frame>
+
+      {/* Upload feedback: while the picked file is uploading + saving, dim the
+          frame and show a spinner so the swap doesn't feel frozen. */}
+      {pending && <BusyOverlay label="Uploading" className="rounded-xl" />}
     </div>
   );
 }

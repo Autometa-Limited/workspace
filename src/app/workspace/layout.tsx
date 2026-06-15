@@ -17,6 +17,7 @@ import { OrgConfigProvider } from "@/contexts/org-config-context";
 import { PresenceProvider } from "@/contexts/presence-context";
 import { MobileNavProvider } from "@/contexts/mobile-nav-context";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
+import { WorkspaceLiveblocksRoot } from "@/components/workspace/liveblocks-provider";
 
 // No-login test shell: a clean workspace-only sidebar + the providers the editor
 // needs (incl. presence for live users), scoped to the staging org with the
@@ -120,7 +121,10 @@ export default async function WorkspaceLayout({
                 className={`${themeClass} ${darkClass} app-wash scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden bg-background text-foreground`}
                 data-workspace-theme={theme.id}
               >
-                {children}
+                {/* One Liveblocks client for the whole workspace — persists
+                    across page navigation so room switches reuse the open
+                    socket instead of reconnecting each time. */}
+                <WorkspaceLiveblocksRoot>{children}</WorkspaceLiveblocksRoot>
               </main>
             </div>
           </MobileNavProvider>

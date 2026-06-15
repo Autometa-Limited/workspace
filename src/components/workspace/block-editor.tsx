@@ -49,8 +49,7 @@ import {
   updatePageContent,
   saveThreadsState,
   createPage,
-  createDatabaseView,
-  createDatabaseProperty,
+  createDatabase,
   uploadWorkspaceFile,
 } from "@/lib/actions/workspace";
 import { registerPendingPageCreate } from "@/lib/workspace/pending-page-creates";
@@ -86,10 +85,29 @@ import { SyncedBlockPickerDialog } from "./synced-block-picker-dialog";
 import { ImagePickerDialog } from "./image-picker-dialog";
 import { SyncedStatusDialog } from "./synced-status-dialog";
 import { createSyncedBlockReference } from "@/lib/actions/synced-blocks";
+import { BusyPill } from "@/components/ui/spinner";
 import {
   createNotification,
   sendWorkspaceAlert,
 } from "@/lib/workspace/notify";
+
+// Default extra properties for a fresh database (the title property is added by
+// createDatabase itself). Module-level so it's a stable reference and never
+// re-allocates across renders. Used by both the inline and full-page /database
+// slash commands.
+const DB_DEFAULT_PROPERTIES = [
+  {
+    name: "Status",
+    type: "status",
+    options: {
+      options: [
+        { label: "Not started", color: "gray" },
+        { label: "In Progress", color: "blue" },
+        { label: "Done", color: "green" },
+      ],
+    },
+  },
+];
 
 interface BlockEditorProps {
   pageId: string;
@@ -618,6 +636,11 @@ export function BlockEditor({
   const { resolvedTheme } = useTheme();
   const router = useRouter();
   const globalLoading = useGlobalLoading();
+  // Label for the floating busy pill shown during a slash-command insert that
+  // hits the server before its block appears (e.g. creating a database). null =
+  // nothing in flight. The top loading bar is too subtle for a deliberate
+  // insert, so we show a centered spinner + climbing % for reassurance.
+  const [slashBusy, setSlashBusy] = useState<string | null>(null);
   const ydocRef = useRef<Y.Doc | null>(null);
   const saveTimerRef = useRef<NodeJS.Timeout | null>(null);
   // Separate from saveTimerRef (which the Yjs threads-save effect owns) so
@@ -1544,54 +1567,67 @@ export function BlockEditor({
     [editor],
   );
 
-  // Seed a fresh database with default Name + Status properties and a
-  // Table view. Shared by the inline /database and the full-page variant.
-  const seedDatabase = useCallback(async (databaseId: string) => {
-    await Promise.all([
-      createDatabaseProperty(databaseId, { name: "Name", type: "title" }),
-      createDatabaseProperty(databaseId, {
-        name: "Status",
-        type: "status",
-        options: {
-          options: [
-            { label: "Not started", color: "gray" },
-            { label: "In Progress", color: "blue" },
-            { label: "Done", color: "green" },
-          ],
-        },
-      }),
-      createDatabaseView(databaseId, { name: "Table", type: "table" }),
-    ]);
-  }, []);
-
-  // Handle /database slash command — inline embedded database
+  // Handle /database slash command — inline embedded database.
+  // One server action (createDatabase) does it all: creates the page, resolves
+  // the workspace_databases mirror, and inserts the default Status property +
+  // Table view in parallel — server-side. (createDatabase always adds the title
+  // property itself.) This replaces the old createPage + 3 parallel seed calls,
+  // collapsing two client→server round-trip waves into one so the insert lands
+  // ~2x sooner. The embed is inserted only AFTER the db exists because the
+  // embed renderer fetches once on mount and won't re-fetch when a not-yet-
+  // created db appears — so a true-optimistic insert would render empty.
   const handleInsertDatabase = useCallback(async () => {
-    const db = await createPage(pageId, "Untitled Database", "database");
-    if (db) {
-      await seedDatabase(db.id);
-      editor.insertBlocks(
-        [
-          {
-            type: "databaseEmbed" as any,
-            props: { databaseId: db.id },
-          },
-        ],
-        editor.getTextCursorPosition().block,
-        "after",
+    setSlashBusy("Creating database");
+    try {
+      const db = await createDatabase(
+        pageId,
+        "Untitled Database",
+        DB_DEFAULT_PROPERTIES,
+        undefined,
+        "table",
       );
+      if (db) {
+        editor.insertBlocks(
+          [
+            {
+              type: "databaseEmbed" as any,
+              props: { databaseId: db.id },
+            },
+          ],
+          editor.getTextCursorPosition().block,
+          "after",
+        );
+      }
+    } finally {
+      setSlashBusy(null);
     }
-  }, [editor, pageId, seedDatabase]);
+  }, [editor, pageId]);
 
   // Handle /database-fullpage — creates a database as a child page and
   // navigates to it (no inline embed). Mirrors Notion's "Database — Full page".
+  // We leave the pill up through navigation (no finally-clear on the success
+  // path) so it stays visible until the new page paints, then unmounts with it.
   const handleInsertDatabaseFullPage = useCallback(async () => {
     if (!orgSlug) return;
-    const db = await createPage(pageId, "Untitled Database", "database");
-    if (db) {
-      await seedDatabase(db.id);
-      router.push(workspacePageHref(orgSlug, db));
+    setSlashBusy("Creating database");
+    try {
+      const db = await createDatabase(
+        pageId,
+        "Untitled Database",
+        DB_DEFAULT_PROPERTIES,
+        undefined,
+        "table",
+      );
+      if (db) {
+        router.push(workspacePageHref(orgSlug, db));
+      } else {
+        setSlashBusy(null);
+      }
+    } catch (err) {
+      setSlashBusy(null);
+      throw err;
     }
-  }, [pageId, orgSlug, router, seedDatabase]);
+  }, [pageId, orgSlug, router]);
 
   // Handle /page — creates a sub-page under the current page and inserts a
   // pageLink block at the cursor. Notion-style: the parent stays open and the
@@ -2811,6 +2847,16 @@ export function BlockEditor({
     </>
   ) : null;
 
+  // Floating busy pill for slash-command inserts that wait on the server before
+  // their block appears (e.g. /database). Fixed + centered so it's the same in
+  // either render branch.
+  const slashBusyPill = slashBusy ? (
+    <BusyPill
+      label={slashBusy}
+      className="fixed bottom-6 left-1/2 z-[9999] -translate-x-1/2"
+    />
+  ) : null;
+
   // No comments — simple editor
   if (!showComments || !currentUserId) {
     return (
@@ -2830,6 +2876,7 @@ export function BlockEditor({
               onClick={handleWrapperClick}
             >
               {cardLineTooltip}
+              {slashBusyPill}
               <BlockNoteView
                 editor={editor}
                 editable={editable}
@@ -2890,6 +2937,7 @@ export function BlockEditor({
             onClick={handleWrapperClick}
           >
             {cardLineTooltip}
+            {slashBusyPill}
             <style>{fileBlockStyles}</style>
             <style>{`
         /* Notion-style yellow highlight for commented text */

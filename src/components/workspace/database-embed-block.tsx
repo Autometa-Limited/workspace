@@ -19,6 +19,7 @@ import {
 import type { SimplePerson } from "@/lib/types/people";
 import { cacheGet, cacheSet } from "@/lib/cache/idb";
 import { cacheKeys } from "@/lib/cache/keys";
+import { DB_MUTATED_EVENT } from "./db-events";
 // DatabaseViewWithFilters lives in workspace-page-client.tsx today.
 // Importing it here closes a cycle (workspace-page-client → block-editor
 // → mention → database-embed-block → workspace-page-client) but the
@@ -167,6 +168,20 @@ export const DatabaseEmbedRenderer = memo(function DatabaseEmbedRenderer({
       cancelled = true;
     };
   }, [modulesReady]);
+
+  // Refetch when this database is edited from its own embedded table (rename a
+  // column, add/delete a property, change type, etc.). Those edits persist on
+  // the server but this renderer holds its own fetched copy, so without this
+  // signal the change wouldn't show until a full reload. See db-events.ts.
+  useEffect(() => {
+    if (!databaseId) return;
+    const onMutated = (e: Event) => {
+      const detail = (e as CustomEvent<{ databaseId?: string }>).detail;
+      if (detail?.databaseId === databaseId) setReloadKey((k) => k + 1);
+    };
+    window.addEventListener(DB_MUTATED_EVENT, onMutated);
+    return () => window.removeEventListener(DB_MUTATED_EVENT, onMutated);
+  }, [databaseId]);
 
   useEffect(() => {
     if (!databaseId) return;
@@ -525,6 +540,15 @@ export const DatabaseEmbed = createReactBlockSpec(
     content: "none",
   },
   {
+    // The embed renders inside a ProseMirror node view. By default a
+    // `content: "none"` block is a selectable atom, so clicking inside it can
+    // make ProseMirror set a NodeSelection on the block (the editor jumps to it
+    // and the page scrolls). Marking the node non-selectable keeps clicks on the
+    // interactive table from selecting the embed. The actual "menu won't open /
+    // table reloads" bug is fixed by making the in-table menus/dialogs
+    // focus-safe (see EmbedSafeMenu + `modal={false}` dialogs in
+    // database-table-view.tsx); this is a defensive complement to that.
+    meta: { selectable: false },
     render: (props) => {
       const dbId = props.block.props.databaseId;
       return (

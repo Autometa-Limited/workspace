@@ -18,6 +18,7 @@ import {
   Users,
   ChevronRight,
 } from "lucide-react";
+import { BusyInline } from "@/components/ui/spinner";
 import {
   Collapsible,
   CollapsibleContent,
@@ -118,18 +119,29 @@ export function WorkspaceSidebar({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [importOpen, setImportOpen] = useState(false);
+  // Which create action is mid-flight, so its trigger can show a spinner during
+  // the ~2s create+navigate round trip instead of looking frozen.
+  const [creating, setCreating] = useState<null | "page" | "db">(null);
 
   const go = (p: { id: string; title: string | null } | null) => {
     if (p) router.push(href(p));
     router.refresh();
+    // The sidebar lives in the layout and does NOT unmount on navigation, so we
+    // must clear `creating` ourselves — otherwise the "Creating…" spinner stays
+    // stuck on the row forever after the new page opens.
+    setCreating(null);
   };
 
-  const newPage = () =>
+  const newPage = () => {
+    setCreating("page");
     startTransition(async () => go(await createPage(null, "Untitled", "page")));
-  const newDatabase = () =>
+  };
+  const newDatabase = () => {
+    setCreating("db");
     startTransition(async () =>
       go(await createDatabase(null, "Untitled", undefined, null)),
     );
+  };
   const newTeamspace = () => {
     const name = window.prompt("Teamspace name");
     if (!name?.trim()) return;
@@ -161,11 +173,13 @@ export function WorkspaceSidebar({
     label,
     onClick,
     href: to,
+    loading,
   }: {
     icon: React.ReactNode;
     label: string;
     onClick?: () => void;
     href?: string;
+    loading?: boolean;
   }) => {
     const cls =
       "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-muted";
@@ -176,8 +190,14 @@ export function WorkspaceSidebar({
       </Link>
     ) : (
       <button type="button" onClick={onClick} disabled={pending} className={cls}>
-        {icon}
-        {label}
+        {loading ? (
+          <BusyInline label="Creating" />
+        ) : (
+          <>
+            {icon}
+            {label}
+          </>
+        )}
       </button>
     );
   };
@@ -196,7 +216,7 @@ export function WorkspaceSidebar({
 
       <div className="px-2 py-2">
         <Row icon={<Home className="h-4 w-4 text-muted-foreground" />} label="Home" href="/workspace" />
-        <Row icon={<FilePlus2 className="h-4 w-4 text-muted-foreground" />} label="New page" onClick={newPage} />
+        <Row icon={<FilePlus2 className="h-4 w-4 text-muted-foreground" />} label="New page" onClick={newPage} loading={creating === "page"} />
       </div>
 
       <nav className="scrollbar-thin flex-1 space-y-2 overflow-y-auto px-2 py-1">
