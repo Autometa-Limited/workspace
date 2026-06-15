@@ -61,6 +61,7 @@ import { useTheme } from "next-themes";
 import { mentionSchema, getMentionItems, getPageMentionItems } from "./mention";
 import { multiColumnDropCursor } from "@blocknote/xl-multi-column";
 import { computeAnchorFromSelection } from "@/lib/utils/comment-anchor";
+import { debounce } from "@/lib/debounce";
 import { DatabaseEmbedContext } from "./database-embed-block";
 import {
   connectionBannerState,
@@ -473,14 +474,20 @@ function OrphanFilteredThreadsSidebar() {
   // Recompute the live-thread set whenever the document changes. We can't
   // memoise on `editor.document` directly because it's recomputed each call;
   // bumping a counter on every onChange is the cheapest stable trigger.
+  //
+  // Debounced: the bump drives a useMemo that does a full DOM scan
+  // (querySelectorAll over thread marks). Firing it on every keystroke
+  // re-scanned the document per character — the thread set only needs to
+  // settle shortly after the user pauses, so 300ms keeps typing smooth
+  // without a noticeable lag in the comments sidebar.
   useEffect(() => {
     if (!editor) return;
-    const unsubscribe = editor.onChange(() => {
-      setDocVersion((v) => v + 1);
-    });
+    const bump = debounce(() => setDocVersion((v) => v + 1), 300);
+    const unsubscribe = editor.onChange(bump);
     // BlockNote's onChange registration may return void if the editor isn't
     // mounted yet; guard so the cleanup doesn't crash.
     return () => {
+      bump.cancel();
       if (typeof unsubscribe === "function") unsubscribe();
     };
   }, [editor]);
@@ -1471,9 +1478,15 @@ export function BlockEditor({
       walk(editor.document as unknown[]);
       onMentionedPageIds(ids);
     };
+    // Run once immediately so the first paint has the mentioned-page set,
+    // then debounce the per-change re-extraction: walking the full document
+    // tree on every keystroke is the single biggest typing-lag source. The
+    // mentioned-page set only needs to settle after the user pauses.
     extract();
-    const unsub = editor.onChange(extract);
+    const debouncedExtract = debounce(extract, 400);
+    const unsub = editor.onChange(debouncedExtract);
     return () => {
+      debouncedExtract.cancel();
       if (typeof unsub === "function") unsub();
     };
   }, [editor, onMentionedPageIds]);
