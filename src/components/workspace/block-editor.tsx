@@ -1383,11 +1383,38 @@ export function BlockEditor({
   const readyFiredRef = useRef(false);
   useEffect(() => {
     if (!editor || !onReady || readyFiredRef.current) return;
+    // Hold the server-rendered StaticBlocksPreview overlay in place until the
+    // live editor actually HAS its content — i.e. until the Yjs provider has
+    // synced (an already-populated room arrives with content; a cold room
+    // seeds initialContent right after). Previously onReady fired on mere
+    // editor-mount, which dropped the preview immediately and left a blank
+    // editor for the 1-3s Liveblocks sync — the "page doesn't load, just says
+    // Connecting" symptom. Two rAFs let the synced content paint before we
+    // reveal the editor, so there's never a blank frame between the two.
+    if (!providerSynced) return;
     readyFiredRef.current = true;
-    const id = requestAnimationFrame(() => {
-      onReady();
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => onReady());
     });
-    return () => cancelAnimationFrame(id);
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, [editor, onReady, providerSynced]);
+
+  // Fallback: if the Yjs sync stalls (slow/offline room), don't leave the
+  // read-only preview up forever — reveal the editor anyway after a few
+  // seconds so the page is always eventually editable.
+  useEffect(() => {
+    if (!editor || !onReady) return;
+    const t = setTimeout(() => {
+      if (!readyFiredRef.current) {
+        readyFiredRef.current = true;
+        onReady();
+      }
+    }, 8000);
+    return () => clearTimeout(t);
   }, [editor, onReady]);
 
   useEffect(() => {
