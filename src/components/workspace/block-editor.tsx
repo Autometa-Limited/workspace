@@ -2731,12 +2731,19 @@ export function BlockEditor({
     if (!editor || !editable) return;
     const target = e.target as HTMLElement | null;
     if (!target) return;
-    // Editor chrome + interactive elements + non-editable custom block
-    // bodies (a page-link card is contenteditable="false" and handles its
-    // own click) — never interfere with these.
+    // Editor chrome + interactive elements — never interfere with these.
+    // NOTE: we deliberately do NOT whitelist [contenteditable="false"] here.
+    // The page card itself is contenteditable="false"; whitelisting it let the
+    // browser drop a caret on the card-only line when the card was clicked,
+    // which flashed the "Press Enter…" alert before the card's own onClick
+    // navigated. Letting the click fall through to the card-only-line check
+    // below preventDefaults the caret (the card still navigates via onClick,
+    // which fires regardless of the mousedown default). Other non-text
+    // contenteditable=false blocks (database embeds, images) are unaffected:
+    // they're not TEXT_BLOCK_TYPES, so the check below returns early for them.
     if (
       target.closest(
-        '.bn-toolbar, .bn-formatting-toolbar, .bn-side-menu, .bn-drag-handle-menu, .bn-suggestion-menu, .bn-menu-dropdown, .bn-color-picker-dropdown, [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [role="listbox"], a, button, input, textarea, [contenteditable="false"]',
+        '.bn-toolbar, .bn-formatting-toolbar, .bn-side-menu, .bn-drag-handle-menu, .bn-suggestion-menu, .bn-menu-dropdown, .bn-color-picker-dropdown, [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [role="listbox"], a, button, input, textarea',
       )
     ) {
       return;
