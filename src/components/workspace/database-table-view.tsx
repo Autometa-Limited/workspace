@@ -58,6 +58,7 @@ import {
   EmbedSafeMenuSeparator,
   EmbedSafeSubMenu,
 } from "./embed-safe-menu";
+import { notifyDbMutated } from "./db-events";
 import { FileCellDisplay, FileCellEditor } from "./file-property-cell";
 import type { SimplePerson } from "@/lib/types/people";
 import { Badge } from "@/components/ui/badge";
@@ -2606,6 +2607,10 @@ export function DatabaseTableView({
       .channel(`db-changes:${databaseId}`)
       .on("broadcast", { event: "mutation" }, () => {
         router.refresh();
+        // Another tab/user changed this DB — let an inline embed of it in this
+        // tab refetch too (router.refresh alone won't update the embed's
+        // client-fetched data).
+        notifyDbMutated(databaseId);
       })
       .subscribe();
     notifyMutationRef.current = () => {
@@ -2620,7 +2625,10 @@ export function DatabaseTableView({
   const handleRefresh = useCallback(() => {
     router.refresh();
     notifyMutationRef.current?.();
-  }, [router]);
+    // Refresh an inline embed of this database in the same tab (e.g. a column
+    // rename / add-property made from the embed's own table).
+    notifyDbMutated(databaseId);
+  }, [router, databaseId]);
 
   // Drag-reorder (P1-D-1). Pointer sensor with an 8px activation
   // distance so single clicks on cells / row navigation don't get
