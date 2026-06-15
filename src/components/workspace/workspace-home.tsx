@@ -44,7 +44,16 @@ interface PageNode {
   page_type: string;
   parent_id: string | null;
   teamspace_id: string | null;
+  updated_at?: string | null;
 }
+
+// Most-recently-updated first, so a just-created or just-edited page surfaces
+// at the top of the Home grid (and stays within the visible cap).
+const byRecent = (a: PageNode, b: PageNode) =>
+  (b.updated_at ?? "").localeCompare(a.updated_at ?? "");
+
+// How many cards each Home section shows before "N of M" kicks in.
+const HOME_SECTION_CAP = 12;
 interface FavNode {
   id: string;
   title: string;
@@ -175,8 +184,12 @@ export function WorkspaceHome({
   const top = pages.filter(
     (p) => !p.parent_id && p.page_type !== "database_row",
   );
-  const databases = top.filter((p) => p.page_type === "database" && !isGone(p.id));
-  const docs = top.filter((p) => p.page_type === "page" && !isGone(p.id));
+  const databases = top
+    .filter((p) => p.page_type === "database" && !isGone(p.id))
+    .sort(byRecent);
+  const docs = top
+    .filter((p) => p.page_type === "page" && !isGone(p.id))
+    .sort(byRecent);
   const favs = favorites.filter((f) => !isGone(f.id));
   const teams = teamspaces.filter((t) => !isGone(t.id));
 
@@ -356,9 +369,10 @@ export function WorkspaceHome({
       {docs.length > 0 && (
         <Section
           title="Pages"
+          count={{ shown: Math.min(HOME_SECTION_CAP, docs.length), total: docs.length }}
           action={<DeleteAllButton onClick={() => deleteAll(docs, "pages")} />}
         >
-          {docs.slice(0, 12).map((p) => (
+          {docs.slice(0, HOME_SECTION_CAP).map((p) => (
             <Card key={p.id} page={p} onDelete={() => deletePageCard(p.id, "Page")} />
           ))}
         </Section>
@@ -368,11 +382,15 @@ export function WorkspaceHome({
       {databases.length > 0 && (
         <Section
           title="Databases"
+          count={{
+            shown: Math.min(HOME_SECTION_CAP, databases.length),
+            total: databases.length,
+          }}
           action={
             <DeleteAllButton onClick={() => deleteAll(databases, "databases")} />
           }
         >
-          {databases.slice(0, 12).map((p) => (
+          {databases.slice(0, HOME_SECTION_CAP).map((p) => (
             <Card
               key={p.id}
               page={p}
@@ -449,11 +467,13 @@ function Section({
   title,
   icon,
   action,
+  count,
   children,
 }: {
   title: string;
   icon?: React.ReactNode;
   action?: React.ReactNode;
+  count?: { shown: number; total: number };
   children: React.ReactNode;
 }) {
   return (
@@ -462,6 +482,11 @@ function Section({
         <div className="flex items-center gap-2">
           {icon}
           <SectionLabel>{title}</SectionLabel>
+          {count && count.total > count.shown && (
+            <span className="text-xs font-normal tabular-nums text-muted-foreground">
+              {count.shown} of {count.total}
+            </span>
+          )}
         </div>
         {action}
       </div>
