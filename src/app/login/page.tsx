@@ -220,12 +220,12 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-b from-muted/50 via-background to-muted/30 px-4 py-10">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-b from-muted/20 via-background to-muted/10 px-4 py-10">
       <Doodles />
 
       {/* "Stamp" card: a framed panel with a stitched/perforated edge. */}
       <div className="relative w-full max-w-sm">
-        <div className="relative rounded-2xl border border-border/60 bg-card/90 p-8 shadow-xl backdrop-blur-sm sm:p-10">
+        <div className="relative rounded-2xl border border-border/60 bg-card p-8 shadow-2xl sm:p-10">
           <StitchedBorder className="text-foreground/60" rx={6} strokeWidth={2} />
           <div className="relative flex flex-col items-center gap-6 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-foreground text-background shadow-sm">
@@ -243,8 +243,7 @@ export default function LoginPage() {
               onClick={signIn}
               disabled={loading}
               size="lg"
-              variant="outline"
-              className="w-full gap-2.5 bg-background"
+              className="w-full gap-2.5 bg-foreground text-background shadow-lg hover:bg-foreground/90"
             >
               {loading ? (
                 "Redirecting…"
