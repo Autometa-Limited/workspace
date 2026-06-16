@@ -36,6 +36,7 @@ import { StitchedBorder } from "@/components/ui/stitched-border";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
 import { RenderStoredIcon } from "./render-stored-icon";
+import { useRoomPrefetch } from "./use-room-prefetch";
 import { Display, SectionLabel } from "./typography";
 import { WorkspaceIllustration } from "./workspace-illustration";
 import type { HomeIllustration } from "@/lib/actions/workspace-preferences";
@@ -83,10 +84,15 @@ function Card({
   // strokeDasharray 5/9 + round caps — so the look matches across the page.
   const isUntitled =
     !page.title?.trim() || page.title.trim().toLowerCase() === "untitled";
+  // Pre-connect this page's Liveblocks room on hover so its editor reveals
+  // instantly on click.
+  const roomPrefetch = useRoomPrefetch(page.id);
   return (
     <div className="group relative">
       <Link
         href={workspacePageHref("staging", page)}
+        onMouseEnter={roomPrefetch.onMouseEnter}
+        onMouseLeave={roomPrefetch.onMouseLeave}
         className={cn(
           "flex flex-col gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-muted",
           isUntitled

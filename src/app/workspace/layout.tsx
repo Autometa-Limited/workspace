@@ -109,24 +109,29 @@ export default async function WorkspaceLayout({
       >
         <PresenceProvider orgId={org.id} userId={user?.id ?? null}>
           <MobileNavProvider {...sidebarProps}>
-            <div className="flex h-screen overflow-hidden">
-              <div className="hidden md:block">
-                <WorkspaceSidebar
-                  pages={sidebarPages}
-                  teamspaces={sidebarTeamspaces}
-                  favorites={sidebarFavorites}
-                />
+            {/* One Liveblocks client for the whole workspace — persists across
+                page navigation so room switches reuse the open socket instead of
+                reconnecting each time. Wraps BOTH the sidebar and the main area
+                so sidebar links can pre-connect (pre-warm) a page's room on
+                hover via useRoomPrefetch → useClient(). Only provides the shared
+                client; the per-page RoomProvider still mounts inside children. */}
+            <WorkspaceLiveblocksRoot>
+              <div className="flex h-screen overflow-hidden">
+                <div className="hidden md:block">
+                  <WorkspaceSidebar
+                    pages={sidebarPages}
+                    teamspaces={sidebarTeamspaces}
+                    favorites={sidebarFavorites}
+                  />
+                </div>
+                <main
+                  className={`${themeClass} ${darkClass} app-wash scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden bg-background text-foreground`}
+                  data-workspace-theme={theme.id}
+                >
+                  {children}
+                </main>
               </div>
-              <main
-                className={`${themeClass} ${darkClass} app-wash scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden bg-background text-foreground`}
-                data-workspace-theme={theme.id}
-              >
-                {/* One Liveblocks client for the whole workspace — persists
-                    across page navigation so room switches reuse the open
-                    socket instead of reconnecting each time. */}
-                <WorkspaceLiveblocksRoot>{children}</WorkspaceLiveblocksRoot>
-              </main>
-            </div>
+            </WorkspaceLiveblocksRoot>
           </MobileNavProvider>
         </PresenceProvider>
       </OrgConfigProvider>
