@@ -97,6 +97,10 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
     2,
   );
 
+  // The easiest path: one Claude Code CLI command that registers this MCP
+  // server (HTTP transport + the API key as a header). Paste into a terminal.
+  const claudeCmd = `claude mcp add --transport http workspace ${mcpEndpoint} --header "x-api-key: ${newKey || "YOUR_API_KEY"}"`;
+
   // A ready-to-paste curl snippet that lists teamspaces through the MCP API.
   const curlSnippet = [
     `curl -s -X POST "${mcpEndpoint}" \\`,
@@ -277,6 +281,49 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
                   <Check className="h-4 w-4" />
                 ) : (
                   <Copy className="h-4 w-4" />
+                )}
+              </Button>
+            </div>
+            {origin.includes("localhost") && (
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                This is your local dev address. Once deployed, open the
+                production URL here and it&apos;ll show the public endpoint.
+              </p>
+            )}
+          </div>
+
+          {/* Claude Code — one command (easiest) */}
+          <div>
+            <p className="mb-1 flex items-center gap-1.5 text-sm font-medium">
+              <Terminal className="h-4 w-4 text-muted-foreground" />
+              Claude Code — one command (easiest)
+            </p>
+            <p className="mb-2 text-xs text-muted-foreground">
+              Paste this in your terminal to add the workspace to Claude Code.
+              Replace{" "}
+              <code className="rounded bg-muted px-1">YOUR_API_KEY</code> with
+              the key above (or create one first).
+            </p>
+            <div className="relative">
+              <pre className="overflow-auto rounded-md bg-muted p-4 font-mono text-xs">
+                {claudeCmd}
+              </pre>
+              <Button
+                variant="outline"
+                size="sm"
+                className="absolute right-2 top-2"
+                onClick={() => copyToClipboard(claudeCmd, "claudeCmd")}
+              >
+                {copiedField === "claudeCmd" ? (
+                  <>
+                    <Check className="mr-1 h-4 w-4" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="mr-1 h-4 w-4" />
+                    Copy
+                  </>
                 )}
               </Button>
             </div>
