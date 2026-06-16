@@ -3,6 +3,42 @@ import { UserContext, ToolResult, ToolDefinition } from "../types";
 import { isFlagEnabled, trackMigrationCall } from "@/lib/migration-flags";
 import { deleteLiveblocksRoomsForPage } from "@/lib/workspace/liveblocks-rooms";
 
+/**
+ * Normalise page/template block content into the structured array the editor
+ * re-seeds from. The `content` column is JSONB and MUST hold an array of
+ * BlockNote blocks. Some MCP clients send the array JSON-encoded as a *string*
+ * ("[{...}]") instead of a real array; stored verbatim, that string can't be
+ * parsed on re-seed and the page falls back to a single empty paragraph.
+ *
+ * Returns the array on success, or an `error` string for non-array,
+ * non-parseable input so the tool fails loudly instead of silently wiping a
+ * page. An empty string normalises to an empty document.
+ */
+export function normalizeBlockContent(
+  content: unknown,
+): { blocks: unknown[] } | { error: string } {
+  if (Array.isArray(content)) return { blocks: content };
+  if (typeof content === "string") {
+    const trimmed = content.trim();
+    if (trimmed === "") return { blocks: [] };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return {
+        error:
+          "content must be an array of blocks (or a JSON string of that array); received an unparseable string",
+      };
+    }
+    if (Array.isArray(parsed)) return { blocks: parsed };
+    return {
+      error:
+        "content must be an array of blocks; the provided JSON string parsed to a non-array",
+    };
+  }
+  return { error: "content must be an array of blocks" };
+}
+
 export const workspaceTools: ToolDefinition[] = [
   // Teamspaces
   {
@@ -41,7 +77,7 @@ export const workspaceTools: ToolDefinition[] = [
     name: "update_workspace_page",
     category: "Workspace",
     description:
-      "Update a page (id required, optional: title, icon, content as array of blocks)",
+      "Update a page (id required, optional: title, icon, content as an ARRAY of BlockNote blocks — a JSON string of that array is also accepted and parsed). Content must not be a plain string of text.",
   },
   {
     name: "archive_workspace_page",
@@ -306,19 +342,20 @@ async function isViewInOrg(
   viewId: string,
   orgId: string,
 ): Promise<boolean> {
-  // Views FK to workspace_databases (database_id). Two-step lookup
-  // keeps the typing simple and avoids PostgREST join inference
-  // quirks — extra round trip is fine for an auth check.
+  // Resolve the owning database via workspace_database_id — that column IS the
+  // workspace_databases.id (NOT NULL). NOTE: database_views.database_id is the
+  // database PAGE id, NOT workspace_databases.id, so joining on it always
+  // missed and this gate returned false for every view (bricking update/delete).
   const { data: view } = await supabase
     .from("database_views")
-    .select("database_id")
+    .select("workspace_database_id")
     .eq("id", viewId)
     .maybeSingle();
   if (!view) return false;
   const { data: wsdb } = await supabase
     .from("workspace_databases")
     .select("org_id")
-    .eq("id", (view as { database_id: string }).database_id)
+    .eq("id", (view as { workspace_database_id: string }).workspace_database_id)
     .maybeSingle();
   return !!wsdb && (wsdb as { org_id: string }).org_id === orgId;
 }
@@ -328,17 +365,18 @@ async function isPropertyInOrg(
   propertyId: string,
   orgId: string,
 ): Promise<boolean> {
-  // Properties also FK to workspace_databases — same shape as views.
+  // Same fix as isViewInOrg: gate via workspace_database_id (the real
+  // workspace_databases.id), not database_id (which is the database PAGE id).
   const { data: prop } = await supabase
     .from("database_properties")
-    .select("database_id")
+    .select("workspace_database_id")
     .eq("id", propertyId)
     .maybeSingle();
   if (!prop) return false;
   const { data: wsdb } = await supabase
     .from("workspace_databases")
     .select("org_id")
-    .eq("id", (prop as { database_id: string }).database_id)
+    .eq("id", (prop as { workspace_database_id: string }).workspace_database_id)
     .maybeSingle();
   return !!wsdb && (wsdb as { org_id: string }).org_id === orgId;
 }
@@ -416,6 +454,7 @@ export async function createTeamspace(
       name: args.name as string,
       icon: (args.icon as string) || null,
       position,
+      created_by: ctx.personId ?? null,
     })
     .select()
     .single();
@@ -572,7 +611,11 @@ export async function updateWorkspacePage(
   const updates: Record<string, unknown> = {};
   if (args.title !== undefined) updates.title = args.title;
   if (args.icon !== undefined) updates.icon = args.icon;
-  if (args.content !== undefined) updates.content = args.content;
+  if (args.content !== undefined) {
+    const normalized = normalizeBlockContent(args.content);
+    if ("error" in normalized) return { error: normalized.error };
+    updates.content = normalized.blocks;
+  }
 
   if (Object.keys(updates).length === 0) {
     return { error: "No fields to update" };
@@ -611,7 +654,11 @@ export async function archiveWorkspacePage(
 
   const { error } = await supabase
     .from("workspace_pages")
-    .update({ is_archived: true })
+    .update({
+      is_archived: true,
+      archived_at: new Date().toISOString(),
+      archived_by: ctx.personId ?? null,
+    })
     .eq("id", args.id as string)
     .eq("org_id", ctx.orgId);
   if (error) return { error: error.message };
@@ -714,16 +761,62 @@ export async function moveWorkspacePage(
   supabase: SupabaseClient,
 ): Promise<ToolResult> {
   if (!args.id) return { error: "Missing id" };
+  const pageId = args.id as string;
 
   const newParentId =
     args.new_parent_id === null || args.new_parent_id === undefined
       ? null
       : (args.new_parent_id as string);
 
+  if (newParentId === pageId) {
+    return { error: "Cannot move a page under itself" };
+  }
+
+  const update: Record<string, unknown> = { parent_id: newParentId };
+
+  if (newParentId) {
+    // The new parent must be in the caller's org. Inherit its teamspace_id so
+    // the moved subtree doesn't keep a stale (possibly more-private) teamspace
+    // — otherwise a page moved into a team/private teamspace would still report
+    // its old teamspace and leak through sidebar/ACL filters.
+    const { data: parent } = await supabase
+      .from("workspace_pages")
+      .select("teamspace_id, org_id, parent_id")
+      .eq("id", newParentId)
+      .maybeSingle();
+    const p = parent as {
+      teamspace_id: string | null;
+      org_id: string;
+      parent_id: string | null;
+    } | null;
+    if (!p || p.org_id !== ctx.orgId) {
+      return { error: "New parent page not found in your org" };
+    }
+    // Cycle guard: walk up from the new parent; reaching the moved page means
+    // the move would create a loop (and corrupt the path triggers).
+    let cursor: string | null = p.parent_id;
+    for (let i = 0; i < 32 && cursor; i++) {
+      if (cursor === pageId) {
+        return { error: "Cannot move a page under its own descendant" };
+      }
+      const { data: up } = await supabase
+        .from("workspace_pages")
+        .select("parent_id")
+        .eq("id", cursor)
+        .eq("org_id", ctx.orgId)
+        .maybeSingle();
+      cursor = (up as { parent_id: string | null } | null)?.parent_id ?? null;
+    }
+    update.teamspace_id = p.teamspace_id;
+  } else if (args.teamspace_id !== undefined) {
+    // Moving to top level: allow explicitly placing it in / clearing a teamspace.
+    update.teamspace_id = (args.teamspace_id as string) || null;
+  }
+
   const { error } = await supabase
     .from("workspace_pages")
-    .update({ parent_id: newParentId })
-    .eq("id", args.id as string)
+    .update(update)
+    .eq("id", pageId)
     .eq("org_id", ctx.orgId);
   if (error) return { error: error.message };
   return { data: { moved: true } };
@@ -736,7 +829,7 @@ export async function searchWorkspace(
 ): Promise<ToolResult> {
   if (!args.query) return { error: "Missing query" };
 
-  const limit = typeof args.limit === "number" ? args.limit : 20;
+  const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 100);
   const query = args.query as string;
 
   const useNewSearch = await isFlagEnabled("WORKSPACE_READ_SEARCH");
@@ -1059,12 +1152,11 @@ export async function deleteDatabaseProperty(
     return { error: ORG_GATE_ERROR };
   }
 
-  // Delete values first
-  await supabase
-    .from("database_values")
-    .delete()
-    .eq("property_id", args.property_id as string);
-
+  // Cell values live in database_rows.properties (JSONB), keyed by property id.
+  // (The old `database_values` table no longer exists — deleting from it was
+  // dead code whose error was swallowed.) Orphaned keys left behind under the
+  // deleted property id are harmless: reads resolve values against existing
+  // properties only, so a key with no matching property is simply ignored.
   const { error } = await supabase
     .from("database_properties")
     .delete()
@@ -1169,6 +1261,7 @@ export async function createDatabaseRow(
       teamspace_id: parent?.teamspace_id || null,
       position,
       content: [],
+      created_by: ctx.personId ?? null,
     })
     .select()
     .single();
@@ -1182,17 +1275,21 @@ export async function createDatabaseRow(
   const initialValues = args.values as
     | { property_id: string; value: unknown }[]
     | undefined;
+  const valueErrors: string[] = [];
   if (initialValues && Array.isArray(initialValues) && row) {
     for (const v of initialValues) {
-      await supabase.rpc("patch_database_row_property", {
-        p_row_id: row.id,
-        p_property_id: v.property_id,
-        p_value: v.value,
-      });
+      const { error: rpcError } = await supabase.rpc(
+        "patch_database_row_property",
+        { p_row_id: row.id, p_property_id: v.property_id, p_value: v.value },
+      );
+      if (rpcError) valueErrors.push(`${v.property_id}: ${rpcError.message}`);
     }
   }
 
-  return { data: row };
+  // Surface partial-write failures instead of silently reporting success.
+  return {
+    data: valueErrors.length ? { ...row, value_errors: valueErrors } : row,
+  };
 }
 
 export async function updateRowValue(
@@ -1216,6 +1313,17 @@ export async function updateRowValue(
     p_value: args.value,
   });
   if (error) return { error: error.message };
+
+  // The RPC only touches properties + updated_at, and the set_last_edited_by
+  // trigger resolves NULL under the service-role client (no auth.uid()), so
+  // stamp the editor explicitly from the MCP caller's identity.
+  if (ctx.personId) {
+    await supabase
+      .from("database_rows")
+      .update({ last_edited_by: ctx.personId })
+      .eq("id", args.row_id as string)
+      .eq("org_id", ctx.orgId);
+  }
   return { data: { updated: true } };
 }
 
@@ -1424,6 +1532,7 @@ export async function listPageComments(
   const { data, error } = await supabase
     .from("block_comments")
     .select("*, author:people!block_comments_author_id_fkey(id, name)")
+    .eq("org_id", ctx.orgId)
     .eq("page_id", pageId)
     .order("created_at", { ascending: true });
 
@@ -1451,7 +1560,15 @@ export async function createPageComment(
       .single();
     if (person) authorId = person.id;
   } else if (args.author_id) {
-    authorId = args.author_id as string;
+    // Validate the override belongs to this org before trusting it (admin
+    // client bypasses RLS); otherwise fall back to the caller.
+    const { data: person } = await supabase
+      .from("people")
+      .select("id")
+      .eq("id", args.author_id as string)
+      .eq("org_id", ctx.orgId)
+      .maybeSingle();
+    if (person) authorId = person.id;
   }
 
   const { data, error } = await supabase
@@ -1495,6 +1612,7 @@ export async function resolvePageComment(
     .from("block_comments")
     .update(patch)
     .eq("id", args.comment_id as string)
+    .eq("org_id", ctx.orgId)
     .select()
     .single();
 
@@ -1509,13 +1627,20 @@ export async function deletePageComment(
 ): Promise<ToolResult> {
   if (!args.comment_id) return { error: "Missing comment_id" };
 
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("block_comments")
     .delete()
     .eq("id", args.comment_id as string)
-    .eq("author_id", ctx.personId);
+    .eq("org_id", ctx.orgId)
+    .eq("author_id", ctx.personId)
+    .select("id");
 
   if (error) return { error: error.message };
+  // delete() succeeds with 0 rows when the id is wrong / caller isn't the
+  // author — report the real outcome instead of a misleading deleted:true.
+  if (!data || data.length === 0) {
+    return { error: "Comment not found, or you are not its author" };
+  }
   return { data: { deleted: true } };
 }
 
@@ -1529,6 +1654,7 @@ export async function getPageCommentCount(
   const { count, error } = await supabase
     .from("block_comments")
     .select("id", { count: "exact", head: true })
+    .eq("org_id", ctx.orgId)
     .eq("page_id", args.page_id as string);
 
   if (error) return { error: error.message };
@@ -1549,11 +1675,13 @@ export async function updatePageComment(
       content: [{ type: "text", text: args.content as string }],
     })
     .eq("id", args.comment_id as string)
+    .eq("org_id", ctx.orgId)
     .eq("author_id", ctx.personId)
     .select("*, author:people!block_comments_author_id_fkey(id, name)")
-    .single();
+    .maybeSingle();
 
   if (error) return { error: error.message };
+  if (!data) return { error: "Comment not found, or you are not its author" };
   return { data };
 }
 
@@ -1605,6 +1733,13 @@ export async function createTemplate(
   if (!args.database_id) return { error: "Missing database_id" };
   if (!args.name) return { error: "Missing name" };
 
+  let templateContent: unknown[] = [];
+  if (args.content !== undefined) {
+    const normalized = normalizeBlockContent(args.content);
+    if ("error" in normalized) return { error: normalized.error };
+    templateContent = normalized.blocks;
+  }
+
   const { data, error } = await supabase
     .from("workspace_templates")
     .insert({
@@ -1612,7 +1747,7 @@ export async function createTemplate(
       database_id: args.database_id as string,
       name: args.name as string,
       icon: (args.icon as string) || null,
-      content: args.content || [],
+      content: templateContent,
       default_properties: args.default_properties || {},
       child_pages: args.child_pages || [],
       is_default: (args.is_default as boolean) || false,
@@ -1634,7 +1769,11 @@ export async function updateTemplate(
   const updates: Record<string, unknown> = {};
   if (args.name !== undefined) updates.name = args.name;
   if (args.icon !== undefined) updates.icon = args.icon;
-  if (args.content !== undefined) updates.content = args.content;
+  if (args.content !== undefined) {
+    const normalized = normalizeBlockContent(args.content);
+    if ("error" in normalized) return { error: normalized.error };
+    updates.content = normalized.blocks;
+  }
   if (args.default_properties !== undefined)
     updates.default_properties = args.default_properties;
   if (args.child_pages !== undefined) updates.child_pages = args.child_pages;
@@ -1780,17 +1919,30 @@ export async function createPageFromTemplate(
   const childPages =
     (template.child_pages as Array<{ title: string; content?: unknown[] }>) ||
     [];
+  // Normalize each child's content. A child.content stored as a JSON-string
+  // array would otherwise be inserted verbatim and skip the Array-gated
+  // re-write below, re-seeding the child as an empty page — the exact bug the
+  // page/template content fix guards against, just one level down.
+  const normalizedChildren: { title: string; blocks: unknown[] }[] = [];
+  for (const child of childPages) {
+    const norm = normalizeBlockContent(child.content ?? []);
+    if ("error" in norm) {
+      return { error: `template child "${child.title}": ${norm.error}` };
+    }
+    normalizedChildren.push({ title: child.title, blocks: norm.blocks });
+  }
   let createdChildIds: string[] = [];
-  if (childPages.length > 0) {
+  if (normalizedChildren.length > 0) {
     const { data: childRows } = await supabase
       .from("workspace_pages")
       .insert(
-        childPages.map((child) => ({
+        normalizedChildren.map((child, i) => ({
           org_id: ctx.orgId,
           parent_id: page.id,
           title: child.title,
           page_type: "page",
-          content: child.content || [],
+          content: child.blocks,
+          position: i,
           created_by: ctx.personId,
         })),
       )
@@ -1798,10 +1950,10 @@ export async function createPageFromTemplate(
     createdChildIds = (childRows ?? []).map((r: { id: string }) => r.id);
     // Re-write each child's content via UPDATE too (same insert-null caveat as
     // the row) so child-page bodies persist and render. Multi-row INSERT
-    // RETURNING preserves VALUES order, so index alignment with childPages holds.
+    // RETURNING preserves VALUES order, so index alignment with the children holds.
     await Promise.all(
       createdChildIds.map((cid, i) => {
-        const c = childPages[i]?.content;
+        const c = normalizedChildren[i]?.blocks;
         return Array.isArray(c) && c.length > 0
           ? supabase
               .from("workspace_pages")
@@ -1821,5 +1973,5 @@ export async function createPageFromTemplate(
     allPageIds.map((id) => deleteLiveblocksRoomsForPage(id)),
   );
 
-  return { data: { page, child_pages_created: childPages.length } };
+  return { data: { page, child_pages_created: createdChildIds.length } };
 }
