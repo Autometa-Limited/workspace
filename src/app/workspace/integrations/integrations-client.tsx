@@ -1,0 +1,357 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Plug, Key, Plus, Copy, Check, Ban, Terminal } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import {
+  createApiKey,
+  revokeApiKey,
+  type ApiKey,
+} from "@/lib/actions/api-keys";
+
+interface IntegrationsClientProps {
+  apiKeys: ApiKey[];
+}
+
+export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
+  const router = useRouter();
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [keyName, setKeyName] = useState("");
+  const [newKey, setNewKey] = useState<string | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  const copyToClipboard = async (text: string, field: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField(null), 2000);
+    } catch (err) {
+      console.error("Failed to copy:", err);
+    }
+  };
+
+  const handleCreateKey = async () => {
+    setIsCreating(true);
+    setCreateError(null);
+    try {
+      const result = await createApiKey(keyName.trim() || "Workspace key");
+      if (result.success && result.key) {
+        setNewKey(result.key);
+        setKeyName("");
+        router.refresh();
+      } else {
+        setCreateError(result.error || "Failed to create key");
+      }
+    } catch (err) {
+      console.error("Failed to create API key:", err);
+      setCreateError("Failed to create key");
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  const handleRevokeKey = async (keyId: string) => {
+    if (
+      !confirm(
+        "Revoke this key? It stops working immediately and can't be re-enabled — " +
+          "you'd need to create a new one.",
+      )
+    ) {
+      return;
+    }
+    await revokeApiKey(keyId);
+    router.refresh();
+  };
+
+  // The endpoint is whatever origin this workspace is served from. On the
+  // server (first render) there's no `window`, so fall back to a relative path
+  // until the client hydrates.
+  const origin =
+    typeof window !== "undefined" ? window.location.origin : "";
+  const mcpEndpoint = `${origin}/api/mcp`;
+
+  // A ready-to-paste MCP client config (Claude Desktop / Cursor / Claude Code).
+  const clientConfig = JSON.stringify(
+    {
+      mcpServers: {
+        workspace: {
+          type: "http",
+          url: mcpEndpoint,
+          headers: {
+            "x-api-key": newKey || "YOUR_API_KEY",
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  // A ready-to-paste curl snippet that lists teamspaces through the MCP API.
+  const curlSnippet = [
+    `curl -s -X POST "${mcpEndpoint}" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -H "x-api-key: ${newKey || "YOUR_API_KEY"}" \\`,
+    `  -d '{"tool":"list_teamspaces","args":{}}'`,
+  ].join("\n");
+
+  const activeKeys = apiKeys.filter((k) => k.is_active);
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6 p-6 md:p-10">
+      <div className="flex items-center gap-3">
+        <Plug className="h-6 w-6 text-muted-foreground" />
+        <div>
+          <h1 className="text-2xl font-semibold">Integrations</h1>
+          <p className="text-sm text-muted-foreground">
+            Generate an API key and connect this workspace to Claude or any
+            other MCP client.
+          </p>
+        </div>
+      </div>
+
+      {/* API keys */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">API keys</CardTitle>
+          <CardDescription>
+            Create a key to authenticate MCP requests to this workspace. The
+            full key is shown only once.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {/* New-key form */}
+          <div className="mb-6 flex flex-wrap items-end gap-3 rounded-lg border p-4">
+            <div className="flex-1 space-y-1.5 min-w-[200px]">
+              <p className="text-xs font-medium text-muted-foreground">
+                Key name (optional)
+              </p>
+              <Input
+                placeholder="e.g. Claude Desktop"
+                value={keyName}
+                onChange={(e) => setKeyName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleCreateKey();
+                }}
+              />
+            </div>
+            <Button onClick={handleCreateKey} disabled={isCreating} size="sm">
+              <Plus className="mr-1 h-4 w-4" />
+              {isCreating ? "Creating..." : "Create key"}
+            </Button>
+          </div>
+
+          {createError && (
+            <p className="mb-4 text-sm text-destructive">{createError}</p>
+          )}
+
+          {/* Newly created key — shown once */}
+          {newKey && (
+            <div className="mb-4 rounded-lg border border-primary/40 bg-primary/5 p-4">
+              <p className="mb-2 text-sm font-medium text-foreground">
+                New key created — copy it now. It won&apos;t be shown again.
+              </p>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-sm">
+                  {newKey}
+                </code>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => copyToClipboard(newKey, "newKey")}
+                >
+                  {copiedField === "newKey" ? (
+                    <Check className="h-4 w-4" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Existing keys */}
+          {activeKeys.length === 0 && !newKey ? (
+            <p className="text-sm text-muted-foreground">
+              No API keys yet. Create one to get started.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {activeKeys.map((key) => (
+                <div
+                  key={key.id}
+                  className="flex items-center justify-between gap-3 rounded-lg bg-muted/50 p-3"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Key className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-medium">
+                          {key.name || "Workspace key"}
+                        </span>
+                        <code className="font-mono text-xs text-muted-foreground">
+                          {key.key_prefix}…
+                        </code>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Created{" "}
+                        {new Date(key.created_at).toLocaleDateString()}
+                        {key.last_used_at && (
+                          <>
+                            {" · Last used "}
+                            {new Date(key.last_used_at).toLocaleDateString()}
+                          </>
+                        )}
+                        {key.expires_at && (
+                          <>
+                            {" · "}
+                            {new Date(key.expires_at) < new Date() ? (
+                              <span className="font-medium text-destructive">
+                                Expired{" "}
+                                {new Date(
+                                  key.expires_at,
+                                ).toLocaleDateString()}
+                              </span>
+                            ) : (
+                              <>
+                                Expires{" "}
+                                {new Date(
+                                  key.expires_at,
+                                ).toLocaleDateString()}
+                              </>
+                            )}
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleRevokeKey(key.id)}
+                    className="shrink-0 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    <Ban className="mr-1.5 h-4 w-4" />
+                    Revoke
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* MCP connection */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">Connect via MCP</CardTitle>
+          <CardDescription>
+            Point your MCP client (Claude, Cursor, …) at the endpoint below and
+            paste your API key to connect.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          {/* Endpoint */}
+          <div>
+            <p className="mb-1 text-sm font-medium">Endpoint URL</p>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-sm">
+                {mcpEndpoint}
+              </code>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => copyToClipboard(mcpEndpoint, "endpoint")}
+              >
+                {copiedField === "endpoint" ? (
+                  <Check className="h-4 w-4" />
+                ) : (
+                  <Copy className="h-4 w-4" />
+                )}
+              </Button>
+            </div>
+          </div>
+
+          {/* MCP client config */}
+          <div>
+            <p className="mb-1 text-sm font-medium">MCP client configuration</p>
+            <p className="mb-2 text-xs text-muted-foreground">
+              Add this to your client&apos;s MCP config (e.g. <code>.mcp.json</code>{" "}
+              or Claude&apos;s settings). Replace{" "}
+              <code className="rounded bg-muted px-1">YOUR_API_KEY</code> with
+              the key you created above.
+            </p>
+            <div className="relative">
+              <pre className="max-h-72 overflow-auto rounded-md bg-muted p-4 font-mono text-xs">
+                {clientConfig}
+              </pre>
+              <Button
+                variant="outline"
+                size="sm"
+                className="absolute right-2 top-2"
+                onClick={() => copyToClipboard(clientConfig, "clientConfig")}
+              >
+                {copiedField === "clientConfig" ? (
+                  <>
+                    <Check className="mr-1 h-4 w-4" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="mr-1 h-4 w-4" />
+                    Copy
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+
+          {/* curl example */}
+          <div>
+            <p className="mb-1 flex items-center gap-1.5 text-sm font-medium">
+              <Terminal className="h-4 w-4 text-muted-foreground" />
+              Test from the terminal
+            </p>
+            <p className="mb-2 text-xs text-muted-foreground">
+              A quick check that your key works — lists the teamspaces in this
+              workspace.
+            </p>
+            <div className="relative">
+              <pre className="max-h-72 overflow-auto rounded-md bg-muted p-4 font-mono text-xs">
+                {curlSnippet}
+              </pre>
+              <Button
+                variant="outline"
+                size="sm"
+                className="absolute right-2 top-2"
+                onClick={() => copyToClipboard(curlSnippet, "curl")}
+              >
+                {copiedField === "curl" ? (
+                  <>
+                    <Check className="mr-1 h-4 w-4" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="mr-1 h-4 w-4" />
+                    Copy
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

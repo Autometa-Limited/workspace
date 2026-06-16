@@ -26,6 +26,7 @@ import {
   ChevronRight,
   MoreHorizontal,
   Pencil,
+  Plug,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -796,6 +797,11 @@ export function WorkspaceSidebar({
             icon={<Download className="h-4 w-4 text-muted-foreground" />}
             label="Import"
             onClick={() => setImportOpen(true)}
+          />
+          <Row
+            icon={<Plug className="h-4 w-4 text-muted-foreground" />}
+            label="Integrations"
+            href="/workspace/integrations"
           />
           <Row
             icon={<Trash2 className="h-4 w-4 text-muted-foreground" />}
