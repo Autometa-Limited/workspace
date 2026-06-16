@@ -27,6 +27,7 @@ export default async function WorkspaceHomePage() {
       page_type: p.page_type,
       parent_id: p.parent_id ?? null,
       teamspace_id: p.teamspace_id ?? null,
+      updated_at: p.updated_at ?? null,
     }));
 
   const teamspaceNodes = teamspaces.map((t) => ({

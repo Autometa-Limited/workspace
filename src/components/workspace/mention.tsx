@@ -218,7 +218,7 @@ function PageMentionRenderer({
   //   - inline: mid-paragraph mention inside prose → small underlined pill
   //     so the text flow isn't broken up.
   const cardClass =
-    "group/page-mention flex w-full items-center gap-3 px-4 py-3 my-1 rounded-md bg-muted/30 cursor-pointer text-foreground hover:bg-muted/50 transition-colors no-underline";
+    "group/page-mention flex w-full items-center gap-3 px-4 py-2 my-0.5 rounded-md bg-muted/30 cursor-pointer text-foreground hover:bg-muted/50 transition-colors no-underline";
   const inlineClass =
     "group/page-mention inline-flex items-baseline gap-1 rounded px-1 py-0.5 cursor-pointer text-foreground/90 hover:bg-muted/60 hover:text-foreground transition-colors";
 

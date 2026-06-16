@@ -61,7 +61,12 @@ import { useTheme } from "next-themes";
 import { mentionSchema, getMentionItems, getPageMentionItems } from "./mention";
 import { multiColumnDropCursor } from "@blocknote/xl-multi-column";
 import { computeAnchorFromSelection } from "@/lib/utils/comment-anchor";
+import { debounce } from "@/lib/debounce";
 import { DatabaseEmbedContext } from "./database-embed-block";
+import {
+  connectionBannerState,
+  type RoomStatus,
+} from "./connection-banner-state";
 import { PageLinkContext } from "./page-link-block";
 import { SyncedBlockContext } from "./synced-block";
 import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
@@ -469,14 +474,20 @@ function OrphanFilteredThreadsSidebar() {
   // Recompute the live-thread set whenever the document changes. We can't
   // memoise on `editor.document` directly because it's recomputed each call;
   // bumping a counter on every onChange is the cheapest stable trigger.
+  //
+  // Debounced: the bump drives a useMemo that does a full DOM scan
+  // (querySelectorAll over thread marks). Firing it on every keystroke
+  // re-scanned the document per character — the thread set only needs to
+  // settle shortly after the user pauses, so 300ms keeps typing smooth
+  // without a noticeable lag in the comments sidebar.
   useEffect(() => {
     if (!editor) return;
-    const unsubscribe = editor.onChange(() => {
-      setDocVersion((v) => v + 1);
-    });
+    const bump = debounce(() => setDocVersion((v) => v + 1), 300);
+    const unsubscribe = editor.onChange(bump);
     // BlockNote's onChange registration may return void if the editor isn't
     // mounted yet; guard so the cleanup doesn't crash.
     return () => {
+      bump.cancel();
       if (typeof unsubscribe === "function") unsubscribe();
     };
   }, [editor]);
@@ -507,6 +518,13 @@ function OrphanFilteredThreadsSidebar() {
     }
     return result;
   }, [editor, threads, docVersion]);
+
+  // No open threads → render nothing. Otherwise the empty sidebar shows as a
+  // stray white 320px box (with a left border) next to the editor on pages that
+  // use the comments layout (e.g. database rows) — it reads as a glitch. When a
+  // comment is added the sidebar appears; the editor simply uses the full width
+  // until then.
+  if (liveThreads.length === 0) return null;
 
   return (
     <div className="bn-threads-sidebar w-full md:w-[320px] shrink-0 border-t md:border-t-0 md:border-l overflow-y-auto md:max-h-[calc(100vh-200px)] p-2">
@@ -546,13 +564,6 @@ async function retryAsync<T>(
 // banner. `initial` is the brief pre-handshake window — we don't surface it
 // because it'd flash on every fresh page load. Everything else means the
 // editor is either disconnected or trying to recover.
-type RoomStatus =
-  | "initial"
-  | "connecting"
-  | "connected"
-  | "reconnecting"
-  | "disconnected";
-
 function ConnectionBanner({
   status,
   syncTimedOut,
@@ -562,32 +573,10 @@ function ConnectionBanner({
   syncTimedOut: boolean;
   graceElapsed: boolean;
 }) {
-  // Healthy + synced fast — no banner.
-  if (status === "connected" && !syncTimedOut) return null;
-  // Brief pre-handshake — also stay quiet.
-  if (status === "initial" && !syncTimedOut) return null;
-  // Inside the navigation grace window — suppress the connecting /
-  // reconnecting flash that fires on every breadcrumb-back. Hard
-  // disconnect or sync timeout still surfaces immediately.
-  if (
-    !graceElapsed &&
-    !syncTimedOut &&
-    (status === "connecting" || status === "reconnecting")
-  ) {
-    return null;
-  }
-
-  const isHardError = status === "disconnected";
-  let message: string;
-  if (status === "disconnected") {
-    message = "Realtime connection lost — your edits aren't being saved";
-  } else if (status === "reconnecting") {
-    message = "Reconnecting…";
-  } else if (syncTimedOut) {
-    message = "Slow connection — collaborators may not see your edits yet";
-  } else {
-    message = "Connecting…";
-  }
+  // Decision logic lives in connection-banner-state.ts (pure + unit-tested).
+  const state = connectionBannerState(status, syncTimedOut, graceElapsed);
+  if (!state) return null;
+  const { message, isHardError } = state;
 
   return (
     <div
@@ -728,9 +717,16 @@ export function BlockEditor({
       setSyncTimedOut(false);
       return;
     }
-    const t = setTimeout(() => setSyncTimedOut(true), 12_000);
+    // Only surface "Slow connection…" if the sync is genuinely stuck — not for
+    // the transient stalls that happen from Pakistan ↔ Liveblocks (~300ms RTT)
+    // when a heartbeat queues behind an auth re-fetch on session rotation. The
+    // SDK reconnects under the hood and edits still persist to Supabase, so a
+    // sub-30s stall is noise (matches lostConnectionTimeout = 30s). Reset and
+    // restart per room so navigation doesn't carry a stale timer.
+    setSyncTimedOut(false);
+    const t = setTimeout(() => setSyncTimedOut(true), 30_000);
     return () => clearTimeout(t);
-  }, [providerSynced]);
+  }, [providerSynced, room]);
 
   // Once the editor has been mounted for 3 s, allow the connecting
   // banner to surface. Reset (via dependency on `room`) when the user
@@ -1383,11 +1379,38 @@ export function BlockEditor({
   const readyFiredRef = useRef(false);
   useEffect(() => {
     if (!editor || !onReady || readyFiredRef.current) return;
+    // Hold the server-rendered StaticBlocksPreview overlay in place until the
+    // live editor actually HAS its content — i.e. until the Yjs provider has
+    // synced (an already-populated room arrives with content; a cold room
+    // seeds initialContent right after). Previously onReady fired on mere
+    // editor-mount, which dropped the preview immediately and left a blank
+    // editor for the 1-3s Liveblocks sync — the "page doesn't load, just says
+    // Connecting" symptom. Two rAFs let the synced content paint before we
+    // reveal the editor, so there's never a blank frame between the two.
+    if (!providerSynced) return;
     readyFiredRef.current = true;
-    const id = requestAnimationFrame(() => {
-      onReady();
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => onReady());
     });
-    return () => cancelAnimationFrame(id);
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, [editor, onReady, providerSynced]);
+
+  // Fallback: if the Yjs sync stalls (slow/offline room), don't leave the
+  // read-only preview up forever — reveal the editor anyway after a few
+  // seconds so the page is always eventually editable.
+  useEffect(() => {
+    if (!editor || !onReady) return;
+    const t = setTimeout(() => {
+      if (!readyFiredRef.current) {
+        readyFiredRef.current = true;
+        onReady();
+      }
+    }, 8000);
+    return () => clearTimeout(t);
   }, [editor, onReady]);
 
   useEffect(() => {
@@ -1455,9 +1478,15 @@ export function BlockEditor({
       walk(editor.document as unknown[]);
       onMentionedPageIds(ids);
     };
+    // Run once immediately so the first paint has the mentioned-page set,
+    // then debounce the per-change re-extraction: walking the full document
+    // tree on every keystroke is the single biggest typing-lag source. The
+    // mentioned-page set only needs to settle after the user pauses.
     extract();
-    const unsub = editor.onChange(extract);
+    const debouncedExtract = debounce(extract, 400);
+    const unsub = editor.onChange(debouncedExtract);
     return () => {
+      debouncedExtract.cancel();
       if (typeof unsub === "function") unsub();
     };
   }, [editor, onMentionedPageIds]);
@@ -2696,12 +2725,19 @@ export function BlockEditor({
     if (!editor || !editable) return;
     const target = e.target as HTMLElement | null;
     if (!target) return;
-    // Editor chrome + interactive elements + non-editable custom block
-    // bodies (a page-link card is contenteditable="false" and handles its
-    // own click) — never interfere with these.
+    // Editor chrome + interactive elements — never interfere with these.
+    // NOTE: we deliberately do NOT whitelist [contenteditable="false"] here.
+    // The page card itself is contenteditable="false"; whitelisting it let the
+    // browser drop a caret on the card-only line when the card was clicked,
+    // which flashed the "Press Enter…" alert before the card's own onClick
+    // navigated. Letting the click fall through to the card-only-line check
+    // below preventDefaults the caret (the card still navigates via onClick,
+    // which fires regardless of the mousedown default). Other non-text
+    // contenteditable=false blocks (database embeds, images) are unaffected:
+    // they're not TEXT_BLOCK_TYPES, so the check below returns early for them.
     if (
       target.closest(
-        '.bn-toolbar, .bn-formatting-toolbar, .bn-side-menu, .bn-drag-handle-menu, .bn-suggestion-menu, .bn-menu-dropdown, .bn-color-picker-dropdown, [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [role="listbox"], a, button, input, textarea, [contenteditable="false"]',
+        '.bn-toolbar, .bn-formatting-toolbar, .bn-side-menu, .bn-drag-handle-menu, .bn-suggestion-menu, .bn-menu-dropdown, .bn-color-picker-dropdown, [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [role="listbox"], a, button, input, textarea',
       )
     ) {
       return;

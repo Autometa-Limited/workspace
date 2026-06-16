@@ -1,8 +1,15 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import {
+  useState,
+  useTransition,
+  useEffect,
+  useCallback,
+  useContext,
+  createContext,
+} from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import {
   Star,
   FileText,
@@ -17,7 +24,11 @@ import {
   Download,
   Users,
   ChevronRight,
+  MoreHorizontal,
+  Pencil,
 } from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { BusyInline } from "@/components/ui/spinner";
 import {
   Collapsible,
@@ -36,18 +47,40 @@ import {
   createTeamspace,
   createPage,
   createDatabase,
+  archivePage,
+  restorePage,
+  updatePageTitle,
+  getWorkspaceChildren,
+  reorderWorkspacePages,
 } from "@/lib/actions/workspace";
+import {
+  WORKSPACE_TREE_CHANGED_EVENT,
+  broadcastWorkspaceTreeChanged,
+} from "@/lib/workspace/tree-broadcast";
+import {
+  pagesInTeamspace,
+  excludeHidden,
+  reorderByIds,
+  type SidebarPageNode,
+} from "@/lib/workspace/sidebar-tree";
+import {
+  DndContext,
+  closestCenter,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  verticalListSortingStrategy,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { RenderStoredIcon } from "./render-stored-icon";
 
-interface PageNode {
-  id: string;
-  title: string;
-  icon: string | null;
-  page_type: string;
-  parent_id: string | null;
-  teamspace_id: string | null;
-}
+type PageNode = SidebarPageNode;
 interface FavNode {
   id: string;
   title: string;
@@ -70,6 +103,17 @@ function pageIcon(type: string) {
     <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
   );
 }
+
+// ── Shared tree context ─────────────────────────────────────────────────────
+// Centralises optimistic-delete state + the delete handler so the recursive
+// TreeItem can stay thin. hiddenIds drives both "hide myself" and "filter my
+// children" without each row owning duplicate state.
+interface SidebarTreeCtx {
+  hiddenIds: Set<string>;
+  deletePage: (node: PageNode) => void;
+  orgRefresh: () => void;
+}
+const TreeContext = createContext<SidebarTreeCtx | null>(null);
 
 /**
  * A collapsible sidebar section. Default-collapsed so the tree stays short and
@@ -103,9 +147,277 @@ function CollapsibleGroup({
   );
 }
 
+// ── Drag-to-reorder list of sibling rows ────────────────────────────────────
+// Wraps a sibling set in a sortable context so rows can be dragged up/down.
+// onReorder receives the full new id order; the caller persists + updates state.
+function SortableList({
+  nodes,
+  depth,
+  onReorder,
+}: {
+  nodes: PageNode[];
+  depth: number;
+  onReorder: (orderedIds: string[]) => void;
+}) {
+  // 6px activation distance so a plain click still opens the page instead of
+  // being swallowed by the drag sensor.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  );
+  const onDragEnd = (e: DragEndEvent) => {
+    const activeId = String(e.active.id);
+    const overId = e.over ? String(e.over.id) : "";
+    if (!overId || activeId === overId) return;
+    onReorder(reorderByIds(nodes, activeId, overId).map((n) => n.id));
+  };
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragEnd={onDragEnd}
+    >
+      <SortableContext
+        items={nodes.map((n) => n.id)}
+        strategy={verticalListSortingStrategy}
+      >
+        <div className="space-y-0.5">
+          {nodes.map((n) => (
+            <TreeItem key={n.id} node={n} depth={depth} />
+          ))}
+        </div>
+      </SortableContext>
+    </DndContext>
+  );
+}
+
+// ── Recursive page row ──────────────────────────────────────────────────────
+function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const ctx = useContext(TreeContext);
+
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: node.id });
+  const sortableStyle = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.5 : undefined,
+  };
+
+  const [expanded, setExpanded] = useState(false);
+  const [children, setChildren] = useState<PageNode[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState(node.title);
+  const [, startTransition] = useTransition();
+
+  const to = href(node);
+  const active =
+    pathname === to ||
+    pathname.includes(node.id) ||
+    pathname.includes(node.id.replace(/-/g, ""));
+  // Only pages nest; a database opens to its table (rows aren't sidebar rows).
+  const canNest = node.page_type === "page";
+
+  const loadChildren = useCallback(async () => {
+    setLoading(true);
+    try {
+      const kids = await getWorkspaceChildren(node.id);
+      setChildren(
+        kids.map((k) => ({
+          id: k.id,
+          title: k.title,
+          icon: k.icon,
+          page_type: k.page_type,
+          parent_id: k.parent_id ?? null,
+          teamspace_id: k.teamspace_id ?? null,
+        })),
+      );
+      setLoaded(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [node.id]);
+
+  const toggleExpand = async () => {
+    if (!expanded && !loaded) await loadChildren();
+    setExpanded((v) => !v);
+  };
+
+  const handleRename = () => {
+    const next = renameValue.trim();
+    setRenaming(false);
+    if (!next || next === node.title) return;
+    startTransition(async () => {
+      await updatePageTitle(node.id, next);
+      broadcastWorkspaceTreeChanged();
+      router.refresh();
+    });
+  };
+
+  const addSubpage = () => {
+    startTransition(async () => {
+      const created = await createPage(node.id, "Untitled", "page");
+      broadcastWorkspaceTreeChanged();
+      // Reveal the new child in place, then open it.
+      setExpanded(true);
+      await loadChildren();
+      if (created) router.push(href(created));
+      router.refresh();
+    });
+  };
+
+  // Persist a drag-reorder of this row's children, optimistically first.
+  const reorderChildren = (orderedIds: string[]) => {
+    setChildren((prev) => {
+      const byId = new Map(prev.map((c) => [c.id, c]));
+      const next = orderedIds
+        .map((id) => byId.get(id))
+        .filter((c): c is PageNode => Boolean(c));
+      // Keep any not-in-order items (e.g. mid-delete) appended.
+      const seen = new Set(orderedIds);
+      return [...next, ...prev.filter((c) => !seen.has(c.id))];
+    });
+    startTransition(async () => {
+      await reorderWorkspacePages(orderedIds);
+      broadcastWorkspaceTreeChanged();
+    });
+  };
+
+  if (ctx?.hiddenIds.has(node.id)) return null;
+
+  const visibleChildren = excludeHidden(children, ctx?.hiddenIds ?? new Set());
+
+  return (
+    <div>
+      <div
+        ref={setNodeRef}
+        {...attributes}
+        {...listeners}
+        className={cn(
+          "group/row flex items-center gap-1 rounded px-1 hover:bg-muted",
+          active && "bg-muted",
+        )}
+        style={{
+          ...sortableStyle,
+          paddingLeft: depth > 0 ? `${depth * 12}px` : undefined,
+        }}
+      >
+        {canNest ? (
+          <button
+            type="button"
+            onClick={toggleExpand}
+            aria-label={expanded ? "Collapse" : "Expand"}
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted-foreground/10"
+          >
+            {loading ? (
+              <span className="h-3 w-3 animate-spin rounded-full border border-muted-foreground/30 border-t-muted-foreground" />
+            ) : (
+              <ChevronRight
+                className={cn(
+                  "h-3.5 w-3.5 transition-transform",
+                  expanded && "rotate-90",
+                )}
+              />
+            )}
+          </button>
+        ) : (
+          <span className="w-5 shrink-0" />
+        )}
+
+        {renaming ? (
+          <input
+            autoFocus
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            onBlur={handleRename}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleRename();
+              if (e.key === "Escape") setRenaming(false);
+            }}
+            className="my-0.5 flex-1 rounded border border-border bg-background px-1.5 py-0.5 text-sm outline-none"
+          />
+        ) : (
+          <>
+            <Link
+              href={to}
+              draggable={false}
+              className="flex min-w-0 flex-1 items-center gap-2 py-1"
+            >
+              {node.icon ? (
+                <RenderStoredIcon value={node.icon} size={16} />
+              ) : (
+                pageIcon(node.page_type)
+              )}
+              <span className="truncate">{node.title || "Untitled"}</span>
+            </Link>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                onClick={(e) => e.preventDefault()}
+                aria-label="Page actions"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-muted-foreground/10 hover:text-foreground group-hover/row:opacity-100 data-[state=open]:opacity-100"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem
+                  onClick={() => {
+                    setRenameValue(node.title);
+                    setRenaming(true);
+                  }}
+                >
+                  <Pencil className="mr-2 h-4 w-4" /> Rename
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={addSubpage}>
+                  <FilePlus2 className="mr-2 h-4 w-4" /> Add subpage
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive focus:text-destructive"
+                  onClick={() => ctx?.deletePage(node)}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" /> Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        )}
+      </div>
+
+      {expanded && (
+        <div className="mt-0.5">
+          {visibleChildren.length > 0 ? (
+            <SortableList
+              nodes={visibleChildren}
+              depth={depth + 1}
+              onReorder={reorderChildren}
+            />
+          ) : loaded ? (
+            <div
+              className="px-2 py-1 text-xs text-muted-foreground/60"
+              style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
+            >
+              No pages inside
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Notion-style workspace sidebar: Home + New page, a "+" create menu, the
- * teamspace / private page tree, Favorites, and Templates / Trash. No OKR nav.
+ * teamspace / private page tree (expandable, per-page actions), Favorites, and
+ * Templates / Trash. No OKR nav.
  */
 export function WorkspaceSidebar({
   pages,
@@ -122,9 +434,29 @@ export function WorkspaceSidebar({
   // Which create action is mid-flight, so its trigger can show a spinner during
   // the ~2s create+navigate round trip instead of looking frozen.
   const [creating, setCreating] = useState<null | "page" | "db">(null);
+  // Optimistically-removed page ids — keeps a deleted row gone the instant the
+  // user clicks Delete, before the server round trip + refresh lands.
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
+  // Local copy of the page list so drag-reorder reflects instantly; re-synced
+  // whenever fresh server props arrive.
+  const [localPages, setLocalPages] = useState<PageNode[]>(pages);
+  useEffect(() => setLocalPages(pages), [pages]);
+
+  // Live sync: any workspace tree mutation (here, on Home, or elsewhere)
+  // broadcasts WORKSPACE_TREE_CHANGED_EVENT. This sidebar is server-prop-fed,
+  // so on that signal we re-run the layout to pull a fresh tree. Without this,
+  // deleting a page from the Home grid left it lingering in the sidebar.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onChange = () => router.refresh();
+    window.addEventListener(WORKSPACE_TREE_CHANGED_EVENT, onChange);
+    return () =>
+      window.removeEventListener(WORKSPACE_TREE_CHANGED_EVENT, onChange);
+  }, [router]);
 
   const go = (p: { id: string; title: string | null } | null) => {
     if (p) router.push(href(p));
+    broadcastWorkspaceTreeChanged();
     router.refresh();
     // The sidebar lives in the layout and does NOT unmount on navigation, so we
     // must clear `creating` ourselves — otherwise the "Creating…" spinner stays
@@ -147,26 +479,83 @@ export function WorkspaceSidebar({
     if (!name?.trim()) return;
     startTransition(async () => {
       await createTeamspace(name.trim());
+      broadcastWorkspaceTreeChanged();
       router.refresh();
     });
   };
 
-  const top = pages.filter(
-    (p) => !p.parent_id && p.page_type !== "database_row",
-  );
-  const byTeamspace = (tsId: string | null) =>
-    top.filter((p) => (p.teamspace_id ?? null) === tsId);
+  const hide = (id: string) =>
+    setHiddenIds((s) => new Set(s).add(id));
+  const unhide = (id: string) =>
+    setHiddenIds((s) => {
+      const next = new Set(s);
+      next.delete(id);
+      return next;
+    });
 
-  const Item = (p: PageNode) => (
-    <Link
-      key={p.id}
-      href={href(p)}
-      className="flex items-center gap-2 rounded px-2 py-1 hover:bg-muted"
-    >
-      {p.icon ? <RenderStoredIcon value={p.icon} size={16} /> : pageIcon(p.page_type)}
-      <span className="truncate">{p.title || "Untitled"}</span>
-    </Link>
+  // Instant delete → Trash, with an Undo toast (Notion-native). Optimistically
+  // hides the row, archives on the server, and offers a one-click restore.
+  const deletePage = useCallback(
+    (node: PageNode) => {
+      const label = node.title || "Untitled";
+      hide(node.id);
+      startTransition(async () => {
+        const ok = await archivePage(node.id);
+        if (!ok) {
+          unhide(node.id);
+          toast.error(`Couldn't delete "${label}"`);
+          return;
+        }
+        broadcastWorkspaceTreeChanged();
+        router.refresh();
+        toast.success(`"${label}" moved to Trash`, {
+          action: {
+            label: "Undo",
+            onClick: () =>
+              startTransition(async () => {
+                const restored = await restorePage(node.id);
+                if (restored) {
+                  unhide(node.id);
+                  broadcastWorkspaceTreeChanged();
+                  router.refresh();
+                } else {
+                  toast.error("Couldn't restore the page");
+                }
+              }),
+          },
+        });
+      });
+    },
+    [router],
   );
+
+  const treeCtx: SidebarTreeCtx = {
+    hiddenIds,
+    deletePage,
+    orgRefresh: router.refresh,
+  };
+
+  const topFor = (tsId: string | null) =>
+    excludeHidden(pagesInTeamspace(localPages, tsId), hiddenIds);
+
+  // Persist a drag-reorder of a top-level group, optimistically first. Only the
+  // dragged group's ids are repositioned; they keep their slots in the flat
+  // list so other groups are untouched.
+  const reorderTopLevel = (orderedIds: string[]) => {
+    setLocalPages((prev) => {
+      const idSet = new Set(orderedIds);
+      const byId = new Map(prev.map((p) => [p.id, p]));
+      const newOrder = orderedIds
+        .map((id) => byId.get(id))
+        .filter((p): p is PageNode => Boolean(p));
+      let k = 0;
+      return prev.map((p) => (idSet.has(p.id) ? newOrder[k++] : p));
+    });
+    startTransition(async () => {
+      await reorderWorkspacePages(orderedIds);
+      broadcastWorkspaceTreeChanged();
+    });
+  };
 
   const Row = ({
     icon,
@@ -203,106 +592,137 @@ export function WorkspaceSidebar({
   };
 
   return (
-    <aside className="flex h-screen w-64 shrink-0 flex-col overflow-hidden border-r bg-background text-sm">
-      <div className="border-b px-3 py-3">
-        <Link
-          href="/workspace"
-          className="flex items-center gap-2 font-semibold"
-        >
-          <LayoutGrid className="h-4 w-4" />
-          Workspace
-        </Link>
-      </div>
-
-      <div className="px-2 py-2">
-        <Row icon={<Home className="h-4 w-4 text-muted-foreground" />} label="Home" href="/workspace" />
-        <Row icon={<FilePlus2 className="h-4 w-4 text-muted-foreground" />} label="New page" onClick={newPage} loading={creating === "page"} />
-      </div>
-
-      <nav className="scrollbar-thin flex-1 space-y-2 overflow-y-auto px-2 py-1">
-        {favorites.length > 0 && (
-          <CollapsibleGroup label="Favorites" defaultOpen>
-            {favorites.map((f) => (
-              <Link
-                key={f.id}
-                href={href(f)}
-                className="flex items-center gap-2 rounded px-2 py-1 hover:bg-muted"
-              >
-                <Star className="h-4 w-4 shrink-0 text-primary" />
-                <span className="truncate">{f.title || "Untitled"}</span>
-              </Link>
-            ))}
-          </CollapsibleGroup>
-        )}
-
-        <div className="mb-1 flex items-center justify-between px-2 pt-2">
-          <span className="text-xs font-bold uppercase tracking-wide text-foreground">
-            Teamspaces
-          </span>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              title="Add"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-56">
-              <DropdownMenuItem onClick={newPage}>
-                <FilePlus2 className="mr-2 h-4 w-4" /> New Page
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={newDatabase}>
-                <DatabaseZap className="mr-2 h-4 w-4" /> New Database
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href="/workspace/templates">
-                  <LayoutGrid className="mr-2 h-4 w-4" /> Start from template
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href="/workspace/templates">
-                  <LayoutTemplate className="mr-2 h-4 w-4" /> Manage templates
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setImportOpen(true)}>
-                <Download className="mr-2 h-4 w-4" /> Import markdown
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={newTeamspace}>
-                <Users className="mr-2 h-4 w-4" /> New Teamspace
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+    <TreeContext.Provider value={treeCtx}>
+      <aside className="flex h-screen w-64 shrink-0 flex-col overflow-hidden border-r bg-background text-sm">
+        <div className="border-b px-3 py-3">
+          <Link
+            href="/workspace"
+            className="flex items-center gap-2 font-semibold"
+          >
+            <LayoutGrid className="h-4 w-4" />
+            Workspace
+          </Link>
         </div>
 
-        {teamspaces.map((ts) => {
-          const items = byTeamspace(ts.id);
-          return (
-            <CollapsibleGroup key={ts.id} label={ts.name}>
-              {items.length > 0 ? (
-                items.map(Item)
-              ) : (
-                <div className="px-2 py-1 text-xs text-muted-foreground/60">
-                  No pages yet
-                </div>
-              )}
+        <div className="px-2 py-2">
+          <Row
+            icon={<Home className="h-4 w-4 text-muted-foreground" />}
+            label="Home"
+            href="/workspace"
+          />
+          <Row
+            icon={<FilePlus2 className="h-4 w-4 text-muted-foreground" />}
+            label="New page"
+            onClick={newPage}
+            loading={creating === "page"}
+          />
+        </div>
+
+        <nav className="scrollbar-thin flex-1 space-y-2 overflow-y-auto px-2 py-1">
+          {favorites.length > 0 && (
+            <CollapsibleGroup label="Favorites" defaultOpen>
+              {favorites.map((f) => (
+                <Link
+                  key={f.id}
+                  href={href(f)}
+                  className="flex items-center gap-2 rounded px-2 py-1 hover:bg-muted"
+                >
+                  <Star className="h-4 w-4 shrink-0 text-primary" />
+                  <span className="truncate">{f.title || "Untitled"}</span>
+                </Link>
+              ))}
             </CollapsibleGroup>
-          );
-        })}
+          )}
 
-        {byTeamspace(null).length > 0 && (
-          <CollapsibleGroup label="Private">
-            {byTeamspace(null).map(Item)}
-          </CollapsibleGroup>
-        )}
-      </nav>
+          <div className="mb-1 flex items-center justify-between px-2 pt-2">
+            <span className="text-xs font-bold uppercase tracking-wide text-foreground">
+              Teamspaces
+            </span>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                title="Add"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-56">
+                <DropdownMenuItem onClick={newPage}>
+                  <FilePlus2 className="mr-2 h-4 w-4" /> New Page
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={newDatabase}>
+                  <DatabaseZap className="mr-2 h-4 w-4" /> New Database
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/workspace/templates">
+                    <LayoutGrid className="mr-2 h-4 w-4" /> Start from template
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/workspace/templates">
+                    <LayoutTemplate className="mr-2 h-4 w-4" /> Manage templates
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setImportOpen(true)}>
+                  <Download className="mr-2 h-4 w-4" /> Import markdown
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={newTeamspace}>
+                  <Users className="mr-2 h-4 w-4" /> New Teamspace
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
 
-      <div className="space-y-1 border-t px-2 py-3">
-        <Row icon={<LayoutTemplate className="h-4 w-4 text-muted-foreground" />} label="Templates" href="/workspace/templates" />
-        <Row icon={<Download className="h-4 w-4 text-muted-foreground" />} label="Import" onClick={() => setImportOpen(true)} />
-        <Row icon={<Trash2 className="h-4 w-4 text-muted-foreground" />} label="Trash" href="/workspace/trash" />
-      </div>
+          {teamspaces.map((ts) => {
+            const items = topFor(ts.id);
+            return (
+              <CollapsibleGroup key={ts.id} label={ts.name}>
+                {items.length > 0 ? (
+                  <SortableList
+                    nodes={items}
+                    depth={0}
+                    onReorder={reorderTopLevel}
+                  />
+                ) : (
+                  <div className="px-2 py-1 text-xs text-muted-foreground/60">
+                    No pages yet
+                  </div>
+                )}
+              </CollapsibleGroup>
+            );
+          })}
 
-      <ImportMarkdownDialog open={importOpen} onOpenChange={setImportOpen} />
-    </aside>
+          {topFor(null).length > 0 && (
+            <CollapsibleGroup label="Private">
+              <SortableList
+                nodes={topFor(null)}
+                depth={0}
+                onReorder={reorderTopLevel}
+              />
+            </CollapsibleGroup>
+          )}
+        </nav>
+
+        <div className="space-y-1 border-t px-2 py-3">
+          <Row
+            icon={<LayoutTemplate className="h-4 w-4 text-muted-foreground" />}
+            label="Templates"
+            href="/workspace/templates"
+          />
+          <Row
+            icon={<Download className="h-4 w-4 text-muted-foreground" />}
+            label="Import"
+            onClick={() => setImportOpen(true)}
+          />
+          <Row
+            icon={<Trash2 className="h-4 w-4 text-muted-foreground" />}
+            label="Trash"
+            href="/workspace/trash"
+          />
+        </div>
+
+        <ImportMarkdownDialog open={importOpen} onOpenChange={setImportOpen} />
+      </aside>
+    </TreeContext.Provider>
   );
 }

@@ -981,6 +981,46 @@ export async function updatePagePosition(
 }
 
 /**
+ * Persist a new sibling order from the sidebar's drag-to-reorder. `orderedIds`
+ * is the full set of siblings in their new top-to-bottom order; each gets an
+ * evenly-spaced position so later single inserts still have room. All ids must
+ * be editable by the caller and live in the caller's org.
+ */
+export async function reorderWorkspacePages(
+  orderedIds: string[],
+): Promise<boolean> {
+  const user = await getCurrentUser();
+  if (!user) return false;
+  if (orderedIds.length === 0) return true;
+
+  // Every sibling must be editable by the user.
+  const editable = await Promise.all(
+    orderedIds.map((id) => canEditWorkspacePage(id, user)),
+  );
+  if (editable.some((ok) => !ok)) return false;
+
+  const supabase = await createAdminClient();
+  const results = await Promise.all(
+    orderedIds.map((id, i) =>
+      supabase
+        .from("workspace_pages")
+        .update({ position: (i + 1) * 1000 })
+        .eq("id", id)
+        .eq("org_id", user.org_id),
+    ),
+  );
+  if (results.some((r) => r.error)) {
+    console.error("[reorderWorkspacePages] update failed");
+    return false;
+  }
+
+  const { updateTag } = await import("next/cache");
+  updateTag("workspace-tree");
+  updateTag("workspace-children");
+  return true;
+}
+
+/**
  * Toggle the lock flag on a page. Requires admin/edit access on the
  * page (a locked page can be unlocked by anyone who could edit it
  * before the lock — Notion uses the same model). Org_owners always

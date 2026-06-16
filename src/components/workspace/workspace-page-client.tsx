@@ -31,6 +31,10 @@ import {
   archivePage,
 } from "@/lib/actions/workspace";
 import type { SimplePerson } from "@/lib/types/people";
+import {
+  filterSortSearchRows,
+  type ViewFilter,
+} from "@/lib/workspace/database-rows-pipeline";
 import { cn } from "@/lib/utils";
 import { useGlobalLoading } from "@/components/ui/global-loading-bar";
 // Default Pipeline view is Table — keep it eager so first paint isn't
@@ -639,12 +643,6 @@ function ViewTabsBar({
   );
 }
 
-interface ViewFilter {
-  propertyId: string;
-  operator: "equals" | "not_equals" | "contains" | "is_empty" | "is_not_empty";
-  value: string;
-}
-
 const FILTER_OPERATORS = [
   { value: "equals", label: "is" },
   { value: "not_equals", label: "is not" },
@@ -652,96 +650,6 @@ const FILTER_OPERATORS = [
   { value: "is_empty", label: "is empty" },
   { value: "is_not_empty", label: "is not empty" },
 ] as const;
-
-function applyFilters(
-  rows: WorkspacePage[],
-  values: Record<string, Record<string, unknown>>,
-  filters: ViewFilter[],
-  properties: DatabaseProperty[],
-  titlePropId?: string,
-): WorkspacePage[] {
-  if (filters.length === 0) return rows;
-  return rows.filter((row) => {
-    const rowValues = values[row.id] || {};
-    return filters.every((f) => {
-      // Get value — for title property, use row.title
-      const prop = properties.find((p) => p.id === f.propertyId);
-      let raw: unknown;
-      if (prop?.type === "title" || f.propertyId === titlePropId) {
-        raw = row.title || rowValues[f.propertyId];
-      } else {
-        raw = rowValues[f.propertyId];
-      }
-
-      const str = raw != null ? String(raw).toLowerCase() : "";
-      const filterVal = f.value.toLowerCase();
-
-      switch (f.operator) {
-        case "equals":
-          return str === filterVal;
-        case "not_equals":
-          return str !== filterVal;
-        case "contains":
-          return str.includes(filterVal);
-        case "is_empty":
-          return raw == null || str === "";
-        case "is_not_empty":
-          return raw != null && str !== "";
-        default:
-          return true;
-      }
-    });
-  });
-}
-
-function applySort(
-  rows: WorkspacePage[],
-  values: Record<string, Record<string, unknown>>,
-  properties: DatabaseProperty[],
-  sortBy: string | undefined,
-  sortDir: "asc" | "desc",
-  titlePropId?: string,
-): WorkspacePage[] {
-  if (!sortBy) return rows;
-  const prop = properties.find((p) => p.id === sortBy);
-
-  const getKey = (row: WorkspacePage): string | number => {
-    // Title property: use the row title instead of the value map.
-    if (prop?.type === "title" || sortBy === titlePropId) {
-      return (row.title || "").toLowerCase();
-    }
-    const raw = values[row.id]?.[sortBy];
-    if (raw == null || raw === "") return "";
-    // Date & number: coerce so numeric comparison is stable.
-    if (prop?.type === "date") {
-      const t = Date.parse(String(raw));
-      return Number.isNaN(t) ? 0 : t;
-    }
-    if (prop?.type === "number") {
-      const n = Number(raw);
-      return Number.isNaN(n) ? 0 : n;
-    }
-    // Person: sort by the first id — good enough for a "group by person".
-    if (prop?.type === "person") {
-      const first = Array.isArray(raw) ? raw[0] : raw;
-      return String(first ?? "").toLowerCase();
-    }
-    return String(raw).toLowerCase();
-  };
-
-  const sign = sortDir === "asc" ? 1 : -1;
-  return [...rows].sort((a, b) => {
-    const ak = getKey(a);
-    const bk = getKey(b);
-    // Push empty values to the bottom regardless of direction so an asc
-    // sort on a mostly-empty column doesn't leave the user staring at gaps.
-    if (ak === "" && bk !== "") return 1;
-    if (bk === "" && ak !== "") return -1;
-    if (ak < bk) return -1 * sign;
-    if (ak > bk) return 1 * sign;
-    return 0;
-  });
-}
 
 function sortPropertyGlyph(type: string): string {
   switch (type) {
@@ -1149,43 +1057,29 @@ export function DatabaseViewWithFilters({
   };
 
   const titleProp = properties.find((p) => p.type === "title");
-  const filteredByFilters = applyFilters(
-    rows,
-    values,
-    filters,
-    properties,
-    titleProp?.id,
-  );
-
   const sortConfig = activeView?.config as Record<string, unknown> | undefined;
   const sortBy =
     typeof sortConfig?.sortBy === "string" ? sortConfig.sortBy : undefined;
   const sortDir: "asc" | "desc" =
     sortConfig?.sortDir === "desc" ? "desc" : "asc";
-  const sortedByFilters = applySort(
-    filteredByFilters,
-    values,
-    properties,
-    sortBy,
-    sortDir,
-    titleProp?.id,
-  );
 
-  const filteredRows = searchQuery.trim()
-    ? sortedByFilters.filter((row) => {
-        const q = searchQuery.toLowerCase();
-        if (row.title.toLowerCase().includes(q)) return true;
-        // Search in row values (text/select/status)
-        const rowVals = values[row.id];
-        if (rowVals) {
-          for (const val of Object.values(rowVals)) {
-            if (typeof val === "string" && val.toLowerCase().includes(q))
-              return true;
-          }
-        }
-        return false;
-      })
-    : sortedByFilters;
+  // Memoised so an unrelated re-render (e.g. opening a dropdown) doesn't
+  // re-run the whole filter → sort → search pipeline. Only recomputes when
+  // an actual input changes — noticeable on databases with 100+ rows.
+  const filteredRows = useMemo(
+    () =>
+      filterSortSearchRows({
+        rows,
+        values,
+        filters,
+        properties,
+        sortBy,
+        sortDir,
+        searchQuery,
+        titlePropId: titleProp?.id,
+      }),
+    [rows, values, filters, properties, sortBy, sortDir, searchQuery, titleProp?.id],
+  );
 
   return (
     <>
@@ -1327,6 +1221,7 @@ export function DatabaseViewWithFilters({
                 <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 <input
                   autoFocus
+                  data-testid="db-search-input"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onKeyDown={(e) => {
@@ -1356,6 +1251,7 @@ export function DatabaseViewWithFilters({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
+                    data-testid="db-search-toggle"
                     onClick={() => setShowSearch(true)}
                     className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded-md transition-colors text-muted-foreground/60 hover:text-muted-foreground hover:bg-muted/50"
                   >
