@@ -11,6 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ProgressPill } from "@/components/ui/progress-pill";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { RenderStoredIcon } from "./render-stored-icon";
+import { useConfirm } from "./confirm-dialog";
 import {
   restorePage,
   deletePage,
@@ -48,6 +49,7 @@ function typeLabel(t: TrashedPage["page_type"]): string {
 
 export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [pages, setPages] = useState(initialPages);
   // Re-sync from the server whenever fresh props arrive (e.g. after a manual
   // Refresh or a router.refresh elsewhere) so the list reflects the latest
@@ -125,9 +127,12 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
 
   const handleDeleteForever = async (page: TrashedPage) => {
     if (
-      !confirm(
-        `Permanently delete "${page.title || "Untitled"}"? This cannot be undone.`,
-      )
+      !(await confirm({
+        title: `Permanently delete "${page.title || "Untitled"}"?`,
+        description: "This cannot be undone.",
+        destructive: true,
+        confirmLabel: "Delete forever",
+      }))
     )
       return;
     setBusyId(page.id);
@@ -143,12 +148,15 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
     }
   };
 
-  const handleEmptyTrash = () => {
+  const handleEmptyTrash = async () => {
     if (pages.length === 0) return;
     if (
-      !confirm(
-        `Permanently delete all ${pages.length} items in Trash? This cannot be undone.`,
-      )
+      !(await confirm({
+        title: `Permanently delete all ${pages.length} items in Trash?`,
+        description: "This cannot be undone.",
+        destructive: true,
+        confirmLabel: "Empty Trash",
+      }))
     )
       return;
     startEmptyTransition(async () => {
@@ -159,15 +167,18 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
     });
   };
 
-  const handleBulkDelete = () => {
+  const handleBulkDelete = async () => {
     const ids = Array.from(selected);
     if (ids.length === 0) return;
     if (
-      !confirm(
-        `Permanently delete ${ids.length} selected ${
+      !(await confirm({
+        title: `Permanently delete ${ids.length} selected ${
           ids.length === 1 ? "item" : "items"
-        }? This cannot be undone.`,
-      )
+        }?`,
+        description: "This cannot be undone.",
+        destructive: true,
+        confirmLabel: "Delete forever",
+      }))
     )
       return;
     startBulkDeleteTransition(async () => {

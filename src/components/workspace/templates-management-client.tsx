@@ -20,6 +20,7 @@ import {
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { CreateTemplateDialog } from "./create-template-dialog";
+import { useConfirm } from "./confirm-dialog";
 
 type TemplateRow = {
   id: string;
@@ -39,6 +40,7 @@ export function TemplatesManagementClient({
   orgSlug: string;
 }) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [templates, setTemplates] = useState(initialTemplates);
   const [query, setQuery] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -82,11 +84,14 @@ export function TemplatesManagementClient({
     });
   };
 
-  const handleDelete = (t: TemplateRow) => {
+  const handleDelete = async (t: TemplateRow) => {
     if (
-      !confirm(
-        `Delete template "${t.name}"? Existing rows created from it stay intact.`,
-      )
+      !(await confirm({
+        title: `Delete template "${t.name}"?`,
+        description: "Existing rows created from it stay intact.",
+        destructive: true,
+        confirmLabel: "Delete",
+      }))
     )
       return;
     startTransition(async () => {

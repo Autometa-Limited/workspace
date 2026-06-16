@@ -13,6 +13,7 @@ import {
   restorePageVersion,
   type PageVersion,
 } from "@/lib/actions/workspace";
+import { useConfirm } from "./confirm-dialog";
 
 interface PageHistoryProps {
   pageId: string;
@@ -51,6 +52,7 @@ function formatDateTime(dateStr: string): string {
 
 export function PageHistory({ pageId, open, onClose }: PageHistoryProps) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [versions, setVersions] = useState<PageVersion[]>([]);
   const [loading, setLoading] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -65,11 +67,13 @@ export function PageHistory({ pageId, open, onClose }: PageHistoryProps) {
     });
   }, [open, pageId]);
 
-  const handleRestore = (versionId: string) => {
+  const handleRestore = async (versionId: string) => {
     if (
-      !confirm(
-        "Restore this version? Current content will be saved as a new version.",
-      )
+      !(await confirm({
+        title: "Restore this version?",
+        description: "Current content will be saved as a new version.",
+        confirmLabel: "Restore",
+      }))
     )
       return;
     startTransition(async () => {

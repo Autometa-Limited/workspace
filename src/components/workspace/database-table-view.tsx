@@ -2770,22 +2770,37 @@ export function DatabaseTableView({
             groupable property (select/status/person/checkbox/date).
             Persists the choice on the view's config so it sticks. */}
         {groupableProps.length > 0 && (
-          <Select
-            value={groupByPropId || "__off__"}
-            onValueChange={(v) => handleGroupByChange(v === "__off__" ? "" : v)}
+          // EmbedSafeMenu (not Radix Select): a Radix Select grabs focus on
+          // open, which inside the inline-DB embed (ProseMirror) blurs the
+          // editor, scrolls to top, and remounts the table so the menu never
+          // opens. The focus-safe menu opens on click without stealing editor
+          // focus — same pattern as the column-header menu.
+          <EmbedSafeMenu
+            align="start"
+            trigger={
+              <button
+                type="button"
+                className="flex h-7 items-center gap-1.5 rounded px-2 text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+              >
+                {groupByPropId
+                  ? `Group by ${groupableProps.find((p) => p.id === groupByPropId)?.name ?? "…"}`
+                  : "No grouping"}
+                <span className="text-[10px] text-muted-foreground">▾</span>
+              </button>
+            }
           >
-            <SelectTrigger className="h-7 text-xs gap-1.5 w-auto px-2 border-0 bg-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40 focus:ring-0">
-              <SelectValue placeholder="Group by" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__off__">No grouping</SelectItem>
-              {groupableProps.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  Group by {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            <EmbedSafeMenuItem onSelect={() => handleGroupByChange("")}>
+              No grouping
+            </EmbedSafeMenuItem>
+            {groupableProps.map((p) => (
+              <EmbedSafeMenuItem
+                key={p.id}
+                onSelect={() => handleGroupByChange(p.id)}
+              >
+                Group by {p.name}
+              </EmbedSafeMenuItem>
+            ))}
+          </EmbedSafeMenu>
         )}
         {filters.length > 0 && (
           <span className="text-xs text-muted-foreground/60 ml-1">

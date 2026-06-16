@@ -43,6 +43,7 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
+import { useConfirm } from "./confirm-dialog";
 
 // Reuses the org slug from PageLinkContext at the consumer site, but
 // kept independent here so this block can be rendered in contexts that
@@ -86,6 +87,7 @@ const SyncedBlockRenderer = memo(function SyncedBlockRenderer({
 }) {
   const ctx = useContext(SyncedBlockContext);
   const router = useRouter();
+  const confirm = useConfirm();
   const [meta, setMeta] = useState<OriginalBlockMeta | null>(null);
   const [loading, setLoading] = useState(true);
   const [missing, setMissing] = useState(false);
@@ -164,9 +166,12 @@ const SyncedBlockRenderer = memo(function SyncedBlockRenderer({
   const handleBreakSync = useCallback(async () => {
     if (!referenceBlockId) return;
     if (
-      !window.confirm(
-        "Break this sync? The block becomes a standalone copy and will no longer update when the source changes.",
-      )
+      !(await confirm({
+        title: "Break this sync?",
+        description:
+          "The block becomes a standalone copy and will no longer update when the source changes.",
+        confirmLabel: "Break sync",
+      }))
     ) {
       return;
     }
@@ -178,7 +183,7 @@ const SyncedBlockRenderer = memo(function SyncedBlockRenderer({
     } else {
       toast.error("Could not break sync — try again");
     }
-  }, [referenceBlockId, router]);
+  }, [referenceBlockId, router, confirm]);
 
   if (!syncedFromBlockId) {
     return (

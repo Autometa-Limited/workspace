@@ -46,6 +46,7 @@ import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
 import { Files } from "@phosphor-icons/react/dist/csr/Files";
 import { X } from "@phosphor-icons/react/dist/csr/X";
 import { IconPicker } from "./icon-picker";
+import { useConfirm } from "./confirm-dialog";
 
 interface TemplateManagerProps {
   databaseId: string;
@@ -65,6 +66,7 @@ export function TemplateManager({
   onOpenChange,
 }: TemplateManagerProps) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [isPending, startTransition] = useTransition();
   const [view, setView] = useState<ViewMode>("list");
   const [editingTemplate, setEditingTemplate] =
@@ -404,11 +406,15 @@ export function TemplateManager({
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
                         if (
-                          !confirm(
-                            `Delete property "${prop.name}"? This removes it from the whole database and clears its values on all rows.`,
-                          )
+                          !(await confirm({
+                            title: `Delete property "${prop.name}"?`,
+                            description:
+                              "This removes it from the whole database and clears its values on all rows.",
+                            destructive: true,
+                            confirmLabel: "Delete",
+                          }))
                         )
                           return;
                         startTransition(async () => {

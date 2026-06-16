@@ -19,7 +19,7 @@
  * stripe — matches the Notion screenshot's two-tone styling.
  */
 
-import { useState, useMemo, useTransition } from "react";
+import { useState, useMemo, useTransition, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import type {
   WorkspacePage,
@@ -39,7 +39,11 @@ import {
   parsePropertyOptions,
   getStatusBadgeColor,
 } from "./property-utils";
-import { syncDatabaseToMyGoogleCalendar } from "@/lib/actions/google-calendar";
+import {
+  syncDatabaseToMyGoogleCalendar,
+  getMyGoogleCalendarStatus,
+} from "@/lib/actions/google-calendar";
+import { createDatabaseProperty } from "@/lib/actions/workspace";
 
 interface DatabaseCalendarViewProps {
   properties: DatabaseProperty[];
@@ -104,41 +108,108 @@ export function DatabaseCalendarView({
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
   const [syncing, startSyncTransition] = useTransition();
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [addingDate, startAddDate] = useTransition();
+  // Whether the current user has a connected Google Calendar. null =
+  // still checking on mount; false = not connected (show Connect);
+  // true = connected (show Manage in Calendar).
+  const [connected, setConnected] = useState<boolean | null>(null);
+
+  // Resolve connection status on mount so the toolbar shows the right
+  // primary action. Best-effort — on failure we assume not-connected
+  // and surface the Connect button.
+  useEffect(() => {
+    let cancelled = false;
+    getMyGoogleCalendarStatus()
+      .then((s) => {
+        if (!cancelled) setConnected(!!s?.connected);
+      })
+      .catch(() => {
+        if (!cancelled) setConnected(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Just returned from a successful Google connect — the callback appends
+  // ?google_calendar=connected. Auto-push this database's events so events
+  // appear right after consent without a second "Manage in Calendar" click.
+  useEffect(() => {
+    if (typeof window === "undefined" || !databaseId) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("google_calendar") !== "connected") return;
+    // Strip the flag so a refresh doesn't re-trigger the sync.
+    params.delete("google_calendar");
+    const qs = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + (qs ? `?${qs}` : ""),
+    );
+    setConnected(true);
+    setSyncMsg("Syncing to Google Calendar…");
+    startSyncTransition(async () => {
+      try {
+        const res = await syncDatabaseToMyGoogleCalendar(databaseId);
+        const parts: string[] = [];
+        if (res.pushed) parts.push(`${res.pushed} synced`);
+        if (res.skipped) parts.push(`${res.skipped} no-date`);
+        if (res.failed) parts.push(`${res.failed} failed`);
+        setSyncMsg(parts.join(" · ") || "Up to date");
+      } catch {
+        setSyncMsg(null);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [databaseId]);
+
+  // Not connected → send the user through Google's consent screen.
+  // Full navigation (not a new tab) so the OAuth round-trip returns to
+  // the page they started from via the carried returnTo path.
+  const handleConnect = () => {
+    const returnTo =
+      typeof window !== "undefined"
+        ? window.location.pathname + window.location.search
+        : "/workspace";
+    window.location.href = `/api/auth/google-calendar/start?returnTo=${encodeURIComponent(returnTo)}`;
+  };
+
+  // No date property yet → create one so the calendar (and its Google
+  // Calendar sync) becomes usable, instead of leaving a dead-end message.
+  const handleAddDateProperty = () => {
+    if (!databaseId) return;
+    startAddDate(async () => {
+      await createDatabaseProperty(databaseId, { name: "Date", type: "date" });
+      router.refresh();
+    });
+  };
 
   const handleManageInCalendar = () => {
     setSyncMsg(null);
-    if (!databaseId) {
-      // No database context (preview / stub). Best we can do is
-      // open Google Calendar generically.
-      window.open(
-        "https://calendar.google.com/calendar/u/0/r",
-        "_blank",
-        "noopener,noreferrer",
-      );
-      return;
-    }
+    // Primary intent is "open my calendar" — do it directly and immediately
+    // (synchronously, so the browser treats it as a user-gesture popup and
+    // doesn't block it). No connect-first nag, no settings redirect.
+    window.open(
+      "https://calendar.google.com/calendar/u/0/r",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    // If this database is connected to Google, also push its events in the
+    // background (best-effort). Failures are silent — the calendar is already
+    // open, and Google OAuth may not be configured yet.
+    if (!databaseId) return;
     startSyncTransition(async () => {
-      const res = await syncDatabaseToMyGoogleCalendar(databaseId);
-      if (!res.connected) {
-        // Route the user to settings to connect first. window.open
-        // because we don't want to nuke the current page they were
-        // organising.
-        window.open(
-          `/org/${orgSlug}/settings/integrations`,
-          "_blank",
-          "noopener,noreferrer",
-        );
-        setSyncMsg("Connect Google Calendar in Settings first.");
-        return;
-      }
-      const parts: string[] = [];
-      if (res.pushed) parts.push(`${res.pushed} synced`);
-      if (res.skipped) parts.push(`${res.skipped} no-date`);
-      if (res.failed) parts.push(`${res.failed} failed`);
-      setSyncMsg(parts.join(" · ") || "Up to date");
-      // Open the connected Google account's calendar.
-      if (res.calendarUrl) {
-        window.open(res.calendarUrl, "_blank", "noopener,noreferrer");
+      try {
+        const res = await syncDatabaseToMyGoogleCalendar(databaseId);
+        if (res.connected) {
+          const parts: string[] = [];
+          if (res.pushed) parts.push(`${res.pushed} synced`);
+          if (res.skipped) parts.push(`${res.skipped} no-date`);
+          if (res.failed) parts.push(`${res.failed} failed`);
+          setSyncMsg(parts.join(" · ") || "Up to date");
+        }
+      } catch {
+        /* best-effort; the calendar already opened */
       }
     });
   };
@@ -260,9 +331,20 @@ export function DatabaseCalendarView({
 
   if (!dateProp) {
     return (
-      <div className="p-6 text-center text-muted-foreground">
-        No date property on this database. Add one to enable the calendar
-        view.
+      <div className="flex flex-col items-center justify-center gap-3 p-10 text-center">
+        <p className="text-sm text-muted-foreground">
+          A calendar needs a date property to place events on the grid.
+        </p>
+        {databaseId && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleAddDateProperty}
+            disabled={addingDate}
+          >
+            {addingDate ? "Adding…" : "+ Add date property"}
+          </Button>
+        )}
       </div>
     );
   }
@@ -280,30 +362,46 @@ export function DatabaseCalendarView({
           )}
         </div>
         <div className="flex items-center gap-1">
-          {/* "Manage in Calendar" — pushes this DB's events to the
-              user's connected Google Calendar, then opens that
-              calendar in a new tab on the correct Google account.
-              Not connected? Opens Settings → Integrations instead. */}
+          {/* Primary Google Calendar action. When the user hasn't
+              connected yet we send them through Google's consent
+              screen ("Connect Google Calendar", full navigation).
+              Once connected we show "Manage in Calendar" which pushes
+              this DB's events to their calendar and opens it on the
+              correct Google account. Plain buttons only — kept
+              embed-safe (no Radix dropdown). */}
           {syncMsg && (
             <span className="text-[11px] text-muted-foreground mr-1">
               {syncMsg}
             </span>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 text-xs gap-1.5"
-            onClick={handleManageInCalendar}
-            disabled={syncing}
-            title="Sync this database's events to your Google Calendar and open it"
-          >
-            {syncing ? (
-              <Spinner className="h-3.5 w-3.5 animate-spin" />
-            ) : (
+          {connected === false ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5"
+              onClick={handleConnect}
+              title="Connect your Google account to sync this database's events"
+            >
               <ArrowSquareOut className="h-3.5 w-3.5" />
-            )}
-            {syncing ? "Syncing…" : "Manage in Calendar"}
-          </Button>
+              Connect Google Calendar
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5"
+              onClick={handleManageInCalendar}
+              disabled={syncing || connected === null}
+              title="Sync this database's events to your Google Calendar and open it"
+            >
+              {syncing ? (
+                <Spinner className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ArrowSquareOut className="h-3.5 w-3.5" />
+              )}
+              {syncing ? "Syncing…" : "Manage in Calendar"}
+            </Button>
+          )}
           <div className="w-px h-5 bg-border/60 mx-1" />
           <Button
             variant="ghost"

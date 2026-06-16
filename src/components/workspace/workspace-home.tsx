@@ -36,8 +36,10 @@ import { StitchedBorder } from "@/components/ui/stitched-border";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
 import { RenderStoredIcon } from "./render-stored-icon";
+import { useRoomPrefetch } from "./use-room-prefetch";
 import { Display, SectionLabel } from "./typography";
 import { WorkspaceIllustration } from "./workspace-illustration";
+import { useConfirm } from "./confirm-dialog";
 import type { HomeIllustration } from "@/lib/actions/workspace-preferences";
 
 interface PageNode {
@@ -83,10 +85,15 @@ function Card({
   // strokeDasharray 5/9 + round caps — so the look matches across the page.
   const isUntitled =
     !page.title?.trim() || page.title.trim().toLowerCase() === "untitled";
+  // Pre-connect this page's Liveblocks room on hover so its editor reveals
+  // instantly on click.
+  const roomPrefetch = useRoomPrefetch(page.id);
   return (
     <div className="group relative">
       <Link
         href={workspacePageHref("staging", page)}
+        onMouseEnter={roomPrefetch.onMouseEnter}
+        onMouseLeave={roomPrefetch.onMouseLeave}
         className={cn(
           "flex flex-col gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-muted",
           isUntitled
@@ -236,6 +243,7 @@ export function WorkspaceHome({
   initialHomeIllustration: HomeIllustration;
 }) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [pending, startTransition] = useTransition();
   const [, startDelete] = useTransition();
   const [creating, setCreating] = useState<null | "page" | "db">(null);
@@ -285,12 +293,15 @@ export function WorkspaceHome({
 
   // Delete all pages/databases in a section — archive each to Trash. Confirmed
   // because it touches many items at once (still recoverable from Trash).
-  const deleteAll = (items: { id: string }[], kind: string) => {
+  const deleteAll = async (items: { id: string }[], kind: string) => {
     if (!items.length) return;
     if (
-      !window.confirm(
-        `Move all ${items.length} ${kind} to Trash? You can restore them from Trash.`,
-      )
+      !(await confirm({
+        title: `Move all ${items.length} ${kind} to Trash?`,
+        description: "You can restore them from Trash.",
+        destructive: true,
+        confirmLabel: "Move to Trash",
+      }))
     )
       return;
     const ids = items.map((i) => i.id);
@@ -308,11 +319,15 @@ export function WorkspaceHome({
 
   // Teamspaces delete permanently (deleteTeamspace), so always confirm. Their
   // pages are unlinked to "Private", not destroyed.
-  const deleteTeamspaceCard = (id: string) => {
+  const deleteTeamspaceCard = async (id: string) => {
     if (
-      !window.confirm(
-        "Delete this teamspace? Its pages move to Private (they are not deleted).",
-      )
+      !(await confirm({
+        title: "Delete this teamspace?",
+        description:
+          "Its pages move to Private (they are not deleted).",
+        destructive: true,
+        confirmLabel: "Delete",
+      }))
     )
       return;
     hide([id]);
@@ -329,12 +344,15 @@ export function WorkspaceHome({
     });
   };
 
-  const deleteAllTeamspaces = () => {
+  const deleteAllTeamspaces = async () => {
     if (!teams.length) return;
     if (
-      !window.confirm(
-        `Delete all ${teams.length} teamspaces? Their pages move to Private (not deleted).`,
-      )
+      !(await confirm({
+        title: `Delete all ${teams.length} teamspaces?`,
+        description: "Their pages move to Private (not deleted).",
+        destructive: true,
+        confirmLabel: "Delete all",
+      }))
     )
       return;
     const ids = teams.map((t) => t.id);

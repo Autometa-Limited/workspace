@@ -38,41 +38,43 @@ export async function updateSession(
     },
   );
 
-  // For most routes: getSession() reads JWT from cookie (no network call).
-  // For cookie-dependent API routes (agent, liveblocks): getUser() ensures
-  // proper token refresh on Vercel Edge Runtime.
-  let user = null;
-  if (forceVerify) {
-    const { data } = await supabase.auth.getUser();
-    user = data.user;
-  } else {
-    const { data } = await supabase.auth.getSession();
-    user = data.session?.user ?? null;
-  }
+  // IMPORTANT: getUser() validates the token with the auth server, which is
+  // the supported way to gate protected routes (getSession() trusts the cookie
+  // and can be spoofed). Do not run any logic between createServerClient and
+  // getUser() or you risk hard-to-debug session bugs.
+  // `forceVerify` is kept for API callers that previously relied on it; the
+  // behaviour is now always a verified getUser().
+  void forceVerify;
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-  // Protected routes - redirect to login if not authenticated
-  if (
-    !user &&
-    !request.nextUrl.pathname.startsWith("/login") &&
-    !request.nextUrl.pathname.startsWith("/auth") &&
-    !request.nextUrl.pathname.startsWith("/api") &&
-    !request.nextUrl.pathname.startsWith("/docs")
-  ) {
+  const { pathname } = request.nextUrl;
+
+  // Paths reachable WITHOUT a session: the login page, the OAuth callback
+  // (/auth/...), and API routes (they enforce their own auth). Next internals
+  // and static assets never reach here thanks to the matcher in
+  // src/middleware.ts.
+  const isPublicPath =
+    pathname.startsWith("/login") ||
+    pathname.startsWith("/auth") ||
+    pathname.startsWith("/api");
+
+  // Protected app routes - redirect unauthenticated visitors to /login.
+  // Everything that is not an explicitly public path is protected, which
+  // covers the root "/" (it redirects into /workspace) and all of /workspace.
+  if (!user && !isPublicPath) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
+    url.search = "";
     return NextResponse.redirect(url);
   }
 
-  // Redirect logged in users away from login
-  if (user && request.nextUrl.pathname.startsWith("/login")) {
+  // Already signed in but sitting on /login → send them into the workspace.
+  if (user && pathname.startsWith("/login")) {
     const url = request.nextUrl.clone();
-    // Check if user has a selected org
-    const selectedOrgSlug = request.cookies.get("selected_org_slug")?.value;
-    if (selectedOrgSlug) {
-      url.pathname = `/org/${selectedOrgSlug}`;
-    } else {
-      url.pathname = "/select-org";
-    }
+    url.pathname = "/workspace";
+    url.search = "";
     return NextResponse.redirect(url);
   }
 

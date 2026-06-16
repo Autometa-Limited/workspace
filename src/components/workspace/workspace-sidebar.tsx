@@ -26,6 +26,7 @@ import {
   ChevronRight,
   MoreHorizontal,
   Pencil,
+  Plug,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -79,6 +80,8 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { RenderStoredIcon } from "./render-stored-icon";
+import { WorkspaceAccount } from "./workspace-account";
+import { useRoomPrefetch } from "./use-room-prefetch";
 
 type PageNode = SidebarPageNode;
 interface FavNode {
@@ -251,6 +254,14 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
   const [renameValue, setRenameValue] = useState(node.title);
   const [, startTransition] = useTransition();
 
+  // Pre-connect this page's Liveblocks room on hover so its editor reveals
+  // instantly on click. Only pages/databases are navigable sidebar rows.
+  const roomPrefetch = useRoomPrefetch(
+    node.page_type === "page" || node.page_type === "database"
+      ? node.id
+      : null,
+  );
+
   const to = href(node);
   const active =
     pathname === to ||
@@ -382,6 +393,8 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
             <Link
               href={to}
               draggable={false}
+              onMouseEnter={roomPrefetch.onMouseEnter}
+              onMouseLeave={roomPrefetch.onMouseLeave}
               className="flex min-w-0 flex-1 items-center gap-2 py-1"
             >
               {node.icon ? (
@@ -786,10 +799,18 @@ export function WorkspaceSidebar({
             onClick={() => setImportOpen(true)}
           />
           <Row
+            icon={<Plug className="h-4 w-4 text-muted-foreground" />}
+            label="Integrations"
+            href="/workspace/integrations"
+          />
+          <Row
             icon={<Trash2 className="h-4 w-4 text-muted-foreground" />}
             label="Trash"
             href="/workspace/trash"
           />
+          <div className="mt-1 border-t pt-1">
+            <WorkspaceAccount />
+          </div>
         </div>
 
         <ImportMarkdownDialog open={importOpen} onOpenChange={setImportOpen} />

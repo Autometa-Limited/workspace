@@ -1,9 +1,5 @@
-import { redirect } from "next/navigation";
-import {
-  getOrganizationBySlug,
-  getCurrentUserForOrg,
-  getOrganizations,
-} from "@/lib/data/common";
+import { getOrganizations } from "@/lib/data/common";
+import { resolveWorkspaceOrg } from "@/lib/workspace/active-org";
 import {
   getWorkspaceTree,
   getTeamspaces,
@@ -18,28 +14,26 @@ import { PresenceProvider } from "@/contexts/presence-context";
 import { MobileNavProvider } from "@/contexts/mobile-nav-context";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
 import { WorkspaceLiveblocksRoot } from "@/components/workspace/liveblocks-provider";
+import { ConfirmProvider } from "@/components/workspace/confirm-dialog";
 
-// No-login test shell: a clean workspace-only sidebar + the providers the editor
-// needs (incl. presence for live users), scoped to the staging org with the
-// fixed QA Tester identity. No OKR app navigation.
-const ORG_SLUG = "staging";
-
+// Workspace shell: a clean workspace-only sidebar + the providers the editor
+// needs (incl. presence for live users). Org + identity are resolved from the
+// session — a signed-in user sees their own org; with no session the fixed QA
+// Tester resolves to the staging org so the public demo still renders.
 export default async function WorkspaceLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const org = await getOrganizationBySlug(ORG_SLUG);
-  if (!org) redirect("/");
+  const { id: orgId, slug: orgSlug, org, user } = await resolveWorkspaceOrg();
 
-  const user = await getCurrentUserForOrg(org.id);
   const [organizations, teams, pages, teamspaces, favorites, prefs] =
     await Promise.all([
       getOrganizations(),
       user ? getUserVisibleTeamsForUser(user) : Promise.resolve([]),
-      getWorkspaceTree(org.id),
-      getTeamspaces(org.id),
-      getFavoritePages(org.id),
+      getWorkspaceTree(orgId),
+      getTeamspaces(orgId),
+      getFavoritePages(orgId),
       getMyWorkspacePreferences(),
     ]);
 
@@ -54,7 +48,7 @@ export default async function WorkspaceLayout({
     user,
     organizations,
     currentOrg: org,
-    orgSlug: ORG_SLUG,
+    orgSlug,
     teams,
     workspacePages: undefined,
     teamspaces: undefined,
@@ -107,26 +101,33 @@ export default async function WorkspaceLayout({
         hats={orgHatsList.length > 0 ? orgHatsList : undefined}
         teamHats={orgTeamHats}
       >
-        <PresenceProvider orgId={org.id} userId={user?.id ?? null}>
+        <PresenceProvider orgId={orgId} userId={user?.id ?? null}>
           <MobileNavProvider {...sidebarProps}>
-            <div className="flex h-screen overflow-hidden">
-              <div className="hidden md:block">
-                <WorkspaceSidebar
-                  pages={sidebarPages}
-                  teamspaces={sidebarTeamspaces}
-                  favorites={sidebarFavorites}
-                />
+            {/* One Liveblocks client for the whole workspace — persists across
+                page navigation so room switches reuse the open socket instead of
+                reconnecting each time. Wraps BOTH the sidebar and the main area
+                so sidebar links can pre-connect (pre-warm) a page's room on
+                hover via useRoomPrefetch → useClient(). Only provides the shared
+                client; the per-page RoomProvider still mounts inside children. */}
+            <WorkspaceLiveblocksRoot>
+             <ConfirmProvider>
+              <div className="flex h-screen overflow-hidden">
+                <div className="hidden md:block">
+                  <WorkspaceSidebar
+                    pages={sidebarPages}
+                    teamspaces={sidebarTeamspaces}
+                    favorites={sidebarFavorites}
+                  />
+                </div>
+                <main
+                  className={`${themeClass} ${darkClass} app-wash scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden bg-background text-foreground`}
+                  data-workspace-theme={theme.id}
+                >
+                  {children}
+                </main>
               </div>
-              <main
-                className={`${themeClass} ${darkClass} app-wash scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden bg-background text-foreground`}
-                data-workspace-theme={theme.id}
-              >
-                {/* One Liveblocks client for the whole workspace — persists
-                    across page navigation so room switches reuse the open
-                    socket instead of reconnecting each time. */}
-                <WorkspaceLiveblocksRoot>{children}</WorkspaceLiveblocksRoot>
-              </main>
-            </div>
+             </ConfirmProvider>
+            </WorkspaceLiveblocksRoot>
           </MobileNavProvider>
         </PresenceProvider>
       </OrgConfigProvider>
