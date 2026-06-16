@@ -42,6 +42,7 @@ import { Download } from "@phosphor-icons/react/dist/csr/Download";
 import { Play } from "@phosphor-icons/react/dist/csr/Play";
 import { Image as ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 // Image paste handler — used by every comment textarea (new, edit, reply).
 // Detects an image on the clipboard, uploads it via the same path as the
@@ -68,7 +69,7 @@ async function pasteImageToComment(
   e.preventDefault();
   const IMAGE_LIMIT = 10 * 1024 * 1024;
   if (imageFile.size > IMAGE_LIMIT) {
-    alert("Pasted image too large. Must be under 10 MB.");
+    toast.error("Pasted image too large. Must be under 10 MB.");
     return;
   }
   setIsUploading(true);
@@ -266,7 +267,7 @@ function CommentItem({
     const limitLabel = isImage ? "10 MB" : isVideo ? "50 MB" : "20 MB";
 
     if (file.size > limit) {
-      alert(
+      toast.error(
         `File too large. ${
           isImage ? "Images" : isVideo ? "Videos" : "Files"
         } must be under ${limitLabel}.`,
@@ -1171,7 +1172,7 @@ export function CommentsSidebar({
     const limitLabel = isImage ? "10 MB" : isVideo ? "50 MB" : "20 MB";
 
     if (file.size > limit) {
-      alert(
+      toast.error(
         `File too large. ${isImage ? "Images" : isVideo ? "Videos" : "Files"} must be under ${limitLabel}.`,
       );
       if (fileInputRef.current) fileInputRef.current.value = "";

@@ -17,6 +17,7 @@ import {
   revokeApiKey,
   type ApiKey,
 } from "@/lib/actions/api-keys";
+import { useConfirm } from "@/components/workspace/confirm-dialog";
 
 interface IntegrationsClientProps {
   apiKeys: ApiKey[];
@@ -24,6 +25,7 @@ interface IntegrationsClientProps {
 
 export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [keyName, setKeyName] = useState("");
   const [newKey, setNewKey] = useState<string | null>(null);
@@ -62,10 +64,13 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
 
   const handleRevokeKey = async (keyId: string) => {
     if (
-      !confirm(
-        "Revoke this key? It stops working immediately and can't be re-enabled — " +
-          "you'd need to create a new one.",
-      )
+      !(await confirm({
+        title: "Revoke this key?",
+        description:
+          "It stops working immediately and can't be re-enabled — you'd need to create a new one.",
+        destructive: true,
+        confirmLabel: "Revoke",
+      }))
     ) {
       return;
     }

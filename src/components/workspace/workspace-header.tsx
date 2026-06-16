@@ -51,6 +51,7 @@ import { NotificationBell } from "@/components/layout/notification-bell";
 import { AvatarStack } from "./avatar-stack";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { ShareDialog } from "./share-dialog";
+import { toast } from "sonner";
 
 interface BreadcrumbItem {
   id: string;
@@ -249,10 +250,10 @@ export function WorkspaceHeader({
     startTransition(async () => {
       const tmpl = await createTemplateFromRow(pageId, name.trim());
       if (tmpl) {
-        alert(`Saved "${tmpl.name}" as a template.`);
+        toast.success(`Saved "${tmpl.name}" as a template.`);
         router.refresh();
       } else {
-        alert(
+        toast.error(
           "Could not save this row as a template. Open the parent database and try again from there.",
         );
       }
@@ -309,7 +310,7 @@ export function WorkspaceHeader({
         // immediately. workspacePageHref needs orgSlug + the page id.
         router.push(`/workspace/${copy.id}`);
       } else {
-        alert("Could not duplicate this page.");
+        toast.error("Could not duplicate this page.");
       }
     });
   };

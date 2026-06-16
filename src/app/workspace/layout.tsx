@@ -18,6 +18,7 @@ import { PresenceProvider } from "@/contexts/presence-context";
 import { MobileNavProvider } from "@/contexts/mobile-nav-context";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
 import { WorkspaceLiveblocksRoot } from "@/components/workspace/liveblocks-provider";
+import { ConfirmProvider } from "@/components/workspace/confirm-dialog";
 
 // No-login test shell: a clean workspace-only sidebar + the providers the editor
 // needs (incl. presence for live users), scoped to the staging org with the
@@ -116,6 +117,7 @@ export default async function WorkspaceLayout({
                 hover via useRoomPrefetch → useClient(). Only provides the shared
                 client; the per-page RoomProvider still mounts inside children. */}
             <WorkspaceLiveblocksRoot>
+             <ConfirmProvider>
               <div className="flex h-screen overflow-hidden">
                 <div className="hidden md:block">
                   <WorkspaceSidebar
@@ -131,6 +133,7 @@ export default async function WorkspaceLayout({
                   {children}
                 </main>
               </div>
+             </ConfirmProvider>
             </WorkspaceLiveblocksRoot>
           </MobileNavProvider>
         </PresenceProvider>

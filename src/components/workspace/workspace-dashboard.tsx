@@ -23,6 +23,7 @@ import {
 } from "@dnd-kit/core";
 import { NewFromTemplatePicker } from "./new-from-template-picker";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
+import { useConfirm } from "./confirm-dialog";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { workspacePageHref } from "@/lib/utils/page-slug";
@@ -147,6 +148,7 @@ export function WorkspaceDashboard({
   initialThemeId,
 }: WorkspaceDashboardProps) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [isPending, startTransition] = useTransition();
   const [activeTeamspaceId, setActiveTeamspaceId] = useState(
     initialTeamspaceId || teamspaces[0]?.id || "",
@@ -254,7 +256,7 @@ export function WorkspaceDashboard({
         broadcastWorkspaceTreeChanged();
         router.push(workspacePageHref(orgSlug, db));
       } else {
-        alert(
+        toast.error(
           "Could not create the database. Check the browser console for details.",
         );
       }
@@ -263,9 +265,14 @@ export function WorkspaceDashboard({
     }
   };
 
-  const handleDeleteTeamspace = (tsId: string) => {
+  const handleDeleteTeamspace = async (tsId: string) => {
     if (
-      !confirm("Delete this teamspace? Pages will be unlinked but not deleted.")
+      !(await confirm({
+        title: "Delete this teamspace?",
+        description: "Pages will be unlinked but not deleted.",
+        destructive: true,
+        confirmLabel: "Delete",
+      }))
     )
       return;
     startTransition(async () => {
