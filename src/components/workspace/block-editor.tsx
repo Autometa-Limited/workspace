@@ -411,14 +411,20 @@ function CommentToolbarButton({
     // back to BlockNote's getSelectedText when the selection can't be
     // resolved to a single block — the comment still gets created with
     // quoted_text only and uses substring matching.
+    // Cap quoted_text generously rather than tightly: a single block can
+    // hold ~10k words, and a user may select a large span of it. 200k chars
+    // (~30k words) keeps us well inside Postgres text limits while no longer
+    // truncating realistic large-block selections (the old 20k cap could
+    // clip a long quote and break re-location).
+    const QUOTE_CAP = 200_000;
     const captured = computeAnchorFromSelection();
     if (captured) {
-      onCommentRequest(captured.text.slice(0, 20000), captured.anchor);
+      onCommentRequest(captured.text.slice(0, QUOTE_CAP), captured.anchor);
       return;
     }
     const sel = editor.getSelectedText();
     if (sel && sel.trim().length > 0) {
-      onCommentRequest(sel.trim().slice(0, 20000));
+      onCommentRequest(sel.trim().slice(0, QUOTE_CAP));
     }
   };
 

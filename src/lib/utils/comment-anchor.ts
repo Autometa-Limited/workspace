@@ -10,9 +10,12 @@
  * back to quoted_text-only.
  *
  * Resolve (rangeFromAnchor): runs at highlight-render time. Given a
- * stored anchor, walks to the block by `data-id` and rebuilds a DOM
- * Range from the offsets, clamped to the current text length so the
- * highlight degrades gracefully when the underlying block has shrunk.
+ * stored anchor (and the comment's quoted_text), walks to the block by
+ * `data-id` and re-locates the quoted span within the block so the
+ * highlight tracks the text as words are inserted before/between it.
+ * Falls back to clamped absolute offsets when the quote is absent or no
+ * longer present, so the highlight degrades gracefully instead of
+ * vanishing.
  */
 
 export interface CommentAnchor {
@@ -153,14 +156,66 @@ export function computeAnchorFromSelection(): {
 }
 
 /**
- * Rebuild a DOM Range for an anchored comment against the current
- * editor DOM. Returns null if the block no longer exists or the block
- * has been emptied below the start offset (caller should fall back to
- * quoted_text matching in that case). Offsets are clamped to current
- * length so a comment whose underlying text shrank still highlights
- * the surviving range instead of vanishing.
+ * Find the occurrence of `needle` inside `haystack` whose start index is
+ * closest to `preferIndex`. Single linear pass over the matches (uses
+ * String.indexOf which is O(n·m) worst case but in practice linear for
+ * realistic text), so a ~10k-word block resolves without the quadratic
+ * blow-up of re-scanning the whole string per candidate. Returns -1 when
+ * the needle isn't present.
+ *
+ * Disambiguating by nearest-to-original-offset is what lets a re-located
+ * highlight stay on the SAME phrase when the quoted text repeats elsewhere
+ * in the block — the stored offset still points roughly where the user
+ * commented even after surrounding edits shift it a little.
  */
-export function rangeFromAnchor(anchor: CommentAnchor): Range | null {
+function nearestOccurrence(
+  haystack: string,
+  needle: string,
+  preferIndex: number,
+): number {
+  if (!needle) return -1;
+  let best = -1;
+  let bestDist = Number.POSITIVE_INFINITY;
+  let from = 0;
+  for (;;) {
+    const idx = haystack.indexOf(needle, from);
+    if (idx === -1) break;
+    const dist = Math.abs(idx - preferIndex);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = idx;
+    }
+    // Past the preferred index and getting further away — occurrences are
+    // monotonically increasing, so we can stop early.
+    if (idx >= preferIndex) break;
+    from = idx + 1;
+  }
+  return best;
+}
+
+/**
+ * Rebuild a DOM Range for an anchored comment against the current editor
+ * DOM.
+ *
+ * The stored offsets are ABSOLUTE and are never rewritten when the
+ * document text changes, so typing words BEFORE or BETWEEN the anchored
+ * span would otherwise leave the offsets pointing at the wrong
+ * characters. To survive that, when `quotedText` is supplied we re-locate
+ * it within the block: if the text currently sitting at
+ * [startOffset,endOffset] no longer equals the stored quote, we search
+ * the block's text for the quote and rebuild the Range at the occurrence
+ * nearest the original startOffset (disambiguates repeats). This tracks
+ * the highlight as the surrounding text grows/shrinks, as long as the
+ * quoted span itself isn't edited.
+ *
+ * Falls back to the clamped-offset behaviour when `quotedText` is
+ * empty/not found, so legacy rows with NULL offsets and comments whose
+ * quote was itself edited still degrade gracefully instead of vanishing.
+ */
+export function rangeFromAnchor(
+  anchor: CommentAnchor,
+  quotedText?: string | null,
+): Range | null {
   const editorEl = getEditorEl();
   if (!editorEl) return null;
 
@@ -179,8 +234,7 @@ export function rangeFromAnchor(anchor: CommentAnchor): Range | null {
   }
   if (textNodes.length === 0 || total === 0) return null;
 
-  const start = Math.min(anchor.startOffset, total);
-  const end = Math.min(Math.max(anchor.endOffset, start + 1), total);
+  const blockText = textNodes.map((t) => t.node.textContent || "").join("");
 
   const findNodeAt = (pos: number) => {
     for (let i = textNodes.length - 1; i >= 0; i--) {
@@ -195,16 +249,48 @@ export function rangeFromAnchor(anchor: CommentAnchor): Range | null {
     return null;
   };
 
-  const startPoint = findNodeAt(start);
-  const endPoint = findNodeAt(end);
-  if (!startPoint || !endPoint) return null;
+  const buildRange = (s: number, e: number): Range | null => {
+    const startPoint = findNodeAt(s);
+    const endPoint = findNodeAt(e);
+    if (!startPoint || !endPoint) return null;
+    try {
+      const range = new Range();
+      range.setStart(startPoint.node, startPoint.offset);
+      range.setEnd(endPoint.node, endPoint.offset);
+      return range;
+    } catch {
+      return null;
+    }
+  };
 
-  try {
-    const range = new Range();
-    range.setStart(startPoint.node, startPoint.offset);
-    range.setEnd(endPoint.node, endPoint.offset);
-    return range;
-  } catch {
-    return null;
+  // Re-locate path. Only attempt when we have a quote to anchor on.
+  const quote = quotedText ? quotedText.trim() : "";
+  if (quote) {
+    const start = Math.min(anchor.startOffset, total);
+    const end = Math.min(Math.max(anchor.endOffset, start + 1), total);
+    const atStored = blockText.slice(start, end);
+
+    // Fast path: the text under the stored offsets is still the quote, so
+    // nothing moved — use the offsets directly.
+    if (atStored === quote) {
+      const fast = buildRange(start, end);
+      if (fast) return fast;
+    } else {
+      // Text shifted (or shrank/grew around the quote). Search the block
+      // for the quote and rebuild at the occurrence nearest the original
+      // start offset.
+      const idx = nearestOccurrence(blockText, quote, anchor.startOffset);
+      if (idx !== -1) {
+        const relocated = buildRange(idx, idx + quote.length);
+        if (relocated) return relocated;
+      }
+    }
   }
+
+  // Fallback: clamped absolute offsets (legacy NULL-quote rows, or a quote
+  // that was itself edited so it can't be found). Clamps so a comment whose
+  // underlying text shrank still highlights the surviving range.
+  const start = Math.min(anchor.startOffset, total);
+  const end = Math.min(Math.max(anchor.endOffset, start + 1), total);
+  return buildRange(start, end);
 }

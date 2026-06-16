@@ -11,6 +11,7 @@ import {
   Star,
   MoreHorizontal,
   Trash2,
+  Lock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -133,6 +136,76 @@ function Card({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Create-page / create-database button with a destination chooser. With no
+ * teamspaces it's a plain button that creates in Private; once teamspaces exist
+ * it opens a menu so the user can pick Private or a specific teamspace, instead
+ * of every new item silently landing in Private.
+ */
+function CreateButton({
+  label,
+  icon,
+  busy,
+  disabled,
+  variant = "default",
+  teamspaces,
+  onCreate,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  busy: boolean;
+  disabled: boolean;
+  variant?: "default" | "outline";
+  teamspaces: TeamspaceNode[];
+  onCreate: (teamspaceId: string | null) => void;
+}) {
+  const inner = busy ? (
+    <BusyInline label="Creating" />
+  ) : (
+    <>
+      {icon}
+      {label}
+    </>
+  );
+
+  if (teamspaces.length === 0) {
+    return (
+      <Button variant={variant} onClick={() => onCreate(null)} disabled={disabled}>
+        {inner}
+      </Button>
+    );
+  }
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant={variant} disabled={disabled}>
+          {inner}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-56">
+        <DropdownMenuLabel>Create in</DropdownMenuLabel>
+        <DropdownMenuItem onClick={() => onCreate(null)}>
+          <Lock className="mr-2 h-4 w-4" /> Private
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {teamspaces.map((ts) => (
+          <DropdownMenuItem key={ts.id} onClick={() => onCreate(ts.id)}>
+            {ts.icon ? (
+              <span className="mr-2">
+                <RenderStoredIcon value={ts.icon} size={16} />
+              </span>
+            ) : (
+              <FolderOpen className="mr-2 h-4 w-4" />
+            )}
+            <span className="truncate">{ts.name}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -283,20 +356,23 @@ export function WorkspaceHome({
   // navigation, but clearing unconditionally also covers the case where it
   // doesn't (e.g. create failed, or the route resolves to the same view) so the
   // label can never stay stuck on "Creating…".
-  const newPage = () => {
+  // teamspaceId picks the destination: null = Private, otherwise the chosen
+  // teamspace. createPage/createDatabase persist teamspace_id so the new item
+  // lands where the user asked instead of always defaulting to Private.
+  const newPage = (teamspaceId: string | null = null) => {
     setCreating("page");
     startTransition(async () => {
-      const p = await createPage(null, "Untitled", "page");
+      const p = await createPage(null, "", "page", teamspaceId);
       if (p) router.push(workspacePageHref("staging", p));
       broadcastWorkspaceTreeChanged();
       router.refresh();
       setCreating(null);
     });
   };
-  const newDatabase = () => {
+  const newDatabase = (teamspaceId: string | null = null) => {
     setCreating("db");
     startTransition(async () => {
-      const d = await createDatabase(null, "Untitled", undefined, null);
+      const d = await createDatabase(null, "Untitled", undefined, teamspaceId);
       if (d) router.push(workspacePageHref("staging", d));
       broadcastWorkspaceTreeChanged();
       router.refresh();
@@ -324,24 +400,23 @@ export function WorkspaceHome({
             One place for your docs, databases and ideas — for your whole team.
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-2">
-            <Button onClick={newPage} disabled={pending}>
-              {creating === "page" ? (
-                <BusyInline label="Creating" />
-              ) : (
-                <>
-                  <Plus className="mr-1.5 h-4 w-4" /> New page
-                </>
-              )}
-            </Button>
-            <Button variant="outline" onClick={newDatabase} disabled={pending}>
-              {creating === "db" ? (
-                <BusyInline label="Creating" />
-              ) : (
-                <>
-                  <Database className="mr-1.5 h-4 w-4" /> New database
-                </>
-              )}
-            </Button>
+            <CreateButton
+              label="New page"
+              icon={<Plus className="mr-1.5 h-4 w-4" />}
+              busy={creating === "page"}
+              disabled={pending}
+              teamspaces={teams}
+              onCreate={newPage}
+            />
+            <CreateButton
+              label="New database"
+              icon={<Database className="mr-1.5 h-4 w-4" />}
+              variant="outline"
+              busy={creating === "db"}
+              disabled={pending}
+              teamspaces={teams}
+              onCreate={newDatabase}
+            />
             <WorkspaceThemePicker initialThemeId={initialThemeId} />
           </div>
         </div>
@@ -454,7 +529,7 @@ export function WorkspaceHome({
         teams.length === 0 && (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
           <p className="text-muted-foreground">Nothing here yet.</p>
-          <Button onClick={newPage} disabled={pending}>
+          <Button onClick={() => newPage(null)} disabled={pending}>
             <Plus className="mr-1.5 h-4 w-4" /> Create your first page
           </Button>
         </div>

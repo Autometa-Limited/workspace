@@ -147,6 +147,39 @@ function CollapsibleGroup({
   );
 }
 
+// ── Create menu (New page / New database) ───────────────────────────────────
+// One "+" menu reused by every teamspace group AND the Private group, so the
+// create affordance is identical everywhere. Callbacks decide the destination.
+function CreateMenu({
+  ariaLabel,
+  onNewPage,
+  onNewDatabase,
+}: {
+  ariaLabel: string;
+  onNewPage: () => void;
+  onNewDatabase: () => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={ariaLabel}
+        title="Add"
+        className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover/cg:opacity-100 data-[state=open]:opacity-100"
+      >
+        <Plus className="h-3.5 w-3.5" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-48">
+        <DropdownMenuItem onClick={onNewPage}>
+          <FilePlus2 className="mr-2 h-4 w-4" /> New page
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={onNewDatabase}>
+          <DatabaseZap className="mr-2 h-4 w-4" /> New database
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 // ── Drag-to-reorder list of sibling rows ────────────────────────────────────
 // Wraps a sibling set in a sortable context so rows can be dragged up/down.
 // onReorder receives the full new id order; the caller persists + updates state.
@@ -264,7 +297,7 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
 
   const addSubpage = () => {
     startTransition(async () => {
-      const created = await createPage(node.id, "Untitled", "page");
+      const created = await createPage(node.id, "", "page");
       broadcastWorkspaceTreeChanged();
       // Reveal the new child in place, then open it.
       setExpanded(true);
@@ -466,12 +499,27 @@ export function WorkspaceSidebar({
 
   const newPage = () => {
     setCreating("page");
-    startTransition(async () => go(await createPage(null, "Untitled", "page")));
+    startTransition(async () => go(await createPage(null, "", "page")));
   };
   const newDatabase = () => {
     setCreating("db");
     startTransition(async () =>
       go(await createDatabase(null, "Untitled", undefined, null)),
+    );
+  };
+  // Create a top-level page scoped to a specific teamspace. Without passing the
+  // teamspace id, createPage defaults teamspace_id to NULL and the page lands in
+  // "Private" instead of inside the teamspace the user created it from.
+  const newPageInTeamspace = (teamspaceId: string) => {
+    setCreating("page");
+    startTransition(async () =>
+      go(await createPage(null, "", "page", teamspaceId)),
+    );
+  };
+  const newDatabaseInTeamspace = (teamspaceId: string) => {
+    setCreating("db");
+    startTransition(async () =>
+      go(await createDatabase(null, "Untitled", undefined, teamspaceId)),
     );
   };
   const newTeamspace = () => {
@@ -676,7 +724,17 @@ export function WorkspaceSidebar({
           {teamspaces.map((ts) => {
             const items = topFor(ts.id);
             return (
-              <CollapsibleGroup key={ts.id} label={ts.name}>
+              <CollapsibleGroup
+                key={ts.id}
+                label={ts.name}
+                action={
+                  <CreateMenu
+                    ariaLabel={`Add to ${ts.name}`}
+                    onNewPage={() => newPageInTeamspace(ts.id)}
+                    onNewDatabase={() => newDatabaseInTeamspace(ts.id)}
+                  />
+                }
+              >
                 {items.length > 0 ? (
                   <SortableList
                     nodes={items}
@@ -692,15 +750,28 @@ export function WorkspaceSidebar({
             );
           })}
 
-          {topFor(null).length > 0 && (
-            <CollapsibleGroup label="Private">
+          <CollapsibleGroup
+            label="Private"
+            action={
+              <CreateMenu
+                ariaLabel="Add to Private"
+                onNewPage={newPage}
+                onNewDatabase={newDatabase}
+              />
+            }
+          >
+            {topFor(null).length > 0 ? (
               <SortableList
                 nodes={topFor(null)}
                 depth={0}
                 onReorder={reorderTopLevel}
               />
-            </CollapsibleGroup>
-          )}
+            ) : (
+              <div className="px-2 py-1 text-xs text-muted-foreground/60">
+                No pages yet
+              </div>
+            )}
+          </CollapsibleGroup>
         </nav>
 
         <div className="space-y-1 border-t px-2 py-3">
