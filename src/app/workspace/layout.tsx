@@ -1,5 +1,9 @@
-import { getOrganizations } from "@/lib/data/common";
-import { resolveWorkspaceOrg } from "@/lib/workspace/active-org";
+import { redirect } from "next/navigation";
+import {
+  getOrganizationBySlug,
+  getCurrentUserForOrg,
+  getOrganizations,
+} from "@/lib/data/common";
 import {
   getWorkspaceTree,
   getTeamspaces,
@@ -15,24 +19,27 @@ import { MobileNavProvider } from "@/contexts/mobile-nav-context";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
 import { WorkspaceLiveblocksRoot } from "@/components/workspace/liveblocks-provider";
 
-// Workspace shell: a clean workspace-only sidebar + the providers the editor
-// needs (incl. presence for live users). Org + identity are resolved from the
-// session — a signed-in user sees their own org; with no session the fixed QA
-// Tester resolves to the staging org so the public demo still renders.
+// No-login test shell: a clean workspace-only sidebar + the providers the editor
+// needs (incl. presence for live users), scoped to the staging org with the
+// fixed QA Tester identity. No OKR app navigation.
+const ORG_SLUG = "staging";
+
 export default async function WorkspaceLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { id: orgId, slug: orgSlug, org, user } = await resolveWorkspaceOrg();
+  const org = await getOrganizationBySlug(ORG_SLUG);
+  if (!org) redirect("/");
 
+  const user = await getCurrentUserForOrg(org.id);
   const [organizations, teams, pages, teamspaces, favorites, prefs] =
     await Promise.all([
       getOrganizations(),
       user ? getUserVisibleTeamsForUser(user) : Promise.resolve([]),
-      getWorkspaceTree(orgId),
-      getTeamspaces(orgId),
-      getFavoritePages(orgId),
+      getWorkspaceTree(org.id),
+      getTeamspaces(org.id),
+      getFavoritePages(org.id),
       getMyWorkspacePreferences(),
     ]);
 
@@ -47,7 +54,7 @@ export default async function WorkspaceLayout({
     user,
     organizations,
     currentOrg: org,
-    orgSlug,
+    orgSlug: ORG_SLUG,
     teams,
     workspacePages: undefined,
     teamspaces: undefined,
@@ -100,7 +107,7 @@ export default async function WorkspaceLayout({
         hats={orgHatsList.length > 0 ? orgHatsList : undefined}
         teamHats={orgTeamHats}
       >
-        <PresenceProvider orgId={orgId} userId={user?.id ?? null}>
+        <PresenceProvider orgId={org.id} userId={user?.id ?? null}>
           <MobileNavProvider {...sidebarProps}>
             {/* One Liveblocks client for the whole workspace — persists across
                 page navigation so room switches reuse the open socket instead of

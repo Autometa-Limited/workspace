@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { ensureSelfServeWorkspace } from "@/lib/actions/self-serve-onboard";
 
 // Supabase Auth OAuth callback. Google → Supabase → here with ?code=...
-// We exchange the code for a session cookie, then provision a self-serve
-// workspace (new org + org_owner person) for first-time sign-ins before
-// redirecting into the app. Provisioning is idempotent for returning users.
+// We exchange the code for a session cookie, then redirect into the app.
+// Phase 2 will provision an org + person here when the signed-in user has no
+// `people` row yet (self-serve). For now we just establish the session.
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const code = url.searchParams.get("code");
@@ -26,16 +25,6 @@ export async function GET(req: Request) {
   if (error) {
     return NextResponse.redirect(
       new URL(`/login?error=${encodeURIComponent(error.message)}`, url.origin),
-    );
-  }
-
-  // First sign-in: provision a brand-new org + org_owner person so the
-  // workspace is usable. Idempotent for returning users. If it fails, bail
-  // out to login rather than landing the user in a half-provisioned state.
-  const provisioned = await ensureSelfServeWorkspace();
-  if (!provisioned.ok) {
-    return NextResponse.redirect(
-      new URL("/login?error=provisioning_failed", url.origin),
     );
   }
 

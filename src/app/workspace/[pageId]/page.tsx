@@ -23,11 +23,13 @@ import { WorkspacePageClient } from "@/components/workspace/workspace-page-clien
 import { WorkspacePageLayout } from "@/components/workspace/workspace-page-layout";
 import { DatabaseRowDetail } from "@/components/workspace/database-row-detail";
 import { resolvePageId } from "@/lib/utils/page-slug";
-import { resolveWorkspaceOrg } from "@/lib/workspace/active-org";
 
-// Workspace page route — clean URL (/workspace/<page-slug>) with the breadcrumb
-// header + favorite star + teamspace selector. Org + identity are resolved from
-// the session (signed-in user's own org, or the staging QA Tester demo).
+// No-login test page route — clean URL (/workspace/<page-slug>) with the
+// breadcrumb header + favorite star + teamspace selector. Identity is the fixed
+// staging QA Tester.
+const STAGING_ORG_ID = "9ee90cf8-5895-4694-8e3f-cacd63ee727b";
+const TEST_USER = { id: "0a60e74f-5663-4203-b182-d5ed510606c0", name: "QA Tester" };
+
 interface PageProps {
   params: Promise<{ pageId: string }>;
 }
@@ -37,18 +39,14 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
   const pageId = resolvePageId(segment);
   if (!pageId) notFound();
 
-  const { id: orgId, slug: orgSlug, user } = await resolveWorkspaceOrg();
-  const currentUserId = user?.id ?? "";
-  const currentUserName = user?.name ?? "";
-
   const [page, ancestors, favorited, favorites, teamspaces, treePages] =
     await Promise.all([
-      getWorkspacePage(pageId, orgId),
-      getPageAncestors(pageId, orgId),
+      getWorkspacePage(pageId, STAGING_ORG_ID),
+      getPageAncestors(pageId, STAGING_ORG_ID),
       isPageFavorited(pageId),
-      getFavoritePages(orgId),
-      getTeamspaces(orgId),
-      getWorkspaceTree(orgId),
+      getFavoritePages(STAGING_ORG_ID),
+      getTeamspaces(STAGING_ORG_ID),
+      getWorkspaceTree(STAGING_ORG_ID),
     ]);
   if (!page) notFound();
 
@@ -102,7 +100,7 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
   const currentTeamspaceIcon = currentTeamspace?.icon ?? null;
 
   const layoutProps = {
-    orgSlug,
+    orgSlug: "staging",
     pageId,
     pageIcon: page.icon,
     pageType: page.page_type,
@@ -110,7 +108,7 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
     teamspaces: teamspaceTree,
     currentTeamspaceName,
     currentTeamspaceIcon,
-    currentUserId,
+    currentUserId: TEST_USER.id,
     favorites: favoritesForHeader,
     isFavorited: favorited,
     isLocked: page.is_locked ?? false,
@@ -134,7 +132,7 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
       getRowSubpages(pageId),
       getThreadsState(pageId),
       getPageCommentCount(pageId),
-      getDatabaseTemplates(page.parent_id, orgId),
+      getDatabaseTemplates(page.parent_id, STAGING_ORG_ID),
       getPageBacklinks(pageId),
     ]);
 
@@ -146,9 +144,9 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
           values={rowValues}
           subpages={subpages}
           people={[]}
-          orgSlug={orgSlug}
-          currentUserId={currentUserId}
-          currentUserName={currentUserName}
+          orgSlug="staging"
+          currentUserId={TEST_USER.id}
+          currentUserName={TEST_USER.name}
           initialThreadsState={threadsState}
           commentCount={commentCount}
           templates={templates}
@@ -167,7 +165,7 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
         getDatabaseRows(pageId),
         getDatabaseViews(pageId),
         getWorkspaceChildren(pageId),
-        getDatabaseTemplates(pageId, orgId),
+        getDatabaseTemplates(pageId, STAGING_ORG_ID),
       ]);
     const childPages = allChildren.filter((p) => p.page_type === "page");
 
@@ -180,10 +178,10 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
           values={rowsData.values}
           views={views}
           childPages={childPages}
-          orgSlug={orgSlug}
+          orgSlug="staging"
           breadcrumbs={breadcrumbs}
-          currentUserId={currentUserId}
-          currentUserName={currentUserName}
+          currentUserId={TEST_USER.id}
+          currentUserName={TEST_USER.name}
           initialThreadsState={null}
           commentCount={0}
           workspacePages={[]}
@@ -199,10 +197,10 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
     <WorkspacePageLayout {...layoutProps}>
       <WorkspacePageClient
         page={page}
-        orgSlug={orgSlug}
+        orgSlug="staging"
         breadcrumbs={breadcrumbs}
-        currentUserId={currentUserId}
-        currentUserName={currentUserName}
+        currentUserId={TEST_USER.id}
+        currentUserName={TEST_USER.name}
       />
     </WorkspacePageLayout>
   );
