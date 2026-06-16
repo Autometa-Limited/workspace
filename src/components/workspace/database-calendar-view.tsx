@@ -119,38 +119,30 @@ export function DatabaseCalendarView({
 
   const handleManageInCalendar = () => {
     setSyncMsg(null);
-    if (!databaseId) {
-      // No database context (preview / stub). Best we can do is
-      // open Google Calendar generically.
-      window.open(
-        "https://calendar.google.com/calendar/u/0/r",
-        "_blank",
-        "noopener,noreferrer",
-      );
-      return;
-    }
+    // Primary intent is "open my calendar" — do it directly and immediately
+    // (synchronously, so the browser treats it as a user-gesture popup and
+    // doesn't block it). No connect-first nag, no settings redirect.
+    window.open(
+      "https://calendar.google.com/calendar/u/0/r",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    // If this database is connected to Google, also push its events in the
+    // background (best-effort). Failures are silent — the calendar is already
+    // open, and Google OAuth may not be configured yet.
+    if (!databaseId) return;
     startSyncTransition(async () => {
-      const res = await syncDatabaseToMyGoogleCalendar(databaseId);
-      if (!res.connected) {
-        // Route the user to settings to connect first. window.open
-        // because we don't want to nuke the current page they were
-        // organising.
-        window.open(
-          `/org/${orgSlug}/settings/integrations`,
-          "_blank",
-          "noopener,noreferrer",
-        );
-        setSyncMsg("Connect Google Calendar in Settings first.");
-        return;
-      }
-      const parts: string[] = [];
-      if (res.pushed) parts.push(`${res.pushed} synced`);
-      if (res.skipped) parts.push(`${res.skipped} no-date`);
-      if (res.failed) parts.push(`${res.failed} failed`);
-      setSyncMsg(parts.join(" · ") || "Up to date");
-      // Open the connected Google account's calendar.
-      if (res.calendarUrl) {
-        window.open(res.calendarUrl, "_blank", "noopener,noreferrer");
+      try {
+        const res = await syncDatabaseToMyGoogleCalendar(databaseId);
+        if (res.connected) {
+          const parts: string[] = [];
+          if (res.pushed) parts.push(`${res.pushed} synced`);
+          if (res.skipped) parts.push(`${res.skipped} no-date`);
+          if (res.failed) parts.push(`${res.failed} failed`);
+          setSyncMsg(parts.join(" · ") || "Up to date");
+        }
+      } catch {
+        /* best-effort; the calendar already opened */
       }
     });
   };
