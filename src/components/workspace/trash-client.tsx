@@ -8,6 +8,7 @@ import { MagnifyingGlass } from "@phosphor-icons/react/dist/csr/MagnifyingGlass"
 import { X } from "@phosphor-icons/react/dist/csr/X";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ProgressPill } from "@/components/ui/progress-pill";
 import { RenderStoredIcon } from "./render-stored-icon";
 import {
   restorePage,
@@ -53,6 +54,14 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
   const [isEmptying, startEmptyTransition] = useTransition();
   const [isBulkDeleting, startBulkDeleteTransition] = useTransition();
   const [isBulkRestoring, startBulkRestoreTransition] = useTransition();
+  // Live progress for the bulk op so a slow delete/restore shows a pill with a
+  // percentage instead of a frozen-looking button. Each item updates `done` as
+  // its server call resolves.
+  const [progress, setProgress] = useState<{
+    done: number;
+    total: number;
+    action: "delete" | "restore";
+  } | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -157,15 +166,26 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
     )
       return;
     startBulkDeleteTransition(async () => {
-      const results = await Promise.all(
-        ids.map(async (id) => ({ id, ok: await deletePage(id) })),
-      );
-      const deletedIds = results.filter((r) => r.ok).map((r) => r.id);
-      if (deletedIds.length > 0) {
-        const deletedSet = new Set(deletedIds);
-        setPages((prev) => prev.filter((p) => !deletedSet.has(p.id)));
-        removeFromSelected(deletedIds);
-        router.refresh();
+      let completed = 0;
+      setProgress({ done: 0, total: ids.length, action: "delete" });
+      try {
+        const results = await Promise.all(
+          ids.map(async (id) => {
+            const ok = await deletePage(id);
+            completed += 1;
+            setProgress({ done: completed, total: ids.length, action: "delete" });
+            return { id, ok };
+          }),
+        );
+        const deletedIds = results.filter((r) => r.ok).map((r) => r.id);
+        if (deletedIds.length > 0) {
+          const deletedSet = new Set(deletedIds);
+          setPages((prev) => prev.filter((p) => !deletedSet.has(p.id)));
+          removeFromSelected(deletedIds);
+          router.refresh();
+        }
+      } finally {
+        setProgress(null);
       }
     });
   };
@@ -174,15 +194,30 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
     const ids = Array.from(selected);
     if (ids.length === 0) return;
     startBulkRestoreTransition(async () => {
-      const results = await Promise.all(
-        ids.map(async (id) => ({ id, ok: await restorePage(id) })),
-      );
-      const restoredIds = results.filter((r) => r.ok).map((r) => r.id);
-      if (restoredIds.length > 0) {
-        const restoredSet = new Set(restoredIds);
-        setPages((prev) => prev.filter((p) => !restoredSet.has(p.id)));
-        removeFromSelected(restoredIds);
-        router.refresh();
+      let completed = 0;
+      setProgress({ done: 0, total: ids.length, action: "restore" });
+      try {
+        const results = await Promise.all(
+          ids.map(async (id) => {
+            const ok = await restorePage(id);
+            completed += 1;
+            setProgress({
+              done: completed,
+              total: ids.length,
+              action: "restore",
+            });
+            return { id, ok };
+          }),
+        );
+        const restoredIds = results.filter((r) => r.ok).map((r) => r.id);
+        if (restoredIds.length > 0) {
+          const restoredSet = new Set(restoredIds);
+          setPages((prev) => prev.filter((p) => !restoredSet.has(p.id)));
+          removeFromSelected(restoredIds);
+          router.refresh();
+        }
+      } finally {
+        setProgress(null);
       }
     });
   };
@@ -211,7 +246,14 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
         <p className="text-xs text-muted-foreground mt-2">
           Deleted pages stay here until you restore or permanently delete them.
         </p>
-        {selected.size > 0 ? (
+        {progress ? (
+          <ProgressPill
+            label={progress.action === "delete" ? "Deleting" : "Restoring"}
+            done={progress.done}
+            total={progress.total}
+            className="mt-3"
+          />
+        ) : selected.size > 0 ? (
           <div className="mt-3 flex items-center gap-2 rounded-md border bg-muted px-3 py-2">
             <span className="text-sm text-muted-foreground">
               {selected.size} selected
