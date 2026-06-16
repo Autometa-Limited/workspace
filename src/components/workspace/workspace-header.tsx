@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CaretRight as ChevronRight } from "@phosphor-icons/react/dist/csr/CaretRight";
+import { CaretLeft as ChevronLeft } from "@phosphor-icons/react/dist/csr/CaretLeft";
 import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
 import { Database } from "@phosphor-icons/react/dist/csr/Database";
 import { House as Home } from "@phosphor-icons/react/dist/csr/House";
@@ -274,6 +275,16 @@ export function WorkspaceHeader({
     }
   };
 
+  // Explicit Back for a database row's full page: the breadcrumb's parent
+  // crumbs collapse on narrow widths (hidden md:flex), leaving an opened row
+  // with no visible way back to its database. This always-visible button
+  // navigates to the parent (the database).
+  const parentCrumb = breadcrumbs[breadcrumbs.length - 2];
+  const goBack = () => {
+    if (parentCrumb?.id) router.push(workspacePageHref(orgSlug, parentCrumb));
+    else router.push("/workspace");
+  };
+
   const handleToggleLock = () => {
     if (!pageId) return;
     const next = !lockNow;
@@ -331,6 +342,18 @@ export function WorkspaceHeader({
     <header className="sticky top-0 z-10 flex h-12 items-center border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       {/* Breadcrumb trail */}
       <nav className="flex items-center gap-1 min-w-0 overflow-hidden text-sm">
+        {pageType === "database_row" && (
+          <button
+            type="button"
+            onClick={goBack}
+            title={parentCrumb ? `Back to ${parentCrumb.title}` : "Back"}
+            aria-label="Back"
+            className="mr-1 flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            <span className="hidden text-xs sm:inline">Back</span>
+          </button>
+        )}
         {/* Workspace root — Notion-style teamspaces dropdown. Shows the
             current teamspace name as the label, opens to a two-pane list
             (teamspaces on left, pages of the expanded teamspace on right)
