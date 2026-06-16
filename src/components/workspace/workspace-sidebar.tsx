@@ -483,6 +483,12 @@ export function WorkspaceSidebar({
       go(await createPage(null, "Untitled", "page", teamspaceId)),
     );
   };
+  const newDatabaseInTeamspace = (teamspaceId: string) => {
+    setCreating("db");
+    startTransition(async () =>
+      go(await createDatabase(null, "Untitled", undefined, teamspaceId)),
+    );
+  };
   const newTeamspace = () => {
     const name = window.prompt("Teamspace name");
     if (!name?.trim()) return;
@@ -689,15 +695,27 @@ export function WorkspaceSidebar({
                 key={ts.id}
                 label={ts.name}
                 action={
-                  <button
-                    type="button"
-                    onClick={() => newPageInTeamspace(ts.id)}
-                    aria-label={`New page in ${ts.name}`}
-                    title="New page"
-                    className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover/cg:opacity-100"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      aria-label={`Add to ${ts.name}`}
+                      title="Add"
+                      className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover/cg:opacity-100 data-[state=open]:opacity-100"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-48">
+                      <DropdownMenuItem
+                        onClick={() => newPageInTeamspace(ts.id)}
+                      >
+                        <FilePlus2 className="mr-2 h-4 w-4" /> New page
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => newDatabaseInTeamspace(ts.id)}
+                      >
+                        <DatabaseZap className="mr-2 h-4 w-4" /> New database
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 }
               >
                 {items.length > 0 ? (
