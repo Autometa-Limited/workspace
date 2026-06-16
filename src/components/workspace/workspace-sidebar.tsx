@@ -672,9 +672,19 @@ export function WorkspaceSidebar({
   // actions (Home, New page), keeping the workspace reachable with one click.
   if (collapsed) {
     const railBtn =
-      "flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground";
+      "flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground/80 transition-all duration-200 hover:bg-muted hover:text-foreground active:scale-95";
     return (
-      <aside className="flex h-screen w-14 shrink-0 flex-col items-center gap-2 border-r bg-muted/20 py-4">
+      <aside className="flex h-screen w-14 shrink-0 flex-col items-center gap-1.5 border-r bg-background py-4">
+        {/* Brand mark doubles as Home — keeps identity + a one-click way back. */}
+        <Link
+          href="/workspace"
+          title="Workspace home"
+          aria-label="Workspace home"
+          className="flex h-9 w-9 items-center justify-center rounded-xl bg-foreground text-background shadow-sm transition-transform duration-200 hover:scale-105"
+        >
+          <LayoutGrid className="h-[18px] w-[18px]" />
+        </Link>
+        <div className="my-1.5 h-px w-5 bg-border/50" />
         <button
           type="button"
           onClick={toggleCollapsed}
@@ -684,10 +694,6 @@ export function WorkspaceSidebar({
         >
           <PanelLeft className="h-[18px] w-[18px]" />
         </button>
-        <div className="my-0.5 h-px w-6 bg-border/60" />
-        <Link href="/workspace" title="Home" aria-label="Home" className={railBtn}>
-          <Home className="h-[18px] w-[18px]" />
-        </Link>
         <button
           type="button"
           onClick={newPage}
@@ -698,6 +704,12 @@ export function WorkspaceSidebar({
         >
           <FilePlus2 className="h-[18px] w-[18px]" />
         </button>
+
+        {/* Account pinned to the bottom: avatar + sign out. */}
+        <div className="mt-auto flex flex-col items-center gap-1.5 pt-2">
+          <div className="h-px w-5 bg-border/50" />
+          <WorkspaceAccount compact />
+        </div>
       </aside>
     );
   }
