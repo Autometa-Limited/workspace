@@ -89,20 +89,27 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
     <ConfirmContext.Provider value={confirm}>
       {children}
       <AlertDialog open={open} onOpenChange={handleOpenChange}>
-        <AlertDialogContent>
+        <AlertDialogContent className="rounded-2xl border-border/70 sm:max-w-md">
           <AlertDialogHeader>
-            <AlertDialogTitle>{opts?.title}</AlertDialogTitle>
+            <AlertDialogTitle className="text-lg">
+              {opts?.title}
+            </AlertDialogTitle>
             {opts?.description && (
-              <AlertDialogDescription>
+              <AlertDialogDescription className="text-sm leading-relaxed">
                 {opts.description}
               </AlertDialogDescription>
             )}
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{opts?.cancelLabel ?? "Cancel"}</AlertDialogCancel>
+          <AlertDialogFooter className="gap-2 sm:gap-2">
+            {/* Cancel = soft "dashed/stitched" outline (matches the home
+                photo-frame look); Confirm = solid, theme-aligned. */}
+            <AlertDialogCancel className="rounded-xl border-2 border-dashed border-border bg-transparent text-muted-foreground hover:border-foreground/40 hover:bg-muted hover:text-foreground">
+              {opts?.cancelLabel ?? "Cancel"}
+            </AlertDialogCancel>
             <AlertDialogAction
               onClick={handleConfirm}
               className={cn(
+                "rounded-xl",
                 opts?.destructive &&
                   "bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive",
               )}
