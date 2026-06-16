@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Trash as TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { ArrowCounterClockwise } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
@@ -9,6 +9,7 @@ import { X } from "@phosphor-icons/react/dist/csr/X";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ProgressPill } from "@/components/ui/progress-pill";
+import { RefreshButton } from "@/components/ui/refresh-button";
 import { RenderStoredIcon } from "./render-stored-icon";
 import {
   restorePage,
@@ -48,6 +49,10 @@ function typeLabel(t: TrashedPage["page_type"]): string {
 export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
   const router = useRouter();
   const [pages, setPages] = useState(initialPages);
+  // Re-sync from the server whenever fresh props arrive (e.g. after a manual
+  // Refresh or a router.refresh elsewhere) so the list reflects the latest
+  // trash contents instead of the snapshot captured at mount.
+  useEffect(() => setPages(initialPages), [initialPages]);
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -233,15 +238,18 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
               {pages.length} {pages.length === 1 ? "item" : "items"}
             </span>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleEmptyTrash}
-            disabled={pages.length === 0 || isEmptying}
-            className="text-destructive hover:text-destructive"
-          >
-            Empty Trash
-          </Button>
+          <div className="flex items-center gap-2">
+            <RefreshButton onRefresh={() => router.refresh()} />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleEmptyTrash}
+              disabled={pages.length === 0 || isEmptying}
+              className="text-destructive hover:text-destructive"
+            >
+              Empty Trash
+            </Button>
+          </div>
         </div>
         <p className="text-xs text-muted-foreground mt-2">
           Deleted pages stay here until you restore or permanently delete them.
