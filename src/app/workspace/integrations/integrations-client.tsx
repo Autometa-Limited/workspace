@@ -23,6 +23,18 @@ interface IntegrationsClientProps {
   apiKeys: ApiKey[];
 }
 
+// Locale/timezone-stable date formatter. `toLocaleDateString()` uses the
+// runtime's locale + timezone, so the server (e.g. en-GB/UTC) and the browser
+// (e.g. en-US/local) render different strings → React hydration mismatch. A
+// fixed locale + UTC makes both sides produce the same output.
+export const fmtDate = (value: string) =>
+  new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(value));
+
 export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
   const router = useRouter();
   const confirm = useConfirm();
@@ -215,12 +227,11 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
                         </code>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Created{" "}
-                        {new Date(key.created_at).toLocaleDateString()}
+                        Created {fmtDate(key.created_at)}
                         {key.last_used_at && (
                           <>
                             {" · Last used "}
-                            {new Date(key.last_used_at).toLocaleDateString()}
+                            {fmtDate(key.last_used_at)}
                           </>
                         )}
                         {key.expires_at && (
@@ -228,18 +239,10 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
                             {" · "}
                             {new Date(key.expires_at) < new Date() ? (
                               <span className="font-medium text-destructive">
-                                Expired{" "}
-                                {new Date(
-                                  key.expires_at,
-                                ).toLocaleDateString()}
+                                Expired {fmtDate(key.expires_at)}
                               </span>
                             ) : (
-                              <>
-                                Expires{" "}
-                                {new Date(
-                                  key.expires_at,
-                                ).toLocaleDateString()}
-                              </>
+                              <>Expires {fmtDate(key.expires_at)}</>
                             )}
                           </>
                         )}
