@@ -7,6 +7,7 @@ import { ArrowCounterClockwise } from "@phosphor-icons/react/dist/csr/ArrowCount
 import { MagnifyingGlass } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { X } from "@phosphor-icons/react/dist/csr/X";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { RenderStoredIcon } from "./render-stored-icon";
 import {
   restorePage,
@@ -48,7 +49,10 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
   const [pages, setPages] = useState(initialPages);
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [isEmptying, startEmptyTransition] = useTransition();
+  const [isBulkDeleting, startBulkDeleteTransition] = useTransition();
+  const [isBulkRestoring, startBulkRestoreTransition] = useTransition();
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -56,12 +60,48 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
     return pages.filter((p) => (p.title ?? "").toLowerCase().includes(q));
   }, [pages, query]);
 
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((p) => selected.has(p.id));
+
+  const removeFromSelected = (ids: string[]) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+  };
+
+  const toggleSelected = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    setSelected((prev) => {
+      if (allFilteredSelected) {
+        const next = new Set(prev);
+        for (const p of filtered) next.delete(p.id);
+        return next;
+      }
+      const next = new Set(prev);
+      for (const p of filtered) next.add(p.id);
+      return next;
+    });
+  };
+
+  const clearSelection = () => setSelected(new Set());
+
   const handleRestore = async (page: TrashedPage) => {
     setBusyId(page.id);
     try {
       const ok = await restorePage(page.id);
       if (ok) {
         setPages((prev) => prev.filter((p) => p.id !== page.id));
+        removeFromSelected([page.id]);
         router.refresh();
       }
     } finally {
@@ -81,6 +121,7 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
       const ok = await deletePage(page.id);
       if (ok) {
         setPages((prev) => prev.filter((p) => p.id !== page.id));
+        removeFromSelected([page.id]);
         router.refresh();
       }
     } finally {
@@ -99,7 +140,50 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
     startEmptyTransition(async () => {
       await emptyTrash();
       setPages([]);
+      clearSelection();
       router.refresh();
+    });
+  };
+
+  const handleBulkDelete = () => {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    if (
+      !confirm(
+        `Permanently delete ${ids.length} selected ${
+          ids.length === 1 ? "item" : "items"
+        }? This cannot be undone.`,
+      )
+    )
+      return;
+    startBulkDeleteTransition(async () => {
+      const results = await Promise.all(
+        ids.map(async (id) => ({ id, ok: await deletePage(id) })),
+      );
+      const deletedIds = results.filter((r) => r.ok).map((r) => r.id);
+      if (deletedIds.length > 0) {
+        const deletedSet = new Set(deletedIds);
+        setPages((prev) => prev.filter((p) => !deletedSet.has(p.id)));
+        removeFromSelected(deletedIds);
+        router.refresh();
+      }
+    });
+  };
+
+  const handleBulkRestore = () => {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    startBulkRestoreTransition(async () => {
+      const results = await Promise.all(
+        ids.map(async (id) => ({ id, ok: await restorePage(id) })),
+      );
+      const restoredIds = results.filter((r) => r.ok).map((r) => r.id);
+      if (restoredIds.length > 0) {
+        const restoredSet = new Set(restoredIds);
+        setPages((prev) => prev.filter((p) => !restoredSet.has(p.id)));
+        removeFromSelected(restoredIds);
+        router.refresh();
+      }
     });
   };
 
@@ -127,24 +211,62 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
         <p className="text-xs text-muted-foreground mt-2">
           Deleted pages stay here until you restore or permanently delete them.
         </p>
-        <div className="relative mt-3 max-w-md">
-          <MagnifyingGlass className="h-4 w-4 absolute left-2.5 top-2.5 text-muted-foreground" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search trash…"
-            className="w-full pl-8 pr-8 py-2 text-sm rounded-md border bg-background focus:outline-none focus:ring-1 focus:ring-ring"
-          />
-          {query && (
-            <button
-              onClick={() => setQuery("")}
-              className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
-              aria-label="Clear search"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
+        {selected.size > 0 ? (
+          <div className="mt-3 flex items-center gap-2 rounded-md border bg-muted px-3 py-2">
+            <span className="text-sm text-muted-foreground">
+              {selected.size} selected
+            </span>
+            <div className="ml-auto flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleBulkRestore}
+                disabled={isBulkRestoring || isBulkDeleting}
+                className="h-8"
+              >
+                <ArrowCounterClockwise className="h-3.5 w-3.5 mr-1" />
+                Restore selected
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleBulkDelete}
+                disabled={isBulkDeleting || isBulkRestoring}
+                className="h-8 text-destructive hover:text-destructive"
+              >
+                Delete selected
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={clearSelection}
+                disabled={isBulkDeleting || isBulkRestoring}
+                className="h-8"
+              >
+                Clear
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="relative mt-3 max-w-md">
+            <MagnifyingGlass className="h-4 w-4 absolute left-2.5 top-2.5 text-muted-foreground" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search trash…"
+              className="w-full pl-8 pr-8 py-2 text-sm rounded-md border bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+            />
+            {query && (
+              <button
+                onClick={() => setQuery("")}
+                className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
+                aria-label="Clear search"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-auto">
@@ -156,11 +278,27 @@ export function TrashClient({ pages: initialPages, orgSlug: _ }: Props) {
           </div>
         ) : (
           <div className="divide-y">
+            <div className="flex items-center gap-3 px-6 py-2 bg-muted/30">
+              <Checkbox
+                checked={allFilteredSelected}
+                onCheckedChange={toggleSelectAll}
+                aria-label="Select all"
+              />
+              <span className="text-xs text-muted-foreground">
+                Select all{query ? " (filtered)" : ""}
+              </span>
+            </div>
             {filtered.map((page) => (
               <div
                 key={page.id}
                 className="flex items-center gap-3 px-6 py-3 hover:bg-muted/40 transition-colors"
               >
+                <Checkbox
+                  checked={selected.has(page.id)}
+                  onCheckedChange={() => toggleSelected(page.id)}
+                  onClick={(e) => e.stopPropagation()}
+                  aria-label={`Select ${page.title || "Untitled"}`}
+                />
                 <span className="shrink-0 inline-flex items-center justify-center w-6 h-6">
                   {page.icon ? (
                     <RenderStoredIcon value={page.icon} size={18} />
