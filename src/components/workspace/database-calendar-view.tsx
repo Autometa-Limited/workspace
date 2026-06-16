@@ -40,6 +40,7 @@ import {
   getStatusBadgeColor,
 } from "./property-utils";
 import { syncDatabaseToMyGoogleCalendar } from "@/lib/actions/google-calendar";
+import { createDatabaseProperty } from "@/lib/actions/workspace";
 
 interface DatabaseCalendarViewProps {
   properties: DatabaseProperty[];
@@ -104,6 +105,17 @@ export function DatabaseCalendarView({
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
   const [syncing, startSyncTransition] = useTransition();
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [addingDate, startAddDate] = useTransition();
+
+  // No date property yet → create one so the calendar (and its Google
+  // Calendar sync) becomes usable, instead of leaving a dead-end message.
+  const handleAddDateProperty = () => {
+    if (!databaseId) return;
+    startAddDate(async () => {
+      await createDatabaseProperty(databaseId, { name: "Date", type: "date" });
+      router.refresh();
+    });
+  };
 
   const handleManageInCalendar = () => {
     setSyncMsg(null);
@@ -260,9 +272,20 @@ export function DatabaseCalendarView({
 
   if (!dateProp) {
     return (
-      <div className="p-6 text-center text-muted-foreground">
-        No date property on this database. Add one to enable the calendar
-        view.
+      <div className="flex flex-col items-center justify-center gap-3 p-10 text-center">
+        <p className="text-sm text-muted-foreground">
+          A calendar needs a date property to place events on the grid.
+        </p>
+        {databaseId && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleAddDateProperty}
+            disabled={addingDate}
+          >
+            {addingDate ? "Adding…" : "+ Add date property"}
+          </Button>
+        )}
       </div>
     );
   }
