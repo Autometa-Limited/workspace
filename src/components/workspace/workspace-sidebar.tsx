@@ -264,7 +264,7 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
 
   const addSubpage = () => {
     startTransition(async () => {
-      const created = await createPage(node.id, "Untitled", "page");
+      const created = await createPage(node.id, "", "page");
       broadcastWorkspaceTreeChanged();
       // Reveal the new child in place, then open it.
       setExpanded(true);
@@ -466,7 +466,7 @@ export function WorkspaceSidebar({
 
   const newPage = () => {
     setCreating("page");
-    startTransition(async () => go(await createPage(null, "Untitled", "page")));
+    startTransition(async () => go(await createPage(null, "", "page")));
   };
   const newDatabase = () => {
     setCreating("db");
@@ -480,7 +480,7 @@ export function WorkspaceSidebar({
   const newPageInTeamspace = (teamspaceId: string) => {
     setCreating("page");
     startTransition(async () =>
-      go(await createPage(null, "Untitled", "page", teamspaceId)),
+      go(await createPage(null, "", "page", teamspaceId)),
     );
   };
   const newDatabaseInTeamspace = (teamspaceId: string) => {

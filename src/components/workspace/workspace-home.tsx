@@ -362,7 +362,7 @@ export function WorkspaceHome({
   const newPage = (teamspaceId: string | null = null) => {
     setCreating("page");
     startTransition(async () => {
-      const p = await createPage(null, "Untitled", "page", teamspaceId);
+      const p = await createPage(null, "", "page", teamspaceId);
       if (p) router.push(workspacePageHref("staging", p));
       broadcastWorkspaceTreeChanged();
       router.refresh();

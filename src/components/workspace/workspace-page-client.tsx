@@ -2188,7 +2188,7 @@ export function WorkspacePageClient({
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
               }}
-              placeholder="Untitled"
+              placeholder="New page"
               autoFocus={!page.title}
               readOnly={!canEdit}
               className="w-full text-4xl font-bold bg-transparent border-none outline-none placeholder:text-muted-foreground/30"
