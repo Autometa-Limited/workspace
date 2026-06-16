@@ -89,7 +89,7 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
   const clientConfig = JSON.stringify(
     {
       mcpServers: {
-        workspace: {
+        "autometa-workspace": {
           type: "http",
           url: mcpEndpoint,
           headers: {
@@ -104,7 +104,9 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
 
   // The easiest path: one Claude Code CLI command that registers this MCP
   // server (HTTP transport + the API key as a header). Paste into a terminal.
-  const claudeCmd = `claude mcp add --transport http workspace ${mcpEndpoint} --header "x-api-key: ${newKey || "YOUR_API_KEY"}"`;
+  // NOTE: "workspace" is a reserved server name in Claude Code, so we register
+  // under "autometa-workspace" instead.
+  const claudeCmd = `claude mcp add --transport http autometa-workspace ${mcpEndpoint} --header "x-api-key: ${newKey || "YOUR_API_KEY"}"`;
 
   // A ready-to-paste curl snippet that lists teamspaces through the MCP API.
   const curlSnippet = [
