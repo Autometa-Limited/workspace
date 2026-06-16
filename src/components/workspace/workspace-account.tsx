@@ -10,7 +10,7 @@ import { SignIn } from "@phosphor-icons/react/dist/csr/SignIn";
 // Account row for the workspace sidebar. Shows the signed-in user's email with
 // a Sign out button, or a Sign in link when there's no Supabase session (the
 // no-login staging case). Additive — doesn't change who getCurrentUser resolves.
-export function WorkspaceAccount() {
+export function WorkspaceAccount({ compact = false }: { compact?: boolean }) {
   const router = useRouter();
   // undefined = still checking; null = no session; string = signed-in email.
   const [email, setEmail] = useState<string | null | undefined>(undefined);
@@ -33,6 +33,40 @@ export function WorkspaceAccount() {
   };
 
   if (email === undefined) return null;
+
+  // Collapsed-rail variant: a person avatar (email initial) + a sign-out
+  // button, stacked to fit the thin rail.
+  if (compact) {
+    const railBtn =
+      "flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground/80 transition-all duration-200 hover:bg-muted hover:text-foreground active:scale-95";
+    if (!email) {
+      return (
+        <Link href="/login" title="Sign in" aria-label="Sign in" className={railBtn}>
+          <SignIn className="h-[18px] w-[18px]" />
+        </Link>
+      );
+    }
+    return (
+      <div className="flex flex-col items-center gap-1.5">
+        <div
+          title={email}
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-foreground text-[13px] font-medium text-background"
+        >
+          {email.trim().charAt(0).toUpperCase()}
+        </div>
+        <button
+          type="button"
+          onClick={signOut}
+          disabled={busy}
+          title="Sign out"
+          aria-label="Sign out"
+          className={railBtn}
+        >
+          <SignOut className="h-[18px] w-[18px]" />
+        </button>
+      </div>
+    );
+  }
 
   if (!email) {
     return (

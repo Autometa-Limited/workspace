@@ -27,6 +27,9 @@ import {
   MoreHorizontal,
   Pencil,
   Plug,
+  Settings,
+  PanelLeftClose,
+  PanelLeft,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -488,6 +491,19 @@ export function WorkspaceSidebar({
   const [localPages, setLocalPages] = useState<PageNode[]>(pages);
   useEffect(() => setLocalPages(pages), [pages]);
 
+  // Sidebar collapse (Notion-style). Persisted to localStorage so it survives
+  // navigation/refresh. Collapsed → a thin rail with just expand + Home + New.
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    setCollapsed(localStorage.getItem("ws-sidebar-collapsed") === "1");
+  }, []);
+  const toggleCollapsed = () =>
+    setCollapsed((v) => {
+      const next = !v;
+      localStorage.setItem("ws-sidebar-collapsed", next ? "1" : "0");
+      return next;
+    });
+
   // Live sync: any workspace tree mutation (here, on Home, or elsewhere)
   // broadcasts WORKSPACE_TREE_CHANGED_EVENT. This sidebar is server-prop-fed,
   // so on that signal we re-run the layout to pull a fresh tree. Without this,
@@ -652,10 +668,56 @@ export function WorkspaceSidebar({
     );
   };
 
+  // Collapsed: render a thin rail with the expand toggle + the two most-used
+  // actions (Home, New page), keeping the workspace reachable with one click.
+  if (collapsed) {
+    const railBtn =
+      "flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground/80 transition-all duration-200 hover:bg-muted hover:text-foreground active:scale-95";
+    return (
+      <aside className="flex h-screen w-14 shrink-0 flex-col items-center gap-1.5 border-r bg-background py-4">
+        {/* Brand mark doubles as Home — keeps identity + a one-click way back. */}
+        <Link
+          href="/workspace"
+          title="Workspace home"
+          aria-label="Workspace home"
+          className="flex h-9 w-9 items-center justify-center rounded-xl bg-foreground text-background shadow-sm transition-transform duration-200 hover:scale-105"
+        >
+          <LayoutGrid className="h-[18px] w-[18px]" />
+        </Link>
+        <div className="my-1.5 h-px w-5 bg-border/50" />
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          title="Expand sidebar"
+          aria-label="Expand sidebar"
+          className={railBtn}
+        >
+          <PanelLeft className="h-[18px] w-[18px]" />
+        </button>
+        <button
+          type="button"
+          onClick={newPage}
+          disabled={pending}
+          title="New page"
+          aria-label="New page"
+          className={railBtn}
+        >
+          <FilePlus2 className="h-[18px] w-[18px]" />
+        </button>
+
+        {/* Account pinned to the bottom: avatar + sign out. */}
+        <div className="mt-auto flex flex-col items-center gap-1.5 pt-2">
+          <div className="h-px w-5 bg-border/50" />
+          <WorkspaceAccount compact />
+        </div>
+      </aside>
+    );
+  }
+
   return (
     <TreeContext.Provider value={treeCtx}>
       <aside className="flex h-screen w-64 shrink-0 flex-col overflow-hidden border-r bg-background text-sm">
-        <div className="border-b px-3 py-3">
+        <div className="flex items-center justify-between border-b px-3 py-3">
           <Link
             href="/workspace"
             className="flex items-center gap-2 font-semibold"
@@ -663,6 +725,15 @@ export function WorkspaceSidebar({
             <LayoutGrid className="h-4 w-4" />
             Workspace
           </Link>
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            title="Collapse sidebar"
+            aria-label="Collapse sidebar"
+            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
         </div>
 
         <div className="px-2 py-2">
@@ -788,26 +859,35 @@ export function WorkspaceSidebar({
         </nav>
 
         <div className="space-y-1 border-t px-2 py-3">
-          <Row
-            icon={<LayoutTemplate className="h-4 w-4 text-muted-foreground" />}
-            label="Templates"
-            href="/workspace/templates"
-          />
-          <Row
-            icon={<Download className="h-4 w-4 text-muted-foreground" />}
-            label="Import"
-            onClick={() => setImportOpen(true)}
-          />
-          <Row
-            icon={<Plug className="h-4 w-4 text-muted-foreground" />}
-            label="Integrations"
-            href="/workspace/integrations"
-          />
-          <Row
-            icon={<Trash2 className="h-4 w-4 text-muted-foreground" />}
-            label="Trash"
-            href="/workspace/trash"
-          />
+          {/* Templates / Import / Integrations / Trash live under one Settings
+              menu so they don't eat vertical nav space. */}
+          <DropdownMenu>
+            <DropdownMenuTrigger className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-muted">
+              <Settings className="h-4 w-4 text-muted-foreground" />
+              Settings
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top" className="w-52">
+              <DropdownMenuItem asChild>
+                <Link href="/workspace/templates">
+                  <LayoutTemplate className="mr-2 h-4 w-4" /> Templates
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setImportOpen(true)}>
+                <Download className="mr-2 h-4 w-4" /> Import
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/workspace/integrations">
+                  <Plug className="mr-2 h-4 w-4" /> Integrations
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem asChild>
+                <Link href="/workspace/trash">
+                  <Trash2 className="mr-2 h-4 w-4" /> Trash
+                </Link>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <div className="mt-1 border-t pt-1">
             <WorkspaceAccount />
           </div>

@@ -23,6 +23,18 @@ interface IntegrationsClientProps {
   apiKeys: ApiKey[];
 }
 
+// Locale/timezone-stable date formatter. `toLocaleDateString()` uses the
+// runtime's locale + timezone, so the server (e.g. en-GB/UTC) and the browser
+// (e.g. en-US/local) render different strings → React hydration mismatch. A
+// fixed locale + UTC makes both sides produce the same output.
+export const fmtDate = (value: string) =>
+  new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(value));
+
 export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
   const router = useRouter();
   const confirm = useConfirm();
@@ -89,7 +101,7 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
   const clientConfig = JSON.stringify(
     {
       mcpServers: {
-        workspace: {
+        "autometa-workspace": {
           type: "http",
           url: mcpEndpoint,
           headers: {
@@ -104,7 +116,9 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
 
   // The easiest path: one Claude Code CLI command that registers this MCP
   // server (HTTP transport + the API key as a header). Paste into a terminal.
-  const claudeCmd = `claude mcp add --transport http workspace ${mcpEndpoint} --header "x-api-key: ${newKey || "YOUR_API_KEY"}"`;
+  // NOTE: "workspace" is a reserved server name in Claude Code, so we register
+  // under "autometa-workspace" instead.
+  const claudeCmd = `claude mcp add --transport http autometa-workspace ${mcpEndpoint} --header "x-api-key: ${newKey || "YOUR_API_KEY"}"`;
 
   // A ready-to-paste curl snippet that lists teamspaces through the MCP API.
   const curlSnippet = [
@@ -213,12 +227,11 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
                         </code>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Created{" "}
-                        {new Date(key.created_at).toLocaleDateString()}
+                        Created {fmtDate(key.created_at)}
                         {key.last_used_at && (
                           <>
                             {" · Last used "}
-                            {new Date(key.last_used_at).toLocaleDateString()}
+                            {fmtDate(key.last_used_at)}
                           </>
                         )}
                         {key.expires_at && (
@@ -226,18 +239,10 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
                             {" · "}
                             {new Date(key.expires_at) < new Date() ? (
                               <span className="font-medium text-destructive">
-                                Expired{" "}
-                                {new Date(
-                                  key.expires_at,
-                                ).toLocaleDateString()}
+                                Expired {fmtDate(key.expires_at)}
                               </span>
                             ) : (
-                              <>
-                                Expires{" "}
-                                {new Date(
-                                  key.expires_at,
-                                ).toLocaleDateString()}
-                              </>
+                              <>Expires {fmtDate(key.expires_at)}</>
                             )}
                           </>
                         )}
