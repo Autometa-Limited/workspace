@@ -68,10 +68,14 @@ export function PresenceProvider({
       });
 
     return () => {
-      // untrack before removing so others get a clean leave event
-      channel.untrack().finally(() => {
-        supabase.removeChannel(channel);
-      });
+      // Untrack (best-effort, so peers still get a clean leave) and remove the
+      // channel SYNCHRONOUSLY. Deferring removeChannel until untrack() resolves
+      // lets React StrictMode's immediate remount call supabase.channel(topic)
+      // again and get back the still-registered, already-subscribed channel —
+      // re-adding presence callbacks after subscribe() then throws. Removing now
+      // guarantees the next mount builds a fresh channel.
+      void channel.untrack();
+      supabase.removeChannel(channel);
     };
   }, [orgId, userId]);
 
