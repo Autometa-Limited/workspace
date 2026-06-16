@@ -2924,12 +2924,12 @@ export function DatabaseTableView({
         onDragEnd={handleRowDragEnd}
       >
       <div className="overflow-x-auto rounded-sm border border-border/40">
-        <table className="w-full text-sm border-collapse [&_td]:border-l [&_td]:border-border/30 [&_th]:border-l [&_th]:border-border/30 [&_td:first-child]:border-l-0 [&_th:first-child]:border-l-0">
+        <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="border-b border-border/40 bg-muted/30">
               {titleProp && (
                 <th
-                  className="text-left px-2 py-2 font-medium text-muted-foreground text-xs sticky left-0 bg-muted/30 min-w-[180px] sm:min-w-[260px] cursor-pointer hover:bg-muted/50 transition-colors"
+                  className="text-left px-2 py-2 font-medium text-foreground/50 text-[11px] sticky left-0 bg-muted/30 min-w-[180px] sm:min-w-[260px] cursor-pointer hover:bg-muted/50 transition-colors"
                   onClick={() => toggleSort("title")}
                 >
                   <div className="flex items-center gap-1.5">
@@ -2945,7 +2945,7 @@ export function DatabaseTableView({
               {otherProps.map((prop) => (
                 <th
                   key={prop.id}
-                  className="text-left px-2 py-2 font-medium text-muted-foreground text-xs whitespace-nowrap min-w-[140px] cursor-pointer hover:bg-muted/50 transition-colors"
+                  className="text-left px-2 py-2 font-medium text-foreground/50 text-[11px] whitespace-nowrap min-w-[140px] border-l border-border/30 cursor-pointer hover:bg-muted/50 transition-colors"
                   onClick={() => toggleSort(prop.id)}
                 >
                   <div className="flex items-center gap-1.5">
@@ -2959,7 +2959,7 @@ export function DatabaseTableView({
                 </th>
               ))}
               {databaseId && (
-                <th className="w-8">
+                <th className="border-l border-border/30 w-8">
                   <AddPropertyButton
                     databaseId={databaseId}
                     properties={properties}
