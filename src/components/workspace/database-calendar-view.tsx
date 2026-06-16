@@ -131,6 +131,38 @@ export function DatabaseCalendarView({
     };
   }, []);
 
+  // Just returned from a successful Google connect — the callback appends
+  // ?google_calendar=connected. Auto-push this database's events so events
+  // appear right after consent without a second "Manage in Calendar" click.
+  useEffect(() => {
+    if (typeof window === "undefined" || !databaseId) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("google_calendar") !== "connected") return;
+    // Strip the flag so a refresh doesn't re-trigger the sync.
+    params.delete("google_calendar");
+    const qs = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + (qs ? `?${qs}` : ""),
+    );
+    setConnected(true);
+    setSyncMsg("Syncing to Google Calendar…");
+    startSyncTransition(async () => {
+      try {
+        const res = await syncDatabaseToMyGoogleCalendar(databaseId);
+        const parts: string[] = [];
+        if (res.pushed) parts.push(`${res.pushed} synced`);
+        if (res.skipped) parts.push(`${res.skipped} no-date`);
+        if (res.failed) parts.push(`${res.failed} failed`);
+        setSyncMsg(parts.join(" · ") || "Up to date");
+      } catch {
+        setSyncMsg(null);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [databaseId]);
+
   // Not connected → send the user through Google's consent screen.
   // Full navigation (not a new tab) so the OAuth round-trip returns to
   // the page they started from via the carried returnTo path.
