@@ -5,16 +5,18 @@ import {
 } from "@/lib/data/workspace";
 import { WorkspaceHome } from "@/components/workspace/workspace-home";
 import { getMyWorkspacePreferences } from "@/lib/actions/workspace-preferences";
+import { resolveWorkspaceOrg } from "@/lib/workspace/active-org";
 
-// No-login test home: an editorial, Notion-style workspace home (hero +
-// illustration + pages/databases/teamspaces) against the staging DB.
-const STAGING_ORG_ID = "9ee90cf8-5895-4694-8e3f-cacd63ee727b";
-
+// Workspace home: an editorial, Notion-style home (hero + illustration +
+// pages/databases/teamspaces), scoped to the signed-in user's org (or the
+// staging demo for the no-login QA Tester).
 export default async function WorkspaceHomePage() {
+  const { id: orgId } = await resolveWorkspaceOrg();
+
   const [pages, teamspaces, favorites, prefs] = await Promise.all([
-    getWorkspaceTree(STAGING_ORG_ID),
-    getTeamspaces(STAGING_ORG_ID),
-    getFavoritePages(STAGING_ORG_ID),
+    getWorkspaceTree(orgId),
+    getTeamspaces(orgId),
+    getFavoritePages(orgId),
     getMyWorkspacePreferences(),
   ]);
 
