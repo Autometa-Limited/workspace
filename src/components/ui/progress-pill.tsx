@@ -40,7 +40,7 @@ export function ProgressPill({
       </span>
       <div className="ml-auto h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-muted-foreground/15">
         <div
-          className="h-full bg-foreground transition-all duration-200"
+          className="h-full bg-foreground transition-[width] duration-500 ease-out"
           style={{ width: `${pct}%` }}
         />
       </div>
