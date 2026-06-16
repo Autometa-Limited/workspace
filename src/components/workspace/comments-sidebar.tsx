@@ -909,16 +909,19 @@ export function CommentsSidebar({
         // failed; using the same matcher findQuotedRange/rangeFromAnchor
         // use for rendering keeps the badge honest.
         let resolved = false;
-        if (c.quoted_text) {
-          resolved = findQuotedRange(c.quoted_text) !== null;
-        }
-        if (!resolved && c.block_id && c.start_offset != null) {
+        if (c.block_id && c.start_offset != null) {
           resolved =
-            rangeFromAnchor({
-              blockId: c.block_id,
-              startOffset: c.start_offset,
-              endOffset: c.end_offset ?? c.start_offset,
-            }) !== null;
+            rangeFromAnchor(
+              {
+                blockId: c.block_id,
+                startOffset: c.start_offset,
+                endOffset: c.end_offset ?? c.start_offset,
+              },
+              c.quoted_text,
+            ) !== null;
+        }
+        if (!resolved && c.quoted_text) {
+          resolved = findQuotedRange(c.quoted_text) !== null;
         }
         if (!resolved && c.quoted_text) orphans.add(c.id);
       }

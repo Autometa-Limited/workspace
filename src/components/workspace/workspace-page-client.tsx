@@ -2023,15 +2023,21 @@ export function WorkspacePageClient({
         e.code === "KeyJ"
       ) {
         e.preventDefault();
+        // Generous cap (~30k words) so large-block selections aren't
+        // clipped — a clipped quote would break highlight re-location.
+        const QUOTE_CAP = 200_000;
         const captured = computeAnchorFromSelection();
         if (captured) {
-          handleCommentRequest(captured.text.slice(0, 20000), captured.anchor);
+          handleCommentRequest(
+            captured.text.slice(0, QUOTE_CAP),
+            captured.anchor,
+          );
           return;
         }
         const sel = globalThis.window?.getSelection?.();
         const text = sel?.toString().trim();
         if (text && text.length > 2) {
-          handleCommentRequest(text.slice(0, 20000));
+          handleCommentRequest(text.slice(0, QUOTE_CAP));
         }
       }
     };

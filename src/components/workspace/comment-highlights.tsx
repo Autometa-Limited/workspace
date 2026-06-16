@@ -235,9 +235,17 @@ function applyPersistentHighlights() {
 
   for (let i = 0; i < _persistentTargets.length; i++) {
     const target = _persistentTargets[i];
-    let range = findQuotedRange(target.quotedText);
-    if (!range && target.anchor) {
-      range = rangeFromAnchor(target.anchor);
+    // Prefer the block-scoped anchor + re-locate: it searches only within
+    // the anchored block and disambiguates repeats by nearest-to-original
+    // offset, so it stays correct in large docs where findQuotedRange's
+    // document-wide first-match could land on the wrong occurrence. Fall
+    // back to the document-wide quoted_text matcher for legacy rows that
+    // have no anchor (NULL block_id/offsets).
+    let range = target.anchor
+      ? rangeFromAnchor(target.anchor, target.quotedText)
+      : null;
+    if (!range) {
+      range = findQuotedRange(target.quotedText);
     }
     if (!range) continue;
     const colorIdx = i % MAX_COLORS;

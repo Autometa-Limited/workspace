@@ -198,6 +198,119 @@ describe("rangeFromAnchor", () => {
   });
 });
 
+describe("rangeFromAnchor — re-locate via quoted_text (survives edits)", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("uses the stored offsets directly when the text hasn't moved", () => {
+    setupEditor(`<div data-id="b1">the quick brown fox</div>`);
+    // "quick" sits at offsets 4..9.
+    const range = rangeFromAnchor(
+      { blockId: "b1", startOffset: 4, endOffset: 9 },
+      "quick",
+    );
+    expect(range?.toString()).toBe("quick");
+  });
+
+  it("re-locates the quote when words are inserted BEFORE the anchored range", () => {
+    // Comment was created on "fox" at offsets 16..19 in "the quick brown
+    // fox". The user then typed "very " before the sentence, so the block
+    // now reads "very the quick brown fox" — "fox" is now at 21..24. With
+    // ABSOLUTE offsets alone the highlight would land on "x f" (16..19).
+    // Re-locating via quoted_text="fox" must put it back on "fox".
+    setupEditor(`<div data-id="b1">very the quick brown fox</div>`);
+    const range = rangeFromAnchor(
+      { blockId: "b1", startOffset: 16, endOffset: 19 },
+      "fox",
+    );
+    expect(range?.toString()).toBe("fox");
+  });
+
+  it("re-locates the quote when words are inserted BETWEEN/around it", () => {
+    // Original: "alpha beta gamma" — comment on "gamma" at 11..16.
+    // User inserts "really " before gamma: "alpha beta really gamma".
+    // "gamma" is now at 18..23. Re-locate must track it.
+    setupEditor(`<div data-id="b1">alpha beta really gamma</div>`);
+    const range = rangeFromAnchor(
+      { blockId: "b1", startOffset: 11, endOffset: 16 },
+      "gamma",
+    );
+    expect(range?.toString()).toBe("gamma");
+  });
+
+  it("picks the occurrence NEAREST the original offset when the quote repeats", () => {
+    // "xx foo bar foo bar foo" — three "foo"s at indexes 3, 11, 19.
+    // Comment was on the middle one. The stored offset (10) is closest to
+    // index 11, so re-location must pick the middle "foo", NOT the first
+    // at index 3 — proving the nearest-occurrence disambiguation works
+    // when the quote repeats inside the block.
+    setupEditor(`<div data-id="b1">xx foo bar foo bar foo</div>`);
+    const range = rangeFromAnchor(
+      { blockId: "b1", startOffset: 10, endOffset: 13 },
+      "foo",
+    );
+    expect(range?.toString()).toBe("foo");
+    // The matched "foo" should be the middle one (index 11), not index 3.
+    const block = document.querySelector("[data-id='b1']") as HTMLElement;
+    const text = block.firstChild as Text;
+    expect(range?.startContainer).toBe(text);
+    expect(range?.startOffset).toBe(11);
+  });
+
+  it("falls back to clamped offsets when the quote can't be found", () => {
+    // The quoted span itself was edited away ("gamma" → "GAMMA-EDITED"),
+    // so re-location fails. We must still return a clamped-offset range
+    // rather than null, so the highlight degrades instead of vanishing.
+    setupEditor(`<div data-id="b1">alpha beta delta</div>`);
+    const range = rangeFromAnchor(
+      { blockId: "b1", startOffset: 11, endOffset: 16 },
+      "gamma",
+    );
+    expect(range).not.toBeNull();
+    expect((range?.toString().length ?? 0)).toBeGreaterThanOrEqual(1);
+  });
+
+  it("still works for legacy rows with no quoted_text (offset-only)", () => {
+    setupEditor(`<div data-id="b1">hello world</div>`);
+    const range = rangeFromAnchor({
+      blockId: "b1",
+      startOffset: 6,
+      endOffset: 11,
+    });
+    expect(range?.toString()).toBe("world");
+  });
+
+  it("resolves correctly inside a ~10k-word block (scale + perf)", () => {
+    // Build a large single block: 10,000 words plus a unique marker phrase
+    // buried deep in the middle. The re-locate path must find the marker
+    // and the absolute offset must be re-located after a prepend shifts it.
+    const filler = Array.from({ length: 5000 }, (_, i) => `w${i}`).join(" ");
+    const marker = "UNIQUE_MARKER_PHRASE";
+    const tail = Array.from({ length: 5000 }, (_, i) => `t${i}`).join(" ");
+    const body = `${filler} ${marker} ${tail}`;
+    setupEditor(`<div data-id="b1">${body}</div>`);
+
+    const markerStart = body.indexOf(marker);
+    // Simulate the offset being stale by 50 chars (text inserted before it
+    // that we didn't account for) — re-locate should still find the marker.
+    const t0 = performance.now();
+    const range = rangeFromAnchor(
+      {
+        blockId: "b1",
+        startOffset: markerStart + 50,
+        endOffset: markerStart + 50 + marker.length,
+      },
+      marker,
+    );
+    const elapsed = performance.now() - t0;
+    expect(range?.toString()).toBe(marker);
+    // Sanity perf bound — a single linear pass over ~60k chars is sub-ms;
+    // give generous headroom for CI noise.
+    expect(elapsed).toBeLessThan(200);
+  });
+});
+
 describe("computeAnchorFromSelection — element-boundary normalisation", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
