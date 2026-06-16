@@ -3,6 +3,42 @@ import { UserContext, ToolResult, ToolDefinition } from "../types";
 import { isFlagEnabled, trackMigrationCall } from "@/lib/migration-flags";
 import { deleteLiveblocksRoomsForPage } from "@/lib/workspace/liveblocks-rooms";
 
+/**
+ * Normalise page/template block content into the structured array the editor
+ * re-seeds from. The `content` column is JSONB and MUST hold an array of
+ * BlockNote blocks. Some MCP clients send the array JSON-encoded as a *string*
+ * ("[{...}]") instead of a real array; stored verbatim, that string can't be
+ * parsed on re-seed and the page falls back to a single empty paragraph.
+ *
+ * Returns the array on success, or an `error` string for non-array,
+ * non-parseable input so the tool fails loudly instead of silently wiping a
+ * page. An empty string normalises to an empty document.
+ */
+export function normalizeBlockContent(
+  content: unknown,
+): { blocks: unknown[] } | { error: string } {
+  if (Array.isArray(content)) return { blocks: content };
+  if (typeof content === "string") {
+    const trimmed = content.trim();
+    if (trimmed === "") return { blocks: [] };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return {
+        error:
+          "content must be an array of blocks (or a JSON string of that array); received an unparseable string",
+      };
+    }
+    if (Array.isArray(parsed)) return { blocks: parsed };
+    return {
+      error:
+        "content must be an array of blocks; the provided JSON string parsed to a non-array",
+    };
+  }
+  return { error: "content must be an array of blocks" };
+}
+
 export const workspaceTools: ToolDefinition[] = [
   // Teamspaces
   {
@@ -41,7 +77,7 @@ export const workspaceTools: ToolDefinition[] = [
     name: "update_workspace_page",
     category: "Workspace",
     description:
-      "Update a page (id required, optional: title, icon, content as array of blocks)",
+      "Update a page (id required, optional: title, icon, content as an ARRAY of BlockNote blocks — a JSON string of that array is also accepted and parsed). Content must not be a plain string of text.",
   },
   {
     name: "archive_workspace_page",
@@ -572,7 +608,11 @@ export async function updateWorkspacePage(
   const updates: Record<string, unknown> = {};
   if (args.title !== undefined) updates.title = args.title;
   if (args.icon !== undefined) updates.icon = args.icon;
-  if (args.content !== undefined) updates.content = args.content;
+  if (args.content !== undefined) {
+    const normalized = normalizeBlockContent(args.content);
+    if ("error" in normalized) return { error: normalized.error };
+    updates.content = normalized.blocks;
+  }
 
   if (Object.keys(updates).length === 0) {
     return { error: "No fields to update" };
@@ -1605,6 +1645,13 @@ export async function createTemplate(
   if (!args.database_id) return { error: "Missing database_id" };
   if (!args.name) return { error: "Missing name" };
 
+  let templateContent: unknown[] = [];
+  if (args.content !== undefined) {
+    const normalized = normalizeBlockContent(args.content);
+    if ("error" in normalized) return { error: normalized.error };
+    templateContent = normalized.blocks;
+  }
+
   const { data, error } = await supabase
     .from("workspace_templates")
     .insert({
@@ -1612,7 +1659,7 @@ export async function createTemplate(
       database_id: args.database_id as string,
       name: args.name as string,
       icon: (args.icon as string) || null,
-      content: args.content || [],
+      content: templateContent,
       default_properties: args.default_properties || {},
       child_pages: args.child_pages || [],
       is_default: (args.is_default as boolean) || false,
@@ -1634,7 +1681,11 @@ export async function updateTemplate(
   const updates: Record<string, unknown> = {};
   if (args.name !== undefined) updates.name = args.name;
   if (args.icon !== undefined) updates.icon = args.icon;
-  if (args.content !== undefined) updates.content = args.content;
+  if (args.content !== undefined) {
+    const normalized = normalizeBlockContent(args.content);
+    if ("error" in normalized) return { error: normalized.error };
+    updates.content = normalized.blocks;
+  }
   if (args.default_properties !== undefined)
     updates.default_properties = args.default_properties;
   if (args.child_pages !== undefined) updates.child_pages = args.child_pages;
