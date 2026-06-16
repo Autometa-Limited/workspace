@@ -1,0 +1,1825 @@
+import { SupabaseClient } from "@supabase/supabase-js";
+import { UserContext, ToolResult, ToolDefinition } from "../types";
+import { isFlagEnabled, trackMigrationCall } from "@/lib/migration-flags";
+import { deleteLiveblocksRoomsForPage } from "@/lib/workspace/liveblocks-rooms";
+
+export const workspaceTools: ToolDefinition[] = [
+  // Teamspaces
+  {
+    name: "list_teamspaces",
+    category: "Workspace",
+    description:
+      "List all teamspaces in the org. Teamspaces are Notion-style top-level grouping containers for pages (e.g. 'AI Labs - Production', 'AI Labs - BD'). Pages reference a teamspace via workspace_pages.teamspace_id (nullable; null = org-level / outside any teamspace).",
+  },
+  {
+    name: "create_teamspace",
+    category: "Workspace",
+    description:
+      "Create a new top-level teamspace grouping (name required, optional: icon). Use to set up a new section in the sidebar — pages can then be created with this teamspace_id.",
+  },
+
+  // Pages
+  {
+    name: "list_workspace_pages",
+    category: "Workspace",
+    description:
+      "List workspace pages. Optional filters: teamspace_id (scope to a single teamspace), parent_id (children of a specific page), page_type ('page' or 'database'), include_archived (default false). To list all top-level pages in a teamspace, pass teamspace_id without parent_id.",
+  },
+  {
+    name: "get_workspace_page",
+    category: "Workspace",
+    description:
+      "Get a workspace page by ID, including content and child pages",
+  },
+  {
+    name: "create_workspace_page",
+    category: "Workspace",
+    description:
+      "Create a new page (title required, optional: parent_id, page_type 'page'|'database', teamspace_id). For a top-level page in a teamspace, pass teamspace_id and leave parent_id null. For a nested child page, pass parent_id (teamspace is inherited from parent).",
+  },
+  {
+    name: "update_workspace_page",
+    category: "Workspace",
+    description:
+      "Update a page (id required, optional: title, icon, content as array of blocks)",
+  },
+  {
+    name: "archive_workspace_page",
+    category: "Workspace",
+    description: "Archive a page (id required)",
+  },
+  {
+    name: "delete_workspace_page",
+    category: "Workspace",
+    description: "Permanently delete a page and all its children (id required)",
+  },
+  {
+    name: "move_workspace_page",
+    category: "Workspace",
+    description:
+      "Move a page to a different parent (id required, new_parent_id or null for top-level)",
+  },
+  {
+    name: "search_workspace",
+    category: "Workspace",
+    description:
+      "Full-text search across the entire workspace (query required, optional: limit default 20). " +
+      "Searches three sources in one call: (1) page/database titles via ILIKE, (2) database row titles via ILIKE, " +
+      "(3) page block content via full-text search (existing GIN index). " +
+      "Each result has result_type ('page' | 'row' | 'content'), page_id, page_title, page_icon, page_type, and snippet " +
+      "(for content matches: the matching block's plain text up to 150 chars; for row matches: the parent database name). " +
+      "Use to find a page ID before linking as a relation value, or to locate where a topic is discussed.",
+  },
+
+  // Comments
+  {
+    name: "list_page_comments",
+    category: "Workspace",
+    description:
+      "List comments on a workspace page and its child pages (page_id required). Returned rows are from block_comments — each carries block_id (nullable for page-level comments), and Notion-style anchor range start_offset/end_offset (nullable; character indices within the block's plain text). quoted_text is the snippet at comment time and is the fallback when offsets are null.",
+  },
+  {
+    name: "create_page_comment",
+    category: "Workspace",
+    description:
+      "Add a comment to a workspace page (page_id, content required, optional: quoted_text, parent_comment_id for replies, notion_user_id to auto-map author from Notion, author_id to override author). For inline comments BlockNote/Yjs handles anchor offsets through the editor; this MCP path creates a page-level (block_id=NULL, no offsets) comment.",
+  },
+  {
+    name: "resolve_page_comment",
+    category: "Workspace",
+    description:
+      "Resolve or re-open a comment (comment_id required, resolved boolean required)",
+  },
+  {
+    name: "delete_page_comment",
+    category: "Workspace",
+    description:
+      "Delete a comment (comment_id required, must be comment author)",
+  },
+  {
+    name: "get_page_comment_count",
+    category: "Workspace",
+    description: "Get comment count for a workspace page (page_id required)",
+  },
+  {
+    name: "update_page_comment",
+    category: "Workspace",
+    description:
+      "Update a comment's content (comment_id, content required, must be comment author)",
+  },
+
+  // Templates
+  {
+    name: "list_templates",
+    category: "Workspace",
+    description:
+      "List all page templates for a database (database_id required)",
+  },
+  {
+    name: "get_template",
+    category: "Workspace",
+    description:
+      "Get a template's content and default properties (template_id required)",
+  },
+  {
+    name: "create_template",
+    category: "Workspace",
+    description:
+      "Create a page template for a database (database_id, name required, optional: content as array of blocks, default_properties as JSON object, child_pages as array of {title, content})",
+  },
+  {
+    name: "update_template",
+    category: "Workspace",
+    description:
+      "Update a template (template_id required, optional: name, content, default_properties, child_pages)",
+  },
+  {
+    name: "delete_template",
+    category: "Workspace",
+    description: "Delete a template (template_id required)",
+  },
+  {
+    name: "create_page_from_template",
+    category: "Workspace",
+    description:
+      "Create a new database row using a template (template_id required, optional: title to override, property_overrides as JSON object)",
+  },
+
+  // Admin escape hatches
+  {
+    name: "reset_workspace_room",
+    category: "Workspace",
+    description:
+      "Admin-only: delete the Liveblocks Yjs rooms backing a workspace page so the next editor open re-seeds from the database content. Use when a page renders empty in the editor even though workspace_blocks / page.content has real text — usually because an earlier broken sync populated the room with empty paragraphs. Args: page_id (required). Org_owner only.",
+  },
+
+  // Database Properties
+  {
+    name: "list_database_properties",
+    category: "Workspace",
+    description:
+      "List all properties/columns of a database (database_id required)",
+  },
+  {
+    name: "create_database_property",
+    category: "Workspace",
+    description:
+      "Add a property/column to a database (database_id, name, type required). " +
+      "Types: text, number, select, status, multi_select, date, person, checkbox, email, phone, url, file, created_time, last_edited_time, created_by, last_edited_by, relation, rollup. " +
+      "Auto types (created_time, last_edited_time, created_by, last_edited_by) are read-only, resolved from row metadata. " +
+      "For select/status/multi_select pass options: {options:[{label,color}]}. " +
+      "For relation pass options: {related_database_id, related_database_title, is_bidirectional:true} — creates forward + reverse property automatically. " +
+      "For rollup pass options: {relation_property_id, target_property_id, aggregation} where aggregation is one of: show_original, count_all, count_values, count_unique, sum, average, min, max, median, range, percent_empty, percent_not_empty.",
+  },
+  {
+    name: "update_database_property",
+    category: "Workspace",
+    description:
+      "Update a database property (property_id required, optional: name, type, options)",
+  },
+  {
+    name: "delete_database_property",
+    category: "Workspace",
+    description: "Delete a database property/column (property_id required)",
+  },
+
+  // Database Rows & Values
+  {
+    name: "list_database_rows",
+    category: "Workspace",
+    description:
+      "List all rows in a database with their values (database_id required)",
+  },
+  {
+    name: "create_database_row",
+    category: "Workspace",
+    description:
+      "Create a new row in a database (database_id, title required, optional: values as [{property_id, value}])",
+  },
+  {
+    name: "update_row_value",
+    category: "Workspace",
+    description:
+      "Set a cell value in a database row (row_id, property_id, value required). " +
+      "Value format by type: text/email/phone/url → string, number → number, checkbox → boolean, " +
+      "select/status → string (option label), multi_select/person → string[], date → ISO date string, " +
+      "relation → string[] of linked page/row IDs (use get_related_database_rows to find IDs). " +
+      "Rollup, auto types (created_time etc.) are computed/read-only — setting them has no effect.",
+  },
+  {
+    name: "get_related_database_rows",
+    category: "Workspace",
+    description:
+      "List rows available to link in a relation property. Pass database_id (the related database configured on the relation property) to get its rows as [{id, title}]. " +
+      "Use the returned IDs as values when calling update_row_value on a relation property. " +
+      "To find the related database_id, call list_database_properties and read options.related_database_id from the relation property.",
+  },
+  {
+    name: "delete_database_row",
+    category: "Workspace",
+    description: "Delete a database row (row_id required)",
+  },
+
+  // Views
+  {
+    name: "list_database_views",
+    category: "Workspace",
+    description: "List all views of a database (database_id required)",
+  },
+  {
+    name: "create_database_view",
+    category: "Workspace",
+    description:
+      "Create a database view (database_id, name, type required. Types: table, board, calendar. Optional: config object)",
+  },
+  {
+    name: "update_database_view",
+    category: "Workspace",
+    description:
+      "Update a database view (view_id required, optional: name, type, config)",
+  },
+  {
+    name: "delete_database_view",
+    category: "Workspace",
+    description: "Delete a database view (view_id required)",
+  },
+];
+
+// ============================================================
+// Cross-org gates
+// ============================================================
+//
+// The MCP database tools take entity ids (database_id / row_id /
+// view_id) and look up the row. Without an explicit org check, an
+// API key for org A could pass an entity id from org B and the
+// tool would happily read / write it (verified 2026-05-17: list_
+// database_rows leaked 168 AI Labs rows to an Autometa API key).
+//
+// These helpers return false when the entity doesn't exist OR
+// doesn't belong to the caller's org — caller short-circuits with
+// a "Database not found" error (intentionally generic, doesn't
+// confirm existence cross-tenant).
+
+async function isDatabaseInOrg(
+  supabase: SupabaseClient,
+  databaseId: string,
+  orgId: string,
+): Promise<boolean> {
+  const { data } = await supabase
+    .from("workspace_pages")
+    .select("org_id")
+    .eq("id", databaseId)
+    .maybeSingle();
+  return !!data && (data as { org_id: string }).org_id === orgId;
+}
+
+async function isRowInOrg(
+  supabase: SupabaseClient,
+  rowId: string,
+  orgId: string,
+): Promise<boolean> {
+  // Row may live in either the new database_rows OR the legacy
+  // workspace_pages (page_type='database_row'). Check both so this
+  // gate works across the partial-migration state.
+  const { data: newRow } = await supabase
+    .from("database_rows")
+    .select("org_id")
+    .eq("id", rowId)
+    .maybeSingle();
+  if (newRow) return (newRow as { org_id: string }).org_id === orgId;
+
+  const { data: legacyRow } = await supabase
+    .from("workspace_pages")
+    .select("org_id, page_type")
+    .eq("id", rowId)
+    .maybeSingle();
+  return (
+    !!legacyRow &&
+    (legacyRow as { org_id: string; page_type: string }).page_type ===
+      "database_row" &&
+    (legacyRow as { org_id: string }).org_id === orgId
+  );
+}
+
+async function isViewInOrg(
+  supabase: SupabaseClient,
+  viewId: string,
+  orgId: string,
+): Promise<boolean> {
+  // Views FK to workspace_databases (database_id). Two-step lookup
+  // keeps the typing simple and avoids PostgREST join inference
+  // quirks — extra round trip is fine for an auth check.
+  const { data: view } = await supabase
+    .from("database_views")
+    .select("database_id")
+    .eq("id", viewId)
+    .maybeSingle();
+  if (!view) return false;
+  const { data: wsdb } = await supabase
+    .from("workspace_databases")
+    .select("org_id")
+    .eq("id", (view as { database_id: string }).database_id)
+    .maybeSingle();
+  return !!wsdb && (wsdb as { org_id: string }).org_id === orgId;
+}
+
+async function isPropertyInOrg(
+  supabase: SupabaseClient,
+  propertyId: string,
+  orgId: string,
+): Promise<boolean> {
+  // Properties also FK to workspace_databases — same shape as views.
+  const { data: prop } = await supabase
+    .from("database_properties")
+    .select("database_id")
+    .eq("id", propertyId)
+    .maybeSingle();
+  if (!prop) return false;
+  const { data: wsdb } = await supabase
+    .from("workspace_databases")
+    .select("org_id")
+    .eq("id", (prop as { database_id: string }).database_id)
+    .maybeSingle();
+  return !!wsdb && (wsdb as { org_id: string }).org_id === orgId;
+}
+
+const ORG_GATE_ERROR = "Database not found or not accessible";
+const AUTHOR_GATE_ERROR =
+  "Only the page's author or an org owner can delete this page";
+
+// Authorship gate (MCP twin of canMutatePageByAuthor in actions/workspace.ts).
+// Members cannot archive/delete a page whose author is an org_owner.
+// Owners always pass. Legacy rows with NULL created_by are allowed.
+async function canMutatePageByAuthor(
+  supabase: SupabaseClient,
+  pageId: string,
+  ctx: UserContext,
+): Promise<boolean> {
+  if (ctx.role === "org_owner") return true;
+  const { data: page } = await supabase
+    .from("workspace_pages")
+    .select("created_by")
+    .eq("id", pageId)
+    .maybeSingle();
+  const authorId =
+    ((page as { created_by: string | null } | null)?.created_by as
+      | string
+      | null
+      | undefined) ?? null;
+  if (!authorId) return true;
+  const { data: author } = await supabase
+    .from("people")
+    .select("role")
+    .eq("id", authorId)
+    .maybeSingle();
+  return (author as { role: string } | null)?.role !== "org_owner";
+}
+
+// ============================================================
+// Teamspaces
+// ============================================================
+
+export async function listTeamspaces(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  const { data, error } = await supabase
+    .from("workspace_teamspaces")
+    .select("*")
+    .eq("org_id", ctx.orgId)
+    .order("position");
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function createTeamspace(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.name) return { error: "Missing name" };
+
+  // Get max position
+  const { data: existing } = await supabase
+    .from("workspace_teamspaces")
+    .select("position")
+    .eq("org_id", ctx.orgId)
+    .order("position", { ascending: false })
+    .limit(1);
+  const position = (existing?.[0]?.position ?? -1) + 1;
+
+  const { data, error } = await supabase
+    .from("workspace_teamspaces")
+    .insert({
+      org_id: ctx.orgId,
+      name: args.name as string,
+      icon: (args.icon as string) || null,
+      position,
+    })
+    .select()
+    .single();
+  if (error) return { error: error.message };
+  return { data };
+}
+
+// ============================================================
+// Pages
+// ============================================================
+
+export async function listWorkspacePages(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  let query = supabase
+    .from("workspace_pages")
+    .select(
+      "id, title, page_type, parent_id, teamspace_id, icon, is_archived, position, created_at, updated_at",
+    )
+    .eq("org_id", ctx.orgId);
+
+  if (!args.include_archived) {
+    query = query.eq("is_archived", false);
+  }
+  if (args.teamspace_id) {
+    query = query.eq("teamspace_id", args.teamspace_id as string);
+  }
+  if (args.parent_id) {
+    query = query.eq("parent_id", args.parent_id as string);
+  } else if (args.parent_id === null) {
+    query = query.is("parent_id", null);
+  }
+  if (args.page_type) {
+    query = query.eq("page_type", args.page_type as string);
+  }
+
+  const { data, error } = await query.order("position");
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function getWorkspacePage(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.id) return { error: "Missing id" };
+
+  const { data: page, error } = await supabase
+    .from("workspace_pages")
+    .select("*")
+    .eq("id", args.id as string)
+    .eq("org_id", ctx.orgId)
+    .single();
+  if (error) return { error: error.message };
+
+  // Get children
+  const { data: children } = await supabase
+    .from("workspace_pages")
+    .select("id, title, page_type, icon")
+    .eq("parent_id", args.id as string)
+    .eq("is_archived", false)
+    .order("position");
+
+  return { data: { ...page, children: children || [] } };
+}
+
+export async function createWorkspacePage(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.title) return { error: "Missing title" };
+
+  const pageType = (args.page_type as string) || "page";
+  const parentId = (args.parent_id as string) || null;
+  const teamspaceId = (args.teamspace_id as string) || null;
+
+  // Get max position
+  const posQuery = supabase
+    .from("workspace_pages")
+    .select("position")
+    .eq("org_id", ctx.orgId)
+    .order("position", { ascending: false })
+    .limit(1);
+  if (parentId) {
+    posQuery.eq("parent_id", parentId);
+  } else {
+    posQuery.is("parent_id", null);
+  }
+  const { data: posData } = await posQuery;
+  const position = (posData?.[0]?.position ?? -1) + 1;
+
+  const { data, error } = await supabase
+    .from("workspace_pages")
+    .insert({
+      org_id: ctx.orgId,
+      title: args.title as string,
+      page_type: pageType,
+      parent_id: parentId,
+      teamspace_id: teamspaceId,
+      position,
+      content: [],
+    })
+    .select()
+    .single();
+  if (error) return { error: error.message };
+
+  // If database, create default Title property and Table view.
+  // Both inserts need workspace_database_id (NOT NULL) — pull it from the
+  // mirror row that trg_workspace_pages_mirror_insert just created from
+  // page_type='database'. Without this resolution the inserts errored
+  // silently (the previous code didn't capture .error) and the database
+  // came up with zero properties / zero views, rendering as a blank
+  // titled page in the UI.
+  if (pageType === "database" && data) {
+    const { data: wsdb } = await supabase
+      .from("workspace_databases")
+      .select("id")
+      .eq("page_id", data.id)
+      .maybeSingle();
+    if (wsdb) {
+      await supabase.from("database_properties").insert({
+        database_id: data.id,
+        workspace_database_id: wsdb.id,
+        name: "Title",
+        type: "title",
+        options: {},
+        position: 0,
+      });
+      await supabase.from("database_views").insert({
+        database_id: data.id,
+        workspace_database_id: wsdb.id,
+        name: "Table",
+        type: "table",
+        config: {},
+        position: 0,
+      });
+    }
+  }
+
+  return { data };
+}
+
+export async function updateWorkspacePage(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.id) return { error: "Missing id" };
+
+  const updates: Record<string, unknown> = {};
+  if (args.title !== undefined) updates.title = args.title;
+  if (args.icon !== undefined) updates.icon = args.icon;
+  if (args.content !== undefined) updates.content = args.content;
+
+  if (Object.keys(updates).length === 0) {
+    return { error: "No fields to update" };
+  }
+
+  const { data, error } = await supabase
+    .from("workspace_pages")
+    .update(updates)
+    .eq("id", args.id as string)
+    .eq("org_id", ctx.orgId)
+    .select()
+    .single();
+  if (error) return { error: error.message };
+
+  // Content writes: invalidate the Liveblocks room so the editor
+  // re-seeds from page.content on next open. Safe-by-default —
+  // skipped if anyone is currently editing the page. See
+  // src/lib/workspace/liveblocks-rooms.ts.
+  let roomReset: { deleted: string[]; skipped_active: string[] } | undefined;
+  if (args.content !== undefined) {
+    roomReset = await deleteLiveblocksRoomsForPage(args.id as string);
+  }
+  return { data: { ...data, ...(roomReset ? { room_reset: roomReset } : {}) } };
+}
+
+export async function archiveWorkspacePage(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.id) return { error: "Missing id" };
+
+  if (!(await canMutatePageByAuthor(supabase, args.id as string, ctx))) {
+    return { error: AUTHOR_GATE_ERROR };
+  }
+
+  const { error } = await supabase
+    .from("workspace_pages")
+    .update({ is_archived: true })
+    .eq("id", args.id as string)
+    .eq("org_id", ctx.orgId);
+  if (error) return { error: error.message };
+  return { data: { archived: true } };
+}
+
+export async function deleteWorkspacePage(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.id) return { error: "Missing id" };
+
+  if (!(await canMutatePageByAuthor(supabase, args.id as string, ctx))) {
+    return { error: AUTHOR_GATE_ERROR };
+  }
+
+  // Delete cascade: children, properties, values, views
+  const { error } = await supabase
+    .from("workspace_pages")
+    .delete()
+    .eq("id", args.id as string)
+    .eq("org_id", ctx.orgId);
+  if (error) return { error: error.message };
+  return { data: { deleted: true } };
+}
+
+// Admin escape hatch — delete the Liveblocks Yjs rooms backing a page
+// so the next editor open re-seeds from server-side initialContent.
+// Used when a room is stuck holding empty paragraphs (the 2026-05-07
+// dual-write defect was the original prompt). Org_owner only; we
+// double-check the page belongs to the caller's org so role alone
+// isn't the sole gate.
+export async function resetWorkspaceRoom(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.page_id) return { error: "Missing page_id" };
+  if (ctx.role !== "org_owner") {
+    return { error: "Only the org owner can reset a Liveblocks room" };
+  }
+
+  const pageId = args.page_id as string;
+  const { data: page } = await supabase
+    .from("workspace_pages")
+    .select("id, org_id")
+    .eq("id", pageId)
+    .single();
+  if (!page || page.org_id !== ctx.orgId) {
+    return { error: "Page not found in your org" };
+  }
+
+  const secret = process.env.LIVEBLOCKS_SECRET_KEY;
+  if (!secret) {
+    return { error: "LIVEBLOCKS_SECRET_KEY env var missing on the server" };
+  }
+
+  const { Liveblocks } = await import("@liveblocks/node");
+  const liveblocks = new Liveblocks({ secret });
+
+  const roomIds = [`workspace-${pageId}`, `workspace-${pageId}-after`];
+  const deleted: string[] = [];
+  for (const roomId of roomIds) {
+    try {
+      await liveblocks.deleteRoom(roomId);
+      deleted.push(roomId);
+    } catch (err) {
+      // 404 is fine — the `-after` room only exists on pages that
+      // host an inline DB. Surface other errors but don't bail.
+      const message = err instanceof Error ? err.message : "unknown";
+      if (!/not.found|404/i.test(message)) {
+        console.error(
+          `[reset_workspace_room] failed deleting ${roomId}:`,
+          message,
+        );
+      }
+    }
+  }
+
+  if (deleted.length === 0) {
+    return {
+      error:
+        "No rooms deleted — they may not exist (room is already fresh) or Liveblocks errored. Check server logs.",
+    };
+  }
+  return {
+    data: {
+      reset: true,
+      page_id: pageId,
+      rooms_deleted: deleted,
+      next: "Reload the page in any open browser tab; the editor will re-seed from server-side content.",
+    },
+  };
+}
+
+export async function moveWorkspacePage(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.id) return { error: "Missing id" };
+
+  const newParentId =
+    args.new_parent_id === null || args.new_parent_id === undefined
+      ? null
+      : (args.new_parent_id as string);
+
+  const { error } = await supabase
+    .from("workspace_pages")
+    .update({ parent_id: newParentId })
+    .eq("id", args.id as string)
+    .eq("org_id", ctx.orgId);
+  if (error) return { error: error.message };
+  return { data: { moved: true } };
+}
+
+export async function searchWorkspace(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.query) return { error: "Missing query" };
+
+  const limit = typeof args.limit === "number" ? args.limit : 20;
+  const query = args.query as string;
+
+  const useNewSearch = await isFlagEnabled("WORKSPACE_READ_SEARCH");
+  return trackMigrationCall(
+    "WORKSPACE_READ_SEARCH",
+    useNewSearch,
+    "searchWorkspace",
+    () => searchWorkspaceImpl(query, limit, ctx, supabase, useNewSearch),
+    { orgId: ctx.orgId },
+  );
+}
+
+async function searchWorkspaceImpl(
+  query: string,
+  limit: number,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+  useNewSearch: boolean,
+): Promise<ToolResult> {
+  // Escape ILIKE wildcards to treat user input as a literal string
+  const escaped = query.replace(/[%_\\]/g, "\\$&");
+
+  if (useNewSearch) {
+    // Use the unified search_workspace RPC (page titles + row titles + block FTS)
+    const { data: rpcData, error: rpcError } = await supabase.rpc(
+      "search_workspace",
+      { p_org_id: ctx.orgId, p_query: escaped, p_limit: limit },
+    );
+
+    if (!rpcError) {
+      return { data: rpcData ?? [] };
+    }
+
+    // RPC not deployed yet — fall back to dual ILIKE queries
+    console.error("[search_workspace] RPC fallback:", rpcError.message);
+
+    const [pagesResult, rowsResult] = await Promise.all([
+      supabase
+        .from("workspace_pages")
+        .select("id, title, page_type, parent_id, teamspace_id, icon")
+        .eq("org_id", ctx.orgId)
+        .eq("is_archived", false)
+        .neq("page_type", "database_row")
+        .ilike("title", `%${escaped}%`)
+        .limit(limit),
+      supabase
+        .from("database_rows")
+        .select("id, title, icon, database_id, workspace_databases!inner(page_id)")
+        .eq("org_id", ctx.orgId)
+        .eq("is_archived", false)
+        .ilike("title", `%${escaped}%`)
+        .limit(limit),
+    ]);
+
+    if (!pagesResult.error && !rowsResult.error) {
+      const rows = (rowsResult.data ?? []).map((r) => {
+        const wd = r.workspace_databases as unknown as { page_id: string } | null;
+        return {
+          result_type: "row",
+          page_id: r.id as string,
+          page_title: r.title as string,
+          page_type: "database_row",
+          page_icon: r.icon as string | null,
+          snippet: wd?.page_id ?? null,
+        };
+      });
+      const pages = (pagesResult.data ?? []).map((p) => ({
+        result_type: "page",
+        page_id: p.id,
+        page_title: p.title,
+        page_type: p.page_type,
+        page_icon: p.icon,
+        snippet: "",
+      }));
+      return { data: [...pages, ...rows].slice(0, limit) };
+    }
+  }
+
+  // Legacy path (flag off)
+  const { data, error } = await supabase
+    .from("workspace_pages")
+    .select("id, title, page_type, parent_id, teamspace_id, icon")
+    .eq("org_id", ctx.orgId)
+    .eq("is_archived", false)
+    .ilike("title", `%${escaped}%`)
+    .limit(limit);
+  if (error) return { error: error.message };
+  return { data };
+}
+
+// ============================================================
+// Database Properties
+// ============================================================
+
+export async function listDatabaseProperties(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.database_id) return { error: "Missing database_id" };
+  if (!(await isDatabaseInOrg(supabase, args.database_id as string, ctx.orgId))) {
+    return { error: ORG_GATE_ERROR };
+  }
+
+  const { data, error } = await supabase
+    .from("database_properties")
+    .select("*")
+    .eq("database_id", args.database_id as string)
+    .order("position");
+  if (error) return { error: error.message };
+  return { data };
+}
+
+// Allowed property types — must match the SQL CHECK constraint added
+// in migration 00079_property_types_expansion. Kept here so MCP can
+// reject invalid types early with a useful error instead of letting
+// Postgres surface a generic constraint violation.
+const VALID_PROPERTY_TYPES = new Set([
+  "title",
+  "text",
+  "number",
+  "select",
+  "status",
+  "multi_select",
+  "date",
+  "person",
+  "url",
+  "file",
+  "files",
+  "relation",
+  "rollup",
+  "checkbox",
+  "email",
+  "phone",
+  "formula",
+  "created_time",
+  "last_edited_time",
+  "created_by",
+  "last_edited_by",
+]);
+
+// Per-type required keys inside `options`. Returns the first missing
+// key as a user-facing error, or null if everything's present.
+//
+// Without this validation MCP can create a `rollup` with no
+// aggregation or a `relation` with no target — both render as null
+// everywhere with no UI affordance to repair them. Catch at the door.
+function validatePropertyOptions(
+  type: string,
+  options: Record<string, unknown> | undefined,
+): string | null {
+  const opts = options ?? {};
+  switch (type) {
+    case "rollup": {
+      const required = [
+        "relation_property_id",
+        "target_property_id",
+        "aggregation",
+      ];
+      for (const key of required) {
+        if (!opts[key]) {
+          return `rollup property requires options.${key} (missing). See src/lib/utils/rollup.ts for valid aggregation values.`;
+        }
+      }
+      return null;
+    }
+    case "relation": {
+      if (!opts.related_database_id) {
+        return "relation property requires options.related_database_id (workspace_pages.id of the target database)";
+      }
+      return null;
+    }
+    case "formula": {
+      if (!opts.expression) {
+        return "formula property requires options.expression (formula evaluator deferred — expression stored as text for now)";
+      }
+      return null;
+    }
+    // select / status / multi_select tolerate empty options at create
+    // time — users typically add options as they fill in the first
+    // few rows. file / email / phone / url / number / date / text /
+    // checkbox / person take no options. Auto types
+    // (created_time / last_edited_*) ignore options entirely.
+    default:
+      return null;
+  }
+}
+
+export async function createDatabaseProperty(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.database_id || !args.name || !args.type) {
+    return { error: "Missing database_id, name, or type" };
+  }
+  if (!(await isDatabaseInOrg(supabase, args.database_id as string, ctx.orgId))) {
+    return { error: ORG_GATE_ERROR };
+  }
+
+  const type = args.type as string;
+  if (!VALID_PROPERTY_TYPES.has(type)) {
+    return {
+      error: `Invalid property type '${type}'. Allowed: ${Array.from(VALID_PROPERTY_TYPES).join(", ")}`,
+    };
+  }
+
+  const optionsErr = validatePropertyOptions(
+    type,
+    args.options as Record<string, unknown> | undefined,
+  );
+  if (optionsErr) return { error: optionsErr };
+
+  // database_properties.workspace_database_id is NOT NULL post-Notion
+  // migration. Resolve it from the mirror, otherwise the insert dies
+  // with a constraint violation that surfaces as a confusing error to
+  // the MCP caller.
+  const { data: wsdb } = await supabase
+    .from("workspace_databases")
+    .select("id")
+    .eq("page_id", args.database_id as string)
+    .maybeSingle();
+  if (!wsdb) {
+    return {
+      error: "workspace_databases mirror not found — is database_id correct?",
+    };
+  }
+
+  // Get max position
+  const { data: existing } = await supabase
+    .from("database_properties")
+    .select("position")
+    .eq("database_id", args.database_id as string)
+    .order("position", { ascending: false })
+    .limit(1);
+  const position = (existing?.[0]?.position ?? -1) + 1;
+
+  const { data, error } = await supabase
+    .from("database_properties")
+    .insert({
+      database_id: args.database_id as string,
+      workspace_database_id: wsdb.id,
+      name: args.name as string,
+      type: args.type as string,
+      options: (args.options as Record<string, unknown>) || null,
+      position,
+    })
+    .select()
+    .single();
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function updateDatabaseProperty(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.property_id) return { error: "Missing property_id" };
+  if (!(await isPropertyInOrg(supabase, args.property_id as string, ctx.orgId))) {
+    return { error: ORG_GATE_ERROR };
+  }
+
+  const updates: Record<string, unknown> = {};
+  if (args.name !== undefined) updates.name = args.name;
+  if (args.type !== undefined) updates.type = args.type;
+  if (args.options !== undefined) updates.options = args.options;
+
+  // If type is changing, validate it. If options is changing, validate
+  // against the (new or existing) type. Loading the current row only
+  // when needed keeps the no-op path one round trip.
+  if (args.type !== undefined || args.options !== undefined) {
+    let effectiveType = args.type as string | undefined;
+    let effectiveOptions = args.options as
+      | Record<string, unknown>
+      | undefined;
+
+    if (effectiveType !== undefined && !VALID_PROPERTY_TYPES.has(effectiveType)) {
+      return {
+        error: `Invalid property type '${effectiveType}'. Allowed: ${Array.from(VALID_PROPERTY_TYPES).join(", ")}`,
+      };
+    }
+
+    if (effectiveType === undefined || effectiveOptions === undefined) {
+      const { data: current } = await supabase
+        .from("database_properties")
+        .select("type, options")
+        .eq("id", args.property_id as string)
+        .maybeSingle();
+      if (!current) return { error: "Property not found" };
+      if (effectiveType === undefined) effectiveType = current.type as string;
+      if (effectiveOptions === undefined)
+        effectiveOptions = (current.options as Record<string, unknown>) ?? {};
+    }
+
+    const optionsErr = validatePropertyOptions(
+      effectiveType as string,
+      effectiveOptions,
+    );
+    if (optionsErr) return { error: optionsErr };
+  }
+
+  const { data, error } = await supabase
+    .from("database_properties")
+    .update(updates)
+    .eq("id", args.property_id as string)
+    .select()
+    .single();
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function deleteDatabaseProperty(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.property_id) return { error: "Missing property_id" };
+  if (!(await isPropertyInOrg(supabase, args.property_id as string, ctx.orgId))) {
+    return { error: ORG_GATE_ERROR };
+  }
+
+  // Delete values first
+  await supabase
+    .from("database_values")
+    .delete()
+    .eq("property_id", args.property_id as string);
+
+  const { error } = await supabase
+    .from("database_properties")
+    .delete()
+    .eq("id", args.property_id as string);
+  if (error) return { error: error.message };
+  return { data: { deleted: true } };
+}
+
+// ============================================================
+// Database Rows & Values
+// ============================================================
+
+export async function listDatabaseRows(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.database_id) return { error: "Missing database_id" };
+
+  // Resolve the workspace_databases mirror — database_rows.database_id
+  // points at workspace_databases.id, not the legacy workspace_pages.id
+  // the caller passes in. Select org_id too so we can gate cross-tenant
+  // access in the same round trip.
+  const { data: wsdb } = await supabase
+    .from("workspace_databases")
+    .select("id, org_id")
+    .eq("page_id", args.database_id as string)
+    .maybeSingle();
+  if (!wsdb || (wsdb as { org_id: string }).org_id !== ctx.orgId) {
+    // Return empty rather than 403 to avoid confirming/denying the
+    // existence of a database in another org.
+    return { data: [] };
+  }
+
+  // One round-trip — properties is a JSONB blob keyed by property_id, so
+  // there's no separate values join. Replaces the legacy two-query pattern
+  // that hit the now-frozen database_row_values table.
+  const { data: rows, error } = await supabase
+    .from("database_rows")
+    .select("id, title, icon, position, properties, created_at, updated_at")
+    .eq("database_id", wsdb.id)
+    .eq("is_archived", false)
+    .order("position");
+  if (error) return { error: error.message };
+
+  const result = (rows || []).map((row) => ({
+    id: row.id,
+    title: row.title,
+    icon: row.icon,
+    position: row.position,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    values: (row.properties as Record<string, unknown>) ?? {},
+  }));
+
+  return { data: result };
+}
+
+export async function createDatabaseRow(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.database_id || !args.title) {
+    return { error: "Missing database_id or title" };
+  }
+
+  // Get teamspace_id from parent. Org-gate on the parent's org so a
+  // caller from org A can't insert rows into org B's database (the
+  // previous code wrote parent?.org_id || ctx.orgId, trusting the
+  // parent over the caller — verified leak 2026-05-17).
+  const { data: parent } = await supabase
+    .from("workspace_pages")
+    .select("teamspace_id, org_id")
+    .eq("id", args.database_id as string)
+    .single();
+  if (!parent || (parent as { org_id: string }).org_id !== ctx.orgId) {
+    return { error: ORG_GATE_ERROR };
+  }
+
+  // Get max position
+  const { data: posData } = await supabase
+    .from("workspace_pages")
+    .select("position")
+    .eq("parent_id", args.database_id as string)
+    .order("position", { ascending: false })
+    .limit(1);
+  const position = (posData?.[0]?.position ?? -1) + 1;
+
+  // page_type MUST be 'database_row' so trg_workspace_pages_mirror_insert
+  // creates the matching database_rows entry. Inserting as 'page' (the
+  // previous bug) skipped the trigger branch entirely — the row was
+  // invisible to listDatabaseRows because the canonical read path goes
+  // through the mirror, not workspace_pages directly.
+  const { data: row, error } = await supabase
+    .from("workspace_pages")
+    .insert({
+      org_id: parent?.org_id || ctx.orgId,
+      title: args.title as string,
+      page_type: "database_row",
+      parent_id: args.database_id as string,
+      teamspace_id: parent?.teamspace_id || null,
+      position,
+      content: [],
+    })
+    .select()
+    .single();
+  if (error) return { error: error.message };
+
+  // Initial values land in database_rows.properties (the JSONB blob the
+  // mirror reads from). Previous code wrote to a non-existent
+  // `database_values` table — call returned an error which was swallowed,
+  // so values never persisted. Use the patch_database_row_property RPC
+  // (00103) so concurrent patches don't clobber each other.
+  const initialValues = args.values as
+    | { property_id: string; value: unknown }[]
+    | undefined;
+  if (initialValues && Array.isArray(initialValues) && row) {
+    for (const v of initialValues) {
+      await supabase.rpc("patch_database_row_property", {
+        p_row_id: row.id,
+        p_property_id: v.property_id,
+        p_value: v.value,
+      });
+    }
+  }
+
+  return { data: row };
+}
+
+export async function updateRowValue(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.row_id || !args.property_id || args.value === undefined) {
+    return { error: "Missing row_id, property_id, or value" };
+  }
+  if (!(await isRowInOrg(supabase, args.row_id as string, ctx.orgId))) {
+    return { error: ORG_GATE_ERROR };
+  }
+
+  // Atomic JSONB patch on database_rows.properties via the migration-00103
+  // RPC. Previous code targeted a non-existent `database_values` table —
+  // every call from MCP returned a "relation does not exist" error.
+  const { error } = await supabase.rpc("patch_database_row_property", {
+    p_row_id: args.row_id as string,
+    p_property_id: args.property_id as string,
+    p_value: args.value,
+  });
+  if (error) return { error: error.message };
+  return { data: { updated: true } };
+}
+
+export async function getRelatedDatabaseRows(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.database_id) return { error: "Missing database_id" };
+
+  const { data, error } = await supabase
+    .from("workspace_pages")
+    .select("id, title, icon")
+    .eq("parent_id", args.database_id as string)
+    .eq("page_type", "database_row")
+    .eq("is_archived", false)
+    .eq("org_id", ctx.orgId)
+    .order("title");
+
+  if (error) return { error: error.message };
+  return { data: (data || []).map((r) => ({ id: r.id, title: r.title || "Untitled", icon: r.icon })) };
+}
+
+export async function deleteDatabaseRow(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.row_id) return { error: "Missing row_id" };
+  if (!(await isRowInOrg(supabase, args.row_id as string, ctx.orgId))) {
+    return { error: ORG_GATE_ERROR };
+  }
+  if (!(await canMutatePageByAuthor(supabase, args.row_id as string, ctx))) {
+    return { error: AUTHOR_GATE_ERROR };
+  }
+
+  // Strip this row's id from any other row's relation arrays so rollups
+  // recompute correctly and no cell renders a dangling chip — same
+  // contract as deleteRow / deletePage in the server actions
+  // (cleanup_relation_refs_to_row, migration 00106). Non-fatal: if the
+  // RPC fails (e.g. migration not yet applied) the delete still lands.
+  const { error: cleanupError } = await supabase.rpc(
+    "cleanup_relation_refs_to_row",
+    { p_dead_row_id: args.row_id as string },
+  );
+  if (cleanupError) {
+    console.error("MCP deleteDatabaseRow: cleanup RPC failed", cleanupError);
+  }
+
+  // workspace_pages → database_rows has no direct ON DELETE CASCADE
+  // (the cascade chain only fires when the parent database is deleted,
+  // via workspace_databases.page_id → database_rows.database_id). For a
+  // single-row delete we have to clear the mirror ourselves, otherwise
+  // listDatabaseRows keeps surfacing the row long after the workspace_
+  // pages entry is gone. Deleting the mirror first means an aborted
+  // workspace_pages delete leaves consistent state.
+  const { error: mirrorError } = await supabase
+    .from("database_rows")
+    .delete()
+    .eq("id", args.row_id as string);
+  if (mirrorError) {
+    console.error("MCP deleteDatabaseRow: mirror delete failed", mirrorError);
+  }
+
+  const { error } = await supabase
+    .from("workspace_pages")
+    .delete()
+    .eq("id", args.row_id as string);
+  if (error) return { error: error.message };
+  return { data: { deleted: true } };
+}
+
+// ============================================================
+// Views
+// ============================================================
+
+export async function listDatabaseViews(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.database_id) return { error: "Missing database_id" };
+  if (!(await isDatabaseInOrg(supabase, args.database_id as string, ctx.orgId))) {
+    return { error: ORG_GATE_ERROR };
+  }
+
+  const { data, error } = await supabase
+    .from("database_views")
+    .select("*")
+    .eq("database_id", args.database_id as string)
+    .order("position");
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function createDatabaseView(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.database_id || !args.name || !args.type) {
+    return { error: "Missing database_id, name, or type" };
+  }
+  if (!(await isDatabaseInOrg(supabase, args.database_id as string, ctx.orgId))) {
+    return { error: ORG_GATE_ERROR };
+  }
+
+  // database_views.workspace_database_id is NOT NULL post-Notion migration.
+  // Resolve it from the mirror row (same pattern as create_database_property /
+  // the default view in create_workspace_page); without it the insert dies with
+  // a constraint violation that surfaced as a confusing error to the MCP caller.
+  const { data: wsdb } = await supabase
+    .from("workspace_databases")
+    .select("id")
+    .eq("page_id", args.database_id as string)
+    .maybeSingle();
+  if (!wsdb) {
+    return {
+      error: "workspace_databases mirror not found — is database_id correct?",
+    };
+  }
+
+  const { data: existing } = await supabase
+    .from("database_views")
+    .select("position")
+    .eq("database_id", args.database_id as string)
+    .order("position", { ascending: false })
+    .limit(1);
+  const position = (existing?.[0]?.position ?? -1) + 1;
+
+  const { data, error } = await supabase
+    .from("database_views")
+    .insert({
+      database_id: args.database_id as string,
+      workspace_database_id: wsdb.id,
+      name: args.name as string,
+      type: args.type as string,
+      config: (args.config as Record<string, unknown>) || {},
+      position,
+    })
+    .select()
+    .single();
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function updateDatabaseView(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.view_id) return { error: "Missing view_id" };
+  if (!(await isViewInOrg(supabase, args.view_id as string, ctx.orgId))) {
+    return { error: ORG_GATE_ERROR };
+  }
+
+  const updates: Record<string, unknown> = {};
+  if (args.name !== undefined) updates.name = args.name;
+  if (args.type !== undefined) updates.type = args.type;
+  if (args.config !== undefined) updates.config = args.config;
+
+  const { data, error } = await supabase
+    .from("database_views")
+    .update(updates)
+    .eq("id", args.view_id as string)
+    .select()
+    .single();
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function deleteDatabaseView(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.view_id) return { error: "Missing view_id" };
+  if (!(await isViewInOrg(supabase, args.view_id as string, ctx.orgId))) {
+    return { error: ORG_GATE_ERROR };
+  }
+
+  const { error } = await supabase
+    .from("database_views")
+    .delete()
+    .eq("id", args.view_id as string);
+  if (error) return { error: error.message };
+  return { data: { deleted: true } };
+}
+
+// ============================================================
+// Comment tools
+// ============================================================
+
+export async function listPageComments(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.page_id) return { error: "Missing page_id" };
+  const pageId = args.page_id as string;
+
+  // Read from block_comments — Phase 4d canonical source. Includes the
+  // Notion-parity anchor (block_id, start_offset, end_offset) so AI
+  // clients can recover the highlighted character range, not just the
+  // legacy quoted_text snapshot.
+  const { data, error } = await supabase
+    .from("block_comments")
+    .select("*, author:people!block_comments_author_id_fkey(id, name)")
+    .eq("page_id", pageId)
+    .order("created_at", { ascending: true });
+
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function createPageComment(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.page_id) return { error: "Missing page_id" };
+  if (!args.content) return { error: "Missing content" };
+
+  // Allow author_id override for imports (e.g. Notion comment import)
+  // Falls back to current user if not provided or not found
+  let authorId = ctx.personId;
+  if (args.notion_user_id) {
+    const { data: person } = await supabase
+      .from("people")
+      .select("id")
+      .eq("notion_user_id", args.notion_user_id as string)
+      .eq("org_id", ctx.orgId)
+      .single();
+    if (person) authorId = person.id;
+  } else if (args.author_id) {
+    authorId = args.author_id as string;
+  }
+
+  const { data, error } = await supabase
+    .from("block_comments")
+    .insert({
+      org_id: ctx.orgId,
+      page_id: args.page_id as string,
+      block_id: null,
+      author_id: authorId,
+      content: [{ type: "text", text: args.content as string }],
+      parent_comment_id: (args.parent_comment_id as string) || null,
+      quoted_text: (args.quoted_text as string) || null,
+      resolved: false,
+    })
+    .select("*, author:people!block_comments_author_id_fkey(id, name)")
+    .single();
+
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function resolvePageComment(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.comment_id) return { error: "Missing comment_id" };
+  if (args.resolved === undefined) return { error: "Missing resolved" };
+
+  const resolved = args.resolved as boolean;
+  const patch: Record<string, unknown> = { resolved };
+  if (resolved) {
+    patch.resolved_by = ctx.personId;
+    patch.resolved_at = new Date().toISOString();
+  } else {
+    patch.resolved_by = null;
+    patch.resolved_at = null;
+  }
+
+  const { data, error } = await supabase
+    .from("block_comments")
+    .update(patch)
+    .eq("id", args.comment_id as string)
+    .select()
+    .single();
+
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function deletePageComment(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.comment_id) return { error: "Missing comment_id" };
+
+  const { error } = await supabase
+    .from("block_comments")
+    .delete()
+    .eq("id", args.comment_id as string)
+    .eq("author_id", ctx.personId);
+
+  if (error) return { error: error.message };
+  return { data: { deleted: true } };
+}
+
+export async function getPageCommentCount(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.page_id) return { error: "Missing page_id" };
+
+  const { count, error } = await supabase
+    .from("block_comments")
+    .select("id", { count: "exact", head: true })
+    .eq("page_id", args.page_id as string);
+
+  if (error) return { error: error.message };
+  return { data: { count: count || 0 } };
+}
+
+export async function updatePageComment(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.comment_id) return { error: "Missing comment_id" };
+  if (!args.content) return { error: "Missing content" };
+
+  const { data, error } = await supabase
+    .from("block_comments")
+    .update({
+      content: [{ type: "text", text: args.content as string }],
+    })
+    .eq("id", args.comment_id as string)
+    .eq("author_id", ctx.personId)
+    .select("*, author:people!block_comments_author_id_fkey(id, name)")
+    .single();
+
+  if (error) return { error: error.message };
+  return { data };
+}
+
+// ============================================================
+// Template tools
+// ============================================================
+
+export async function listTemplates(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.database_id) return { error: "Missing database_id" };
+
+  const { data, error } = await supabase
+    .from("workspace_templates")
+    .select("*")
+    .eq("database_id", args.database_id as string)
+    .eq("org_id", ctx.orgId)
+    .order("created_at");
+
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function getTemplate(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.template_id) return { error: "Missing template_id" };
+
+  const { data, error } = await supabase
+    .from("workspace_templates")
+    .select("*")
+    .eq("id", args.template_id as string)
+    .eq("org_id", ctx.orgId)
+    .single();
+
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function createTemplate(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.database_id) return { error: "Missing database_id" };
+  if (!args.name) return { error: "Missing name" };
+
+  const { data, error } = await supabase
+    .from("workspace_templates")
+    .insert({
+      org_id: ctx.orgId,
+      database_id: args.database_id as string,
+      name: args.name as string,
+      icon: (args.icon as string) || null,
+      content: args.content || [],
+      default_properties: args.default_properties || {},
+      child_pages: args.child_pages || [],
+      is_default: (args.is_default as boolean) || false,
+    })
+    .select()
+    .single();
+
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function updateTemplate(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.template_id) return { error: "Missing template_id" };
+
+  const updates: Record<string, unknown> = {};
+  if (args.name !== undefined) updates.name = args.name;
+  if (args.icon !== undefined) updates.icon = args.icon;
+  if (args.content !== undefined) updates.content = args.content;
+  if (args.default_properties !== undefined)
+    updates.default_properties = args.default_properties;
+  if (args.child_pages !== undefined) updates.child_pages = args.child_pages;
+  if (args.is_default !== undefined) updates.is_default = args.is_default;
+
+  const { data, error } = await supabase
+    .from("workspace_templates")
+    .update(updates)
+    .eq("id", args.template_id as string)
+    .eq("org_id", ctx.orgId)
+    .select()
+    .single();
+
+  if (error) return { error: error.message };
+  return { data };
+}
+
+export async function deleteTemplate(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.template_id) return { error: "Missing template_id" };
+
+  const { error } = await supabase
+    .from("workspace_templates")
+    .delete()
+    .eq("id", args.template_id as string)
+    .eq("org_id", ctx.orgId);
+
+  if (error) return { error: error.message };
+  return { data: { deleted: true } };
+}
+
+export async function createPageFromTemplate(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  if (!args.template_id) return { error: "Missing template_id" };
+
+  // Fetch template
+  const { data: template, error: tErr } = await supabase
+    .from("workspace_templates")
+    .select("*")
+    .eq("id", args.template_id as string)
+    .eq("org_id", ctx.orgId)
+    .single();
+
+  if (tErr || !template)
+    return { error: tErr?.message || "Template not found" };
+
+  const title = (args.title as string) || template.name || "Untitled";
+  const defaultProps =
+    (template.default_properties as Record<string, unknown>) || {};
+  const overrides = (args.property_overrides as Record<string, unknown>) || {};
+
+  // Create the database row page
+  const templateContent = (template.content as unknown[]) || [];
+  const { data: page, error: pErr } = await supabase
+    .from("workspace_pages")
+    .insert({
+      org_id: ctx.orgId,
+      parent_id: template.database_id,
+      title,
+      page_type: "database_row",
+      icon: template.icon || null,
+      content: templateContent,
+      created_by: ctx.personId,
+    })
+    .select()
+    .single();
+
+  if (pErr || !page) return { error: pErr?.message || "Failed to create page" };
+
+  // The INSERT above leaves workspace_pages.content NULL for database_row
+  // pages (an insert-time mirror trigger consumes it), so the editor would
+  // seed an empty room and the template body would NOT render — rows created
+  // from a template opened blank. Re-write the content via UPDATE, which DOES
+  // persist (and fires the content→workspace_blocks mirror trigger), exactly
+  // as updateWorkspacePage does. The room reset at the end then seeds the
+  // editor from this persisted content.
+  if (Array.isArray(templateContent) && templateContent.length > 0) {
+    const { error: contentErr } = await supabase
+      .from("workspace_pages")
+      .update({ content: templateContent })
+      .eq("id", page.id)
+      .eq("org_id", ctx.orgId);
+    if (contentErr) {
+      console.error(
+        "workspace_pages content re-write failed for createPageFromTemplate:",
+        contentErr,
+      );
+    }
+  }
+
+  // Resolve template default properties + overrides into property-id keyed
+  // map. The legacy database_row_values upsert is removed — propertiesJsonb
+  // below carries the same values into database_rows as the canonical store.
+  const allProps = { ...defaultProps, ...overrides };
+  const propEntries = Object.entries(allProps);
+
+  let propMap: Map<string, string> = new Map();
+  if (propEntries.length > 0) {
+    const { data: dbProps } = await supabase
+      .from("database_properties")
+      .select("id, name")
+      .eq("database_id", template.database_id);
+
+    propMap = new Map(
+      (dbProps || []).map((p: { name: string; id: string }) => [p.name, p.id]),
+    );
+  }
+
+  // database_rows mirror is auto-created by trigger workspace_pages_mirror_insert_trigger
+  // (migration 00102). Follow up with a single UPDATE for template
+  // properties + has_page_content (the trigger leaves these at column defaults).
+  const propertiesJsonb: Record<string, unknown> = {};
+  for (const [name, value] of propEntries) {
+    const propId = propMap.get(name);
+    if (propId && value != null) propertiesJsonb[propId] = value;
+  }
+  const hasContent =
+    Array.isArray(templateContent) && templateContent.length > 0;
+  const needsPropsUpdate = Object.keys(propertiesJsonb).length > 0;
+  if (needsPropsUpdate || hasContent) {
+    const updatePayload: Record<string, unknown> = {};
+    if (needsPropsUpdate) updatePayload.properties = propertiesJsonb;
+    if (hasContent) updatePayload.has_page_content = true;
+    const { error: propsError } = await supabase
+      .from("database_rows")
+      .update(updatePayload)
+      .eq("id", page.id);
+    if (propsError) {
+      console.error(
+        "database_rows update failed for MCP createPageFromTemplate:",
+        propsError,
+      );
+    }
+  }
+
+  // Create child pages from template — single batched insert.
+  const childPages =
+    (template.child_pages as Array<{ title: string; content?: unknown[] }>) ||
+    [];
+  let createdChildIds: string[] = [];
+  if (childPages.length > 0) {
+    const { data: childRows } = await supabase
+      .from("workspace_pages")
+      .insert(
+        childPages.map((child) => ({
+          org_id: ctx.orgId,
+          parent_id: page.id,
+          title: child.title,
+          page_type: "page",
+          content: child.content || [],
+          created_by: ctx.personId,
+        })),
+      )
+      .select("id");
+    createdChildIds = (childRows ?? []).map((r: { id: string }) => r.id);
+    // Re-write each child's content via UPDATE too (same insert-null caveat as
+    // the row) so child-page bodies persist and render. Multi-row INSERT
+    // RETURNING preserves VALUES order, so index alignment with childPages holds.
+    await Promise.all(
+      createdChildIds.map((cid, i) => {
+        const c = childPages[i]?.content;
+        return Array.isArray(c) && c.length > 0
+          ? supabase
+              .from("workspace_pages")
+              .update({ content: c })
+              .eq("id", cid)
+          : Promise.resolve(undefined);
+      }),
+    );
+  }
+
+  // Brand-new pages — no live editors possible, but the row page may
+  // already have a stale empty room if anyone opened it during a
+  // concurrent creation flow. Best-effort reset for the row + all
+  // children so the BlockNote editor seeds from the template content.
+  const allPageIds = [page.id, ...createdChildIds];
+  await Promise.all(
+    allPageIds.map((id) => deleteLiveblocksRoomsForPage(id)),
+  );
+
+  return { data: { page, child_pages_created: childPages.length } };
+}
