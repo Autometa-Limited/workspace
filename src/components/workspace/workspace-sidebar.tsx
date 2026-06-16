@@ -474,6 +474,15 @@ export function WorkspaceSidebar({
       go(await createDatabase(null, "Untitled", undefined, null)),
     );
   };
+  // Create a top-level page scoped to a specific teamspace. Without passing the
+  // teamspace id, createPage defaults teamspace_id to NULL and the page lands in
+  // "Private" instead of inside the teamspace the user created it from.
+  const newPageInTeamspace = (teamspaceId: string) => {
+    setCreating("page");
+    startTransition(async () =>
+      go(await createPage(null, "Untitled", "page", teamspaceId)),
+    );
+  };
   const newTeamspace = () => {
     const name = window.prompt("Teamspace name");
     if (!name?.trim()) return;
@@ -676,7 +685,21 @@ export function WorkspaceSidebar({
           {teamspaces.map((ts) => {
             const items = topFor(ts.id);
             return (
-              <CollapsibleGroup key={ts.id} label={ts.name}>
+              <CollapsibleGroup
+                key={ts.id}
+                label={ts.name}
+                action={
+                  <button
+                    type="button"
+                    onClick={() => newPageInTeamspace(ts.id)}
+                    aria-label={`New page in ${ts.name}`}
+                    title="New page"
+                    className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover/cg:opacity-100"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                }
+              >
                 {items.length > 0 ? (
                   <SortableList
                     nodes={items}
