@@ -79,6 +79,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { RenderStoredIcon } from "./render-stored-icon";
+import { WorkspaceAccount } from "./workspace-account";
 import { useRoomPrefetch } from "./use-room-prefetch";
 
 type PageNode = SidebarPageNode;
@@ -801,6 +802,9 @@ export function WorkspaceSidebar({
             label="Trash"
             href="/workspace/trash"
           />
+          <div className="mt-1 border-t pt-1">
+            <WorkspaceAccount />
+          </div>
         </div>
 
         <ImportMarkdownDialog open={importOpen} onOpenChange={setImportOpen} />
