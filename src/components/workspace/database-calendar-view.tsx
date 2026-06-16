@@ -147,21 +147,6 @@ export function DatabaseCalendarView({
     });
   };
 
-  // Copy the database's .ics feed URL so the user can subscribe to it in
-  // Google Calendar (Other calendars → From URL). That makes the DB's dated
-  // rows actually show up as events on Google Calendar — opening the calendar
-  // alone doesn't carry them over.
-  const handleCopyFeed = async () => {
-    if (!databaseId) return;
-    const url = `${window.location.origin}/api/workspace/calendar/${databaseId}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setSyncMsg("Feed link copied — Google Calendar → Other calendars → From URL → paste");
-    } catch {
-      setSyncMsg(url);
-    }
-  };
-
   // Date property — config may store id (preferred, rename-safe) or
   // legacy name. Final fallback: first date column on the DB.
   const config = view.config as Record<string, string>;
@@ -334,17 +319,6 @@ export function DatabaseCalendarView({
             )}
             {syncing ? "Syncing…" : "Manage in Calendar"}
           </Button>
-          {databaseId && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs"
-              onClick={handleCopyFeed}
-              title="Copy this database's calendar feed (.ics) URL to subscribe in Google Calendar"
-            >
-              Subscribe link
-            </Button>
-          )}
           <div className="w-px h-5 bg-border/60 mx-1" />
           <Button
             variant="ghost"
