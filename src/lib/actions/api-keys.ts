@@ -295,7 +295,7 @@ export async function deleteApiKey(
  *
  * Used by the MCP API route to authenticate requests.
  */
-export async function validateApiKey(apiKey: string): Promise<{
+export type ApiKeyValidation = {
   valid: boolean;
   kind?: "org" | "personal";
   // The api_keys row id of the validated key. Logged on every MCP call so a
@@ -309,7 +309,50 @@ export async function validateApiKey(apiKey: string): Promise<{
   scopeLevel?: "read_write" | "read_only";
   scopedOrgIds?: string[] | null;
   error?: string;
-}> {
+};
+
+// Per-key validation cache. The MCP route validates on EVERY request, and the
+// uncached path does 2–3 reads PLUS an UPDATE of last_used_at on the same
+// api_keys row — so N agents sharing one key serialise on that row's lock and
+// the whole endpoint slows under concurrency. Caching the result for a short
+// TTL collapses repeat validations to ~one DB round-trip per key per window
+// (and only that miss touches last_used_at, killing the contention).
+//
+// In-memory + per-process (like the rate limiter): each serverless instance
+// keeps its own cache. Trade-off: a revoked/expired key keeps working for up
+// to the TTL. 30s is an acceptable revocation lag for an MCP key; swap for a
+// shared store (Redis) if you need instant global revocation.
+const VALIDATION_TTL_MS = 30_000;
+const INVALID_TTL_MS = 5_000;
+const validationCache = new Map<
+  string,
+  { result: ApiKeyValidation; expiresAt: number }
+>();
+
+export async function validateApiKey(
+  apiKey: string,
+): Promise<ApiKeyValidation> {
+  const now = Date.now();
+  const cached = validationCache.get(apiKey);
+  if (cached && cached.expiresAt > now) return cached.result;
+
+  const result = await validateApiKeyUncached(apiKey);
+  validationCache.set(apiKey, {
+    result,
+    expiresAt: now + (result.valid ? VALIDATION_TTL_MS : INVALID_TTL_MS),
+  });
+  // Opportunistic prune so the map can't grow unbounded under key churn.
+  if (validationCache.size > 5000) {
+    for (const [k, v] of validationCache) {
+      if (v.expiresAt <= now) validationCache.delete(k);
+    }
+  }
+  return result;
+}
+
+async function validateApiKeyUncached(
+  apiKey: string,
+): Promise<ApiKeyValidation> {
   if (!apiKey || !apiKey.startsWith("amk_")) {
     return { valid: false, error: "Invalid API key format" };
   }
