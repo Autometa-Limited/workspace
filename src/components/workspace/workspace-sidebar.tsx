@@ -546,16 +546,20 @@ export function WorkspaceSidebar({
   }, [router]);
 
   // Cmd/Ctrl+K opens page search from anywhere in the workspace shell.
+  // Listen on the CAPTURE phase (and stop propagation) so it fires before the
+  // BlockNote editor's own Cmd+K (link shortcut) or the browser default can
+  // swallow it when focus is inside a page.
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setSearchOpen(true);
+        e.stopPropagation();
+        setSearchOpen((v) => !v);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   const go = (p: { id: string; title: string | null } | null) => {
