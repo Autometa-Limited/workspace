@@ -63,13 +63,15 @@ export async function updateSession(
   }
 
   // Paths reachable WITHOUT a session: the login page, the OAuth callback
-  // (/auth/...), and API routes (they enforce their own auth). Next internals
-  // and static assets never reach here thanks to the matcher in
-  // src/middleware.ts.
+  // (/auth/...), API routes (they enforce their own auth), and public
+  // share links (/share/<token> — the unguessable token IS the auth, and
+  // the route enforces expiry/password itself). Next internals and static
+  // assets never reach here thanks to the matcher in src/middleware.ts.
   const isPublicPath =
     pathname.startsWith("/login") ||
     pathname.startsWith("/auth") ||
-    pathname.startsWith("/api");
+    pathname.startsWith("/api") ||
+    pathname.startsWith("/share");
 
   // Protected app routes - redirect unauthenticated visitors to /login.
   // Everything that is not an explicitly public path is protected, which
