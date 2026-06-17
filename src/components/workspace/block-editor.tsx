@@ -683,6 +683,13 @@ export function BlockEditor({
     };
   }, [yProvider]);
 
+  // Mirror providerSynced into a ref so the debounced autosave can read the
+  // current value at FIRE time without being recreated on every sync toggle.
+  const providerSyncedRef = useRef(false);
+  useEffect(() => {
+    providerSyncedRef.current = providerSynced;
+  }, [providerSynced]);
+
   // Connection-aware banner state. `useStatus` reflects the underlying
   // websocket; `syncTimedOut` covers the case where the socket connects
   // but the Yjs sync handshake stalls (rare, but the user-visible symptom
@@ -1267,9 +1274,25 @@ export function BlockEditor({
 
   const handleChange = useCallback(() => {
     if (changeTimerRef.current) clearTimeout(changeTimerRef.current);
-    changeTimerRef.current = setTimeout(() => {
+    // Don't persist until the Yjs room has finished its initial sync.
+    // BlockNote fires onChange repeatedly DURING hydration while the document
+    // is still being seeded from the room; saving then sends a partial doc
+    // (missing pageLink / databaseEmbed references that still exist in the DB),
+    // which the server's stale-stomp guard rejects — surfacing the recurring
+    // "Changes from an older tab weren't saved" toast on a perfectly normal
+    // page open. Wait for sync, re-checking every 500ms, then save. The 10s
+    // cap is a backstop: on a genuinely stuck room we still attempt the save
+    // (the server guard protects the data) rather than loop forever.
+    let waited = 0;
+    const fire = () => {
+      if (!providerSyncedRef.current && waited < 10_000) {
+        waited += 500;
+        changeTimerRef.current = setTimeout(fire, 500);
+        return;
+      }
       void handleSave();
-    }, 1000);
+    };
+    changeTimerRef.current = setTimeout(fire, 1000);
   }, [handleSave]);
 
   // Flush the pending debounced save on unmount. The 1s change debounce
