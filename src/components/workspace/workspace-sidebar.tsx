@@ -897,14 +897,26 @@ export function WorkspaceSidebar({
                 key={ts.id}
                 label={ts.name}
                 action={
-                  <CreateMenu
-                    ariaLabel={`Add to ${ts.name}`}
-                    onNewPage={() => newPageInTeamspace(ts.id)}
-                    onNewDatabase={() => newDatabaseInTeamspace(ts.id)}
-                    onManageMembers={() =>
-                      setManageMembersFor({ id: ts.id, name: ts.name })
-                    }
-                  />
+                  <div className="flex items-center gap-0.5">
+                    {/* Always-visible Members button — adding/removing people
+                        shouldn't be buried in a hover-only menu. */}
+                    <button
+                      type="button"
+                      aria-label={`Members of ${ts.name}`}
+                      title="Members"
+                      onClick={() =>
+                        setManageMembersFor({ id: ts.id, name: ts.name })
+                      }
+                      className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                    </button>
+                    <CreateMenu
+                      ariaLabel={`Add to ${ts.name}`}
+                      onNewPage={() => newPageInTeamspace(ts.id)}
+                      onNewDatabase={() => newDatabaseInTeamspace(ts.id)}
+                    />
+                  </div>
                 }
               >
                 {items.length > 0 ? (
