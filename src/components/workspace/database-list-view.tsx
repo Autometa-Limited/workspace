@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type {
   WorkspacePage,
@@ -8,6 +9,9 @@ import type {
 } from "@/lib/actions/workspace";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
+import { CaretLeft as ChevronLeft } from "@phosphor-icons/react/dist/csr/CaretLeft";
+import { CaretRight as ChevronRight } from "@phosphor-icons/react/dist/csr/CaretRight";
+import { Button } from "@/components/ui/button";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -122,6 +126,8 @@ function ListPropertyChip({
   );
 }
 
+const PAGE_SIZE = 50;
+
 export function DatabaseListView({
   properties,
   rows,
@@ -129,6 +135,22 @@ export function DatabaseListView({
   orgSlug,
 }: DatabaseListViewProps) {
   const router = useRouter();
+
+  // Pagination — render at most PAGE_SIZE rows at a time (matches the
+  // table view). Filtering/sorting/search happen upstream on the full
+  // `rows` set; we only paginate the RENDER here.
+  const [page, setPage] = useState(0);
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const paginatedRows = useMemo(() => {
+    const start = page * PAGE_SIZE;
+    return rows.slice(start, start + PAGE_SIZE);
+  }, [rows, page]);
+
+  // Reset to the first page whenever the underlying row set changes
+  // (filter/search/sort upstream) so we never get stuck on an empty page.
+  useEffect(() => {
+    setPage(0);
+  }, [rows.length]);
 
   const titleProp = properties.find((p) => p.type === "title");
 
@@ -151,8 +173,9 @@ export function DatabaseListView({
   }
 
   return (
+    <div>
     <div className="rounded-sm border border-border/40 overflow-hidden divide-y divide-border/30">
-      {rows.map((row) => {
+      {paginatedRows.map((row) => {
         const rowVals = values[row.id] || {};
         const title =
           row.title ||
@@ -186,6 +209,40 @@ export function DatabaseListView({
           </div>
         );
       })}
+    </div>
+
+      {/* Pagination footer — same labels/styling as the table view. */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between px-3 py-2 border-t border-border/40 text-xs text-muted-foreground">
+          <span>
+            {page * PAGE_SIZE + 1}-
+            {Math.min((page + 1) * PAGE_SIZE, rows.length)} of {rows.length}
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0"
+              disabled={page === 0}
+              onClick={() => setPage((p) => p - 1)}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span className="px-2">
+              {page + 1} / {totalPages}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0"
+              disabled={page >= totalPages - 1}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

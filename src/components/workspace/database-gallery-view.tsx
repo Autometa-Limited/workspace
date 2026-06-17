@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type {
   WorkspacePage,
@@ -10,6 +11,9 @@ import { cn } from "@/lib/utils";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { formatDateStart } from "@/lib/utils/date-property";
 import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
+import { CaretLeft as ChevronLeft } from "@phosphor-icons/react/dist/csr/CaretLeft";
+import { CaretRight as ChevronRight } from "@phosphor-icons/react/dist/csr/CaretRight";
+import { Button } from "@/components/ui/button";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -33,6 +37,8 @@ interface DatabaseGalleryViewProps {
 // Cover comes from the row's page.cover_url if set; otherwise we pick
 // the row's icon on a muted gradient background, and fall back to a
 // plain placeholder if neither is set.
+const PAGE_SIZE = 50;
+
 export function DatabaseGalleryView({
   properties,
   rows,
@@ -41,6 +47,22 @@ export function DatabaseGalleryView({
   orgSlug,
 }: DatabaseGalleryViewProps) {
   const router = useRouter();
+
+  // Pagination — render at most PAGE_SIZE cards at a time (matches the
+  // table view). Filtering/sorting/search happen upstream on the full
+  // `rows` set; we only paginate the RENDER of the cards here.
+  const [page, setPage] = useState(0);
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const paginatedRows = useMemo(() => {
+    const start = page * PAGE_SIZE;
+    return rows.slice(start, start + PAGE_SIZE);
+  }, [rows, page]);
+
+  // Reset to the first page whenever the underlying row set changes
+  // (filter/search/sort upstream) so we never land on an empty page.
+  useEffect(() => {
+    setPage(0);
+  }, [rows.length]);
 
   // Which properties to show under the card title. Skip title (it's the
   // card header) and types that don't render cleanly as a small pill.
@@ -77,7 +99,7 @@ export function DatabaseGalleryView({
   return (
     <div className="p-4">
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-        {rows.map((row) => {
+        {paginatedRows.map((row) => {
           const rowVals = values[row.id] || {};
           return (
             <button
@@ -149,6 +171,39 @@ export function DatabaseGalleryView({
           );
         })}
       </div>
+
+      {/* Pagination footer — same labels/styling as the table view. */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between mt-4 px-3 py-2 border-t border-border/40 text-xs text-muted-foreground">
+          <span>
+            {page * PAGE_SIZE + 1}-
+            {Math.min((page + 1) * PAGE_SIZE, rows.length)} of {rows.length}
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0"
+              disabled={page === 0}
+              onClick={() => setPage((p) => p - 1)}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span className="px-2">
+              {page + 1} / {totalPages}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0"
+              disabled={page >= totalPages - 1}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
