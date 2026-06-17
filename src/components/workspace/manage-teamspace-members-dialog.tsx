@@ -11,11 +11,14 @@ import {
 } from "@/components/ui/dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
 import {
   getTeamspaceMembers,
   getWorkspaceOrgPeople,
   addTeamspaceMember,
   removeTeamspaceMember,
+  inviteTeamspaceMemberByEmail,
 } from "@/lib/actions/workspace";
 
 interface Member {
@@ -53,6 +56,8 @@ export function ManageTeamspaceMembersDialog({
   const [people, setPeople] = useState<OrgPerson[]>([]);
   const [loading, setLoading] = useState(false);
   const [pending, startTransition] = useTransition();
+  const [email, setEmail] = useState("");
+  const [inviting, setInviting] = useState(false);
 
   useEffect(() => {
     if (!open) {
@@ -96,6 +101,33 @@ export function ManageTeamspaceMembersDialog({
         ]);
       }
     });
+  };
+
+  const handleInviteByEmail = async () => {
+    const value = email.trim();
+    if (!value || inviting) return;
+    setInviting(true);
+    try {
+      const res = await inviteTeamspaceMemberByEmail(teamspaceId, value);
+      if (res.status === "added") {
+        toast.success(`Added ${value}`);
+        setEmail("");
+        // Refresh the members list so the newly-added person shows up.
+        try {
+          const current = await getTeamspaceMembers(teamspaceId);
+          setMembers(current);
+        } catch (err) {
+          console.error("[ManageTeamspaceMembers] refresh failed", err);
+        }
+      } else if (res.status === "invited") {
+        toast.success(`Invite sent to ${value}`);
+        setEmail("");
+      } else {
+        toast.error(res.message ?? "Couldn't add this person.");
+      }
+    } finally {
+      setInviting(false);
+    }
   };
 
   const handleRemove = (personId: string) => {
@@ -192,6 +224,40 @@ export function ManageTeamspaceMembersDialog({
                     <UserPlus className="h-3.5 w-3.5 text-muted-foreground" />
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Invite by email */}
+            <div className="space-y-1 border-t pt-3">
+              <div className="text-xs text-muted-foreground mb-1">
+                Add by email
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="email"
+                  placeholder="name@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleInviteByEmail();
+                    }
+                  }}
+                  disabled={inviting}
+                  className="h-8 text-sm"
+                />
+                <Button
+                  size="sm"
+                  onClick={handleInviteByEmail}
+                  disabled={inviting || email.trim().length === 0}
+                >
+                  Invite
+                </Button>
+              </div>
+              <div className="text-xs text-muted-foreground mt-1">
+                Existing members are added instantly. New people get an email
+                invite to sign in.
               </div>
             </div>
           </div>

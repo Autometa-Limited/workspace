@@ -491,6 +491,178 @@ export async function getWorkspaceOrgPeople(): Promise<
   }));
 }
 
+// Add a member to a teamspace by typing their email. Two paths:
+//   - email belongs to an ACTIVE person in the same org → add them to the
+//     teamspace (same path as addTeamspaceMember) and email "you've been added".
+//   - email is unknown → send a sign-in invite. We deliberately do NOT create
+//     a people row or any pending-invite record; notion-clone self-onboards the
+//     people row when the invitee actually signs in with Google.
+//
+// Permission mirrors addTeamspaceMember: any authenticated org member may do
+// this. We additionally org-scope the lookups so a member of one org can't add
+// people to / invite into a teamspace that belongs to another org.
+export async function inviteTeamspaceMemberByEmail(
+  teamspaceId: string,
+  email: string,
+): Promise<{
+  ok: boolean;
+  status: "added" | "invited" | "error";
+  message?: string;
+}> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, status: "error", message: "Not signed in" };
+
+  const cleanEmail = email.trim().toLowerCase();
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRe.test(cleanEmail)) {
+    return {
+      ok: false,
+      status: "error",
+      message: "Please enter a valid email address.",
+    };
+  }
+
+  const supabase = await createAdminClient();
+
+  // Resolve the teamspace's org and name, and enforce it belongs to the
+  // current user's org.
+  const { data: teamspace, error: tsErr } = await supabase
+    .from("workspace_teamspaces")
+    .select("id, name, org_id")
+    .eq("id", teamspaceId)
+    .maybeSingle();
+  if (tsErr || !teamspace) {
+    return { ok: false, status: "error", message: "Teamspace not found." };
+  }
+  if ((teamspace.org_id as string) !== user.org_id) {
+    return { ok: false, status: "error", message: "Not allowed." };
+  }
+
+  const base =
+    process.env.NEXT_PUBLIC_APP_URL || "https://autometa-workspace.vercel.app";
+  const workspaceUrl = `${base}/workspace`;
+  const signInUrl = `${base}/login`;
+  const orgName = user.org_name;
+  const teamspaceName = teamspace.name as string;
+
+  const { sendEmail } = await import("@/lib/email");
+
+  // Is this email already an active person in the same org?
+  const { data: existing } = await supabase
+    .from("people")
+    .select("id, name, email")
+    .eq("org_id", user.org_id)
+    .eq("is_active", true)
+    .ilike("email", cleanEmail)
+    .maybeSingle();
+
+  if (existing) {
+    // Reuse the add path: insert into the members junction with authorship.
+    const { error: addErr } = await supabase
+      .from("workspace_teamspace_members")
+      .upsert(
+        {
+          teamspace_id: teamspaceId,
+          person_id: existing.id as string,
+          added_by: user.id,
+        },
+        { onConflict: "teamspace_id,person_id" },
+      );
+    if (addErr) {
+      console.error("Error adding teamspace member by email:", addErr);
+      return {
+        ok: false,
+        status: "error",
+        message: "Couldn't add this person to the teamspace.",
+      };
+    }
+
+    const { revalidatePath, updateTag } = await import("next/cache");
+    revalidatePath("/org/[orgSlug]/workspace", "layout");
+    updateTag("teamspaces");
+
+    // Best-effort notification — never fail the add if email isn't configured.
+    const to = (existing.email as string) || cleanEmail;
+    const personName = (existing.name as string) || "there";
+    const subject = `You've been added to the "${teamspaceName}" teamspace`;
+    const text = `Hi ${personName},
+
+${user.name} added you to the "${teamspaceName}" teamspace in ${orgName} on AI Labs Workspace.
+
+Open the workspace: ${workspaceUrl}
+
+— AI Labs Workspace`;
+    const html = `<!doctype html>
+<html>
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#f5f5f5; padding:24px; margin:0;">
+    <div style="max-width:560px; margin:0 auto; background:#ffffff; border-radius:12px; padding:28px; border:1px solid #e5e5e5;">
+      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">AI Labs Workspace</p>
+      <h1 style="margin:0 0 16px; font-size:20px; color:#111;">You've been added to a teamspace</h1>
+      <p style="margin:0 0 20px; color:#333; font-size:15px; line-height:1.5;">
+        Hi ${escapeHtmlInvite(personName)},<br/><br/>
+        ${escapeHtmlInvite(user.name)} added you to the <strong>${escapeHtmlInvite(teamspaceName)}</strong> teamspace in ${escapeHtmlInvite(orgName)}.
+      </p>
+      <a href="${workspaceUrl}" style="display:inline-block; background:#111; color:#fff; padding:10px 20px; border-radius:8px; text-decoration:none; font-size:14px; font-weight:500;">Open workspace</a>
+      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated notification from AI Labs Workspace.</p>
+    </div>
+  </body>
+</html>`;
+    try {
+      await sendEmail({ to, subject, text, html });
+    } catch (err) {
+      console.error("inviteTeamspaceMemberByEmail add-notify failed:", err);
+    }
+
+    return { ok: true, status: "added" };
+  }
+
+  // Unknown email → send a sign-in invite only. No people row is created.
+  const subject = `${user.name} invited you to ${orgName} on AI Labs Workspace`;
+  const text = `Hi,
+
+${user.name} has invited you to join ${orgName} on AI Labs Workspace.
+
+To accept, sign in with your Google account at the link below. Your account will be created automatically when you sign in.
+
+Sign in: ${signInUrl}
+
+— AI Labs Workspace`;
+  const html = `<!doctype html>
+<html>
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#f5f5f5; padding:24px; margin:0;">
+    <div style="max-width:560px; margin:0 auto; background:#ffffff; border-radius:12px; padding:28px; border:1px solid #e5e5e5;">
+      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">AI Labs Workspace</p>
+      <h1 style="margin:0 0 16px; font-size:20px; color:#111;">You've been invited</h1>
+      <p style="margin:0 0 20px; color:#333; font-size:15px; line-height:1.5;">
+        ${escapeHtmlInvite(user.name)} has invited you to join <strong>${escapeHtmlInvite(orgName)}</strong> on AI Labs Workspace.<br/><br/>
+        Sign in with your Google account to accept — your account is created automatically when you sign in.
+      </p>
+      <a href="${signInUrl}" style="display:inline-block; background:#111; color:#fff; padding:10px 20px; border-radius:8px; text-decoration:none; font-size:14px; font-weight:500;">Sign in to join</a>
+      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated invitation from AI Labs Workspace.</p>
+    </div>
+  </body>
+</html>`;
+
+  const sent = await sendEmail({ to: cleanEmail, subject, text, html });
+  if (!sent) {
+    return {
+      ok: false,
+      status: "error",
+      message: "Couldn't send the invite email (email is not configured).",
+    };
+  }
+  return { ok: true, status: "invited" };
+}
+
+function escapeHtmlInvite(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export async function updateTeamspace(
   teamspaceId: string,
   updates: {
