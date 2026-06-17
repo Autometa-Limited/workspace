@@ -92,6 +92,7 @@ import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { WorkspaceAccount } from "./workspace-account";
 import { useRoomPrefetch } from "./use-room-prefetch";
+import { createClient } from "@/lib/supabase/client";
 
 type PageNode = SidebarPageNode;
 interface FavNode {
@@ -544,6 +545,41 @@ export function WorkspaceSidebar({
     return () =>
       window.removeEventListener(WORKSPACE_TREE_CHANGED_EVENT, onChange);
   }, [router]);
+
+  // Cross-process live sync: when ANY writer — most importantly an MCP agent
+  // running in the background, or another device — inserts/updates/deletes a
+  // page in this org, Supabase Realtime fires and we pull a fresh tree. This
+  // is what makes MCP-added pages appear without a manual reload (Sir's
+  // report). Debounced so a bulk MCP import coalesces into a single refresh
+  // instead of one per row. Requires workspace_pages in the supabase_realtime
+  // publication (migration) and the viewer's RLS to permit SELECT on their
+  // org's pages (true for any org member).
+  useEffect(() => {
+    if (!orgId) return;
+    const supabase = createClient();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const bump = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => router.refresh(), 400);
+    };
+    const channel = supabase
+      .channel(`ws-pages:${orgId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "workspace_pages",
+          filter: `org_id=eq.${orgId}`,
+        },
+        bump,
+      )
+      .subscribe();
+    return () => {
+      if (timer) clearTimeout(timer);
+      supabase.removeChannel(channel);
+    };
+  }, [orgId, router]);
 
   // Cmd/Ctrl+K opens page search from anywhere in the workspace shell.
   // Listen on the CAPTURE phase (and stop propagation) so it fires before the
