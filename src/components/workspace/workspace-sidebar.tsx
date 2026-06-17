@@ -91,6 +91,7 @@ import { ManageTeamspaceMembersDialog } from "./manage-teamspace-members-dialog"
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { WorkspaceAccount } from "./workspace-account";
+import { SupermanCollapse } from "./superman-collapse";
 import { useRoomPrefetch } from "./use-room-prefetch";
 
 type PageNode = SidebarPageNode;
@@ -739,7 +740,7 @@ export function WorkspaceSidebar({
     const railBtn =
       "flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground/80 transition-all duration-200 hover:bg-muted hover:text-foreground active:scale-95";
     return (
-      <aside className="flex h-screen w-14 shrink-0 flex-col items-center gap-1.5 border-r bg-background py-4">
+      <aside className="relative z-30 flex h-screen w-14 shrink-0 flex-col items-center gap-1.5 border-r bg-background py-4">
         {/* Brand mark doubles as Home — keeps identity + a one-click way back. */}
         <Link
           href="/workspace"
@@ -779,8 +780,13 @@ export function WorkspaceSidebar({
           <FilePlus2 className="h-[18px] w-[18px]" />
         </button>
 
+        {/* A little joy on the collapsed rail: Superman braced against the
+            edge "holding the sidebar shut", with a comic speech bubble of
+            one-liners / dad jokes. Pushes itself + the account to the bottom. */}
+        <SupermanCollapse />
+
         {/* Account pinned to the bottom: avatar + sign out. */}
-        <div className="mt-auto flex flex-col items-center gap-1.5 pt-2">
+        <div className="flex flex-col items-center gap-1.5 pt-2">
           <div className="h-px w-5 bg-border/50" />
           <WorkspaceAccount compact />
         </div>
