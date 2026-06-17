@@ -569,45 +569,67 @@
   }
 }
 
-/* Collapsed-sidebar Superman: a little strain wiggle as he "holds" the rail,
-   and a comic pop-in for his speech bubble. */
-@keyframes superman-strain {
-  0%,
-  100% {
-    transform: translateX(0) rotate(0deg);
-  }
-  25% {
-    transform: translateX(-1px) rotate(-1.5deg);
-  }
-  60% {
-    transform: translateX(1px) rotate(1.5deg);
-  }
-}
-.superman-strain {
-  animation: superman-strain 2.4s ease-in-out infinite;
-  transform-origin: bottom center;
-}
-
-@keyframes superman-pop {
+/* Sidebar-collapse Superman: he swoops in from the right, "shoves" the
+   sidebar shut (a leftward push with a little recoil), holds, then fades. The
+   whole lifecycle is one keyframe so the component just unmounts when done. */
+@keyframes superman-shove {
   0% {
     opacity: 0;
-    transform: translateY(6px) scale(0.8);
+    transform: translate(180px, -50%) scale(0.9);
   }
-  60% {
-    transform: translateY(-2px) scale(1.04);
+  14% {
+    opacity: 1;
+  }
+  40% {
+    transform: translate(0px, -50%) scale(1);
+  }
+  52% {
+    /* recoil — the shove lands */
+    transform: translate(10px, -50%) scale(1);
+  }
+  62% {
+    transform: translate(0px, -50%) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(0px, -50%) scale(1);
   }
   100% {
+    opacity: 0;
+    transform: translate(-18px, -50%) scale(0.96);
+  }
+}
+.superman-push-overlay {
+  animation: superman-shove 2.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes superman-bubble-pop {
+  0%,
+  30% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.7);
+  }
+  46% {
+    opacity: 1;
+    transform: translateY(0) scale(1.05);
+  }
+  55%,
+  82% {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
+  100% {
+    opacity: 0;
+  }
 }
-.superman-pop {
-  animation: superman-pop 0.32s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+.superman-push-bubble {
+  animation: superman-bubble-pop 2.6s ease-in-out both;
+  transform-origin: left center;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .superman-strain,
-  .superman-pop {
+  .superman-push-overlay,
+  .superman-push-bubble {
     animation: none;
   }
 }
