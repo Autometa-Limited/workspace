@@ -17,6 +17,7 @@ import { DownloadSimple as Download } from "@phosphor-icons/react/dist/csr/Downl
 import { Copy } from "@phosphor-icons/react/dist/csr/Copy";
 import { FolderOpen } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { Lock } from "@phosphor-icons/react/dist/csr/Lock";
+import { Users } from "@phosphor-icons/react/dist/csr/Users";
 import { LockOpen } from "@phosphor-icons/react/dist/csr/LockOpen";
 import { Sliders } from "@phosphor-icons/react/dist/csr/Sliders";
 import { MoveToTeamspaceDialog } from "./move-to-teamspace-dialog";
@@ -85,6 +86,10 @@ interface WorkspaceHeaderProps {
   // BEFORE the "…"). Inferred from the page's teamspace_id upstream.
   currentTeamspaceName?: string;
   currentTeamspaceIcon?: string | null;
+  // The page's teamspace id: null = Private, a string = inside that
+  // teamspace, undefined = unknown. Drives the leading breadcrumb glyph
+  // (lock for Private, members for a teamspace, home otherwise).
+  currentTeamspaceId?: string | null;
   // Org members to render as the overlapping avatar stack on the
   // right side of the header. The current viewer's avatar gets a
   // ring highlight so they can spot themselves in the cluster.
@@ -193,6 +198,7 @@ export function WorkspaceHeader({
   teamspaces = [],
   currentTeamspaceName,
   currentTeamspaceIcon,
+  currentTeamspaceId,
   members = [],
   currentUserId,
   favorites = [],
@@ -344,16 +350,30 @@ export function WorkspaceHeader({
       {/* Breadcrumb trail */}
       <nav className="flex items-center gap-1 min-w-0 overflow-hidden text-sm">
         {/* Workspace home — always-available way back to the home grid. The
-            old breadcrumb root only opened a teamspace popover, leaving no
-            one-click route back to /workspace. */}
-        <Link
-          href="/workspace"
-          title="Workspace home"
-          aria-label="Workspace home"
-          className="mr-0.5 flex shrink-0 items-center justify-center rounded px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          <Home className="h-4 w-4" />
-        </Link>
+            leading glyph reflects the page's scope: a lock for Private pages,
+            a members icon inside a teamspace, else home. It still links to
+            /workspace (accessible name stays "Workspace home"); the title
+            tooltip carries the scope hint. */}
+        {(() => {
+          const isPrivate = currentTeamspaceId === null;
+          const inTeamspace = typeof currentTeamspaceId === "string";
+          const ScopeIcon = isPrivate ? Lock : inTeamspace ? Users : Home;
+          const tip = isPrivate
+            ? "Private · back to workspace home"
+            : inTeamspace
+              ? `${currentTeamspaceName || "Teamspace"} · back to workspace home`
+              : "Workspace home";
+          return (
+            <Link
+              href="/workspace"
+              title={tip}
+              aria-label="Workspace home"
+              className="mr-0.5 flex shrink-0 items-center justify-center rounded px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <ScopeIcon className="h-4 w-4" />
+            </Link>
+          );
+        })()}
         {pageType === "database_row" && (
           <button
             type="button"

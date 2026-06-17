@@ -45,6 +45,7 @@ interface WorkspacePageLayoutProps {
   teamspaces?: TeamspaceNode[];
   currentTeamspaceName?: string;
   currentTeamspaceIcon?: string | null;
+  currentTeamspaceId?: string | null;
   members?: { id: string; name: string }[];
   currentUserId?: string;
   favorites?: FavoritePage[];
@@ -63,6 +64,7 @@ export function WorkspacePageLayout({
   teamspaces,
   currentTeamspaceName,
   currentTeamspaceIcon,
+  currentTeamspaceId,
   members,
   currentUserId,
   favorites,
@@ -117,6 +119,7 @@ export function WorkspacePageLayout({
           teamspaces={teamspaces}
           currentTeamspaceName={currentTeamspaceName}
           currentTeamspaceIcon={currentTeamspaceIcon}
+          currentTeamspaceId={currentTeamspaceId}
           members={members}
           currentUserId={currentUserId}
           favorites={favorites}

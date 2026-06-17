@@ -110,6 +110,7 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
     teamspaces: teamspaceTree,
     currentTeamspaceName,
     currentTeamspaceIcon,
+    currentTeamspaceId: rootTeamspaceId,
     currentUserId,
     favorites: favoritesForHeader,
     isFavorited: favorited,
