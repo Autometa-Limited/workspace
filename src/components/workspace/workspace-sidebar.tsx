@@ -558,10 +558,19 @@ export function WorkspaceSidebar({
   };
   const newTeamspace = () => setTeamspaceOpen(true);
   const submitTeamspace = (name: string) => {
+    const trimmed = name.trim();
+    // Loader: creation runs server-side then revalidates the tree, so show a
+    // pending toast until the teamspace lands instead of a silent gap.
+    const tid = toast.loading(`Creating teamspace "${trimmed}"…`);
     startTransition(async () => {
-      await createTeamspace(name.trim());
+      const ts = await createTeamspace(trimmed);
       broadcastWorkspaceTreeChanged();
       router.refresh();
+      if (ts) {
+        toast.success(`Teamspace "${trimmed}" created`, { id: tid });
+      } else {
+        toast.error("Couldn't create the teamspace", { id: tid });
+      }
     });
   };
 
