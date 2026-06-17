@@ -10,7 +10,9 @@ import { StaticBlocksPreview } from "@/components/workspace/static-blocks-previe
 import { RenderStoredIcon } from "@/components/workspace/render-stored-icon";
 import { parsePropertyOptions } from "@/components/workspace/property-utils";
 import type { DatabaseProperty } from "@/lib/actions/workspace";
+import { getSharePageVersion } from "@/lib/actions/page-share-links";
 import { SharePasswordForm } from "./share-password-form";
+import { ShareLiveRefresh } from "./share-live-refresh";
 
 // Public, no-sign-in page for a tokenised share link. The token (128 bits
 // of entropy) is the only credential — this route never reads the viewer's
@@ -201,6 +203,11 @@ export default async function SharePage({ params }: PageProps) {
   const cover = (page.cover_url as string | null) ?? null;
   const pageType = page.page_type as "page" | "database" | "database_row";
 
+  // Initial content version for the live-refresh poller — it soft-refreshes
+  // this page when the owner's saved edits change the version.
+  const version = await getSharePageVersion(token);
+  const live = <ShareLiveRefresh token={token} initialVersion={version} />;
+
   // ── Database: read-only table of properties × rows. ──────────────────────
   if (pageType === "database") {
     const [propsResult, rowsResult] = await Promise.all([
@@ -223,6 +230,7 @@ export default async function SharePage({ params }: PageProps) {
 
     return (
       <ShareShell>
+        {live}
         <PageHeader icon={icon} cover={cover} title={title} />
         {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">This database is empty.</p>
@@ -307,6 +315,7 @@ export default async function SharePage({ params }: PageProps) {
 
   return (
     <ShareShell>
+      {live}
       <PageHeader icon={icon} cover={cover} title={title} />
       {rowValueRows.length > 0 && (
         <dl className="mb-6 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">

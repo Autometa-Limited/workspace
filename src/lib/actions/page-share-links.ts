@@ -204,6 +204,68 @@ export async function unlockSharedLink(
   return { ok: true };
 }
 
+/**
+ * Lightweight "has this shared page changed?" probe for the public share
+ * route's live-refresh poller. Returns an opaque version string that changes
+ * whenever the page's content (or title/expiry/revocation) changes, or null
+ * when the link is gone or expired — the client treats a change as a cue to
+ * soft-refresh. No session check: the token is the credential, same as the
+ * /share route itself.
+ */
+export async function getSharePageVersion(
+  token: string,
+): Promise<string | null> {
+  if (!token) return null;
+  const supabase = await createAdminClient();
+
+  const { data: link } = await supabase
+    .from("page_share_links")
+    .select("page_id, expires_at")
+    .eq("token", token)
+    .maybeSingle();
+  if (!link) return null;
+  if (
+    link.expires_at &&
+    new Date(link.expires_at as string).getTime() < Date.now()
+  ) {
+    return null;
+  }
+
+  const pageId = link.page_id as string;
+  const { data: page } = await supabase
+    .from("workspace_pages")
+    .select("updated_at, page_type")
+    .eq("id", pageId)
+    .maybeSingle();
+  if (!page) return null;
+
+  const parts: string[] = [String(page.updated_at ?? "")];
+  const pageType = page.page_type as string;
+
+  if (pageType === "database") {
+    const { data } = await supabase
+      .from("database_rows")
+      .select("updated_at")
+      .eq("database_id", pageId)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    parts.push(String(data?.updated_at ?? ""));
+  } else {
+    const filterCol = pageType === "database_row" ? "row_id" : "page_id";
+    const { data } = await supabase
+      .from("workspace_blocks")
+      .select("updated_at")
+      .eq(filterCol, pageId)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    parts.push(String(data?.updated_at ?? ""));
+  }
+
+  return parts.join("|");
+}
+
 export async function revokePageShareLink(
   linkId: string,
 ): Promise<void> {
