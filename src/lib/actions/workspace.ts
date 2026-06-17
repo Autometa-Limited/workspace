@@ -2548,6 +2548,11 @@ export async function updatePageContent(
   // see a consistent (content + backlinks) snapshot.
   await syncPageReferences(pageId, pageOrgId, content);
 
+  // Push a realtime "page changed" event so anonymous /share viewers update
+  // live (no polling). Best-effort — never blocks the save.
+  const { broadcastPageUpdate } = await import("@/lib/realtime/broadcast");
+  await broadcastPageUpdate(pageId);
+
   return true;
 }
 
@@ -2612,6 +2617,10 @@ export async function updatePageContentAfter(
     .single();
   const combined = [...((page?.content as unknown[]) || []), ...content];
   await syncPageReferences(pageId, user.org_id, combined);
+
+  // Realtime push for /share viewers — see updatePageContent.
+  const { broadcastPageUpdate } = await import("@/lib/realtime/broadcast");
+  await broadcastPageUpdate(pageId);
 
   return true;
 }
@@ -2918,6 +2927,10 @@ export async function updatePageTitle(
   updateTag("workspace-children");
   updateTag("page-ancestors");
 
+  // Realtime push for /share viewers — a shared page's title changed.
+  const { broadcastPageUpdate } = await import("@/lib/realtime/broadcast");
+  await broadcastPageUpdate(pageId);
+
   return true;
 }
 
@@ -3075,6 +3088,22 @@ export async function updateRowValue(
   // databases. Same rationale for the create/delete paths below.
   const { updateTag } = await import("next/cache");
   updateTag("db-rows");
+
+  // Realtime push for /share viewers: a shared single row (its own page id)
+  // and the shared parent database both reflect the change live.
+  const { broadcastPageUpdate } = await import("@/lib/realtime/broadcast");
+  const { data: rowPage } = await supabase
+    .from("workspace_pages")
+    .select("parent_id")
+    .eq("id", rowId)
+    .maybeSingle();
+  await Promise.all([
+    broadcastPageUpdate(rowId),
+    rowPage?.parent_id
+      ? broadcastPageUpdate(rowPage.parent_id as string)
+      : Promise.resolve(),
+  ]);
+
   return true;
 }
 

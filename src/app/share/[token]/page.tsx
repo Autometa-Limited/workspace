@@ -10,7 +10,6 @@ import { StaticBlocksPreview } from "@/components/workspace/static-blocks-previe
 import { RenderStoredIcon } from "@/components/workspace/render-stored-icon";
 import { parsePropertyOptions } from "@/components/workspace/property-utils";
 import type { DatabaseProperty } from "@/lib/actions/workspace";
-import { getSharePageVersion } from "@/lib/actions/page-share-links";
 import { SharePasswordForm } from "./share-password-form";
 import { ShareLiveRefresh } from "./share-live-refresh";
 
@@ -203,10 +202,9 @@ export default async function SharePage({ params }: PageProps) {
   const cover = (page.cover_url as string | null) ?? null;
   const pageType = page.page_type as "page" | "database" | "database_row";
 
-  // Initial content version for the live-refresh poller — it soft-refreshes
-  // this page when the owner's saved edits change the version.
-  const version = await getSharePageVersion(token);
-  const live = <ShareLiveRefresh token={token} initialVersion={version} />;
+  // Realtime live updates: the server broadcasts to `page-updates:<pageId>` on
+  // every save, and this subscriber soft-refreshes — no polling.
+  const live = <ShareLiveRefresh pageId={pageId} />;
 
   // ── Database: read-only table of properties × rows. ──────────────────────
   if (pageType === "database") {
