@@ -91,10 +91,6 @@ import { ManageTeamspaceMembersDialog } from "./manage-teamspace-members-dialog"
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { WorkspaceAccount } from "./workspace-account";
-import {
-  SUPERMAN_SHOVE_EVENT,
-  SUPERMAN_IMPACT_MS,
-} from "./superman-collapse";
 import { useRoomPrefetch } from "./use-room-prefetch";
 
 type PageNode = SidebarPageNode;
@@ -530,23 +526,12 @@ export function WorkspaceSidebar({
   useEffect(() => {
     setCollapsed(localStorage.getItem("ws-sidebar-collapsed") === "1");
   }, []);
-  const toggleCollapsed = () => {
-    if (collapsed) {
-      // Expanding — immediate, no animation.
-      setCollapsed(false);
-      localStorage.setItem("ws-sidebar-collapsed", "0");
-      return;
-    }
-    // Collapsing — fire Superman first so he flies in over the still-open
-    // sidebar, then collapse it at the moment his fist lands, so the shove
-    // visibly "closes" it. SupermanPush is mounted in the layout (stable),
-    // so this re-render doesn't interrupt his flight.
-    window.dispatchEvent(new CustomEvent(SUPERMAN_SHOVE_EVENT));
-    window.setTimeout(() => {
-      setCollapsed(true);
-      localStorage.setItem("ws-sidebar-collapsed", "1");
-    }, SUPERMAN_IMPACT_MS);
-  };
+  const toggleCollapsed = () =>
+    setCollapsed((v) => {
+      const next = !v;
+      localStorage.setItem("ws-sidebar-collapsed", next ? "1" : "0");
+      return next;
+    });
 
   // Live sync: any workspace tree mutation (here, on Home, or elsewhere)
   // broadcasts WORKSPACE_TREE_CHANGED_EVENT. This sidebar is server-prop-fed,

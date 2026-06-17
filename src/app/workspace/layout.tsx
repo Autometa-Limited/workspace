@@ -14,7 +14,6 @@ import { PresenceProvider } from "@/contexts/presence-context";
 import { MobileNavProvider } from "@/contexts/mobile-nav-context";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
 import { WorkspaceTour } from "@/components/workspace/workspace-tour";
-import { SupermanPush } from "@/components/workspace/superman-collapse";
 import { WorkspaceLiveblocksRoot } from "@/components/workspace/liveblocks-provider";
 import { ConfirmProvider } from "@/components/workspace/confirm-dialog";
 
@@ -134,10 +133,6 @@ export default async function WorkspaceLayout({
                   Mounted once for the whole workspace; self-gates on
                   localStorage so it only auto-opens on the first visit. */}
               <WorkspaceTour />
-              {/* Mounted once here (not in the sidebar) so the collapse
-                  Superman's flight isn't interrupted when the sidebar swaps
-                  its expanded/collapsed render branches. */}
-              <SupermanPush />
              </ConfirmProvider>
             </WorkspaceLiveblocksRoot>
           </MobileNavProvider>
