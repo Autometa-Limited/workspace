@@ -24,7 +24,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { createTemplate, getAvailableDatabases } from "@/lib/actions/workspace";
+import {
+  createTemplate,
+  getAvailableDatabases,
+  createDatabase,
+} from "@/lib/actions/workspace";
 import { Sparkle as Sparkles } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { toast } from "sonner";
 
@@ -66,8 +70,30 @@ export function CreateTemplateDialog({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [creatingDb, setCreatingDb] = useState(false);
 
   const editor = useCreateBlockNote();
+
+  // Templates require a database (workspace_templates.database_id is NOT NULL).
+  // When the org has none, the picker was a dead end — "No databases yet" and a
+  // disabled Continue. Let the user create one right here so the flow proceeds.
+  const createDbForTemplate = async () => {
+    if (creatingDb) return;
+    setCreatingDb(true);
+    setSaveError(null);
+    try {
+      const db = await createDatabase(null, "Untitled Database", undefined, null);
+      if (db) {
+        const list = await getAvailableDatabases(orgSlug);
+        setDatabases(list);
+        setDatabaseId(db.id);
+      } else {
+        setSaveError("Couldn't create a database. Please try again.");
+      }
+    } finally {
+      setCreatingDb(false);
+    }
+  };
 
   const handleGenerate = async () => {
     if (!aiPrompt.trim() || aiLoading) return;
@@ -216,28 +242,44 @@ export function CreateTemplateDialog({
                 <label className="text-xs text-muted-foreground mb-1 block">
                   Database
                 </label>
-                <Select value={databaseId} onValueChange={setDatabaseId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select a database" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {databases.length === 0 ? (
-                      <SelectItem value="__none" disabled>
-                        No databases yet
-                      </SelectItem>
-                    ) : (
-                      databases.map((d) => (
-                        <SelectItem key={d.id} value={d.id}>
-                          {d.title || "Untitled"}
-                        </SelectItem>
-                      ))
-                    )}
-                  </SelectContent>
-                </Select>
-                <p className="text-[11px] text-muted-foreground mt-1">
-                  Templates belong to a database. Next, add the content blocks
-                  you want in this template.
-                </p>
+                {databases.length === 0 ? (
+                  // No databases yet → offer to create one instead of dead-ending.
+                  <div className="rounded-md border border-dashed border-border bg-muted/30 p-3">
+                    <p className="text-xs text-muted-foreground">
+                      Templates are saved to a database, and you don&apos;t have
+                      one yet.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-2"
+                      onClick={createDbForTemplate}
+                      disabled={creatingDb}
+                    >
+                      {creatingDb ? "Creating database…" : "Create a database"}
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <Select value={databaseId} onValueChange={setDatabaseId}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select a database" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {databases.map((d) => (
+                          <SelectItem key={d.id} value={d.id}>
+                            {d.title || "Untitled"}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[11px] text-muted-foreground mt-1">
+                      Templates belong to a database. Next, add the content
+                      blocks you want in this template.
+                    </p>
+                  </>
+                )}
               </div>
             </div>
             <DialogFooter>
