@@ -1,19 +1,29 @@
 "use client";
 
 /**
- * A bit of joy when the sidebar collapses: a Superman flies in, fist-first,
- * and rams the sidebar shut — cape billowing, chest S-shield showing — with a
+ * A bit of joy when the sidebar collapses: Superman flies in fist-first and
+ * rams the sidebar shut — cape billowing, chest S-shield showing — with a
  * comic speech bubble popping a one-liner / dad joke, then he zips away.
- * Purely decorative, transient (≈3.2s), triggered only on collapse.
  *
- * Theme-aware by design: the figure is filled with `currentColor`
- * (text-foreground), and the S-shield is punched out with the theme
- * `background` colour, so it reads as a clean silhouette in either theme — no
- * hardcoded colours.
+ * Driven by a window event (`SUPERMAN_SHOVE_EVENT`) and mounted ONCE in the
+ * workspace layout — a stable spot that does NOT unmount when the sidebar
+ * swaps between its expanded/collapsed render branches, so the flight animation
+ * never restarts mid-shove. The sidebar fires the event and delays the actual
+ * collapse so Superman's shove visibly "causes" it.
+ *
+ * Theme-aware: the figure is `currentColor` (text-foreground) and the S-shield
+ * is punched out with the theme `background` colour — a clean silhouette in
+ * either theme, no hardcoded colours.
  */
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+export const SUPERMAN_SHOVE_EVENT = "ws-superman-shove";
+// How long the shove animation runs; the sidebar uses IMPACT_MS to time its
+// collapse to the moment Superman's fist lands.
+export const SUPERMAN_DURATION_MS = 3200;
+export const SUPERMAN_IMPACT_MS = 1100;
 
 const LINES = [
   "Allow me — *SHOVE* — there we go!",
@@ -28,83 +38,82 @@ const LINES = [
   "Stand back — Man of Steel doing chores.",
 ];
 
-// Classic flying Superman silhouette, heading LEFT (into the sidebar), fist
-// leading, cape billowing back to the right. One colour (currentColor); the
-// chest S-shield is a background-coloured cutout so it stays legible on the
-// silhouette in both themes.
+// Flying Superman heading LEFT (into the sidebar), fist thrust forward, cape
+// billowing back to the right. One colour (currentColor); the chest S-shield
+// is a background-coloured cutout so it stays legible in both themes.
 function SupermanFlying() {
   return (
     <svg
-      viewBox="0 0 150 96"
-      width="132"
-      height="84"
+      viewBox="0 0 160 112"
+      width="148"
+      height="104"
       aria-label="Superman"
       role="img"
       className="drop-shadow-lg"
     >
       <g fill="currentColor">
-        {/* Cape — big billowing sheet trailing up and to the right, scalloped
-            bottom edge for that classic wind-whipped look. */}
-        <path d="M70 30 C104 14 132 18 146 30 C132 34 138 48 120 50 C124 41 112 42 110 48 C108 40 96 44 96 50 C96 42 82 44 82 52 C78 44 72 40 70 30 Z" />
+        {/* Cape — big billowing sheet trailing up and right, scalloped edge */}
+        <path d="M60 36 C96 14 142 16 156 34 C150 40 156 54 138 56 C143 47 130 47 128 54 C125 45 112 47 112 54 C109 45 96 48 92 56 C82 48 68 44 60 36 Z" />
 
-        {/* Rear leg (upper, trailing) */}
-        <path d="M84 54 C104 52 124 50 140 56 C124 60 110 60 92 62 Z" />
+        {/* Trailing leg (upper) */}
+        <path d="M94 60 C116 58 140 56 156 62 C140 66 120 66 98 68 Z" />
         {/* Front leg (lower) */}
-        <path d="M82 60 C100 62 118 64 132 72 C116 74 100 70 84 66 Z" />
-
-        {/* Torso — angled from shoulders down to hips */}
-        <path d="M44 40 C50 32 64 32 72 38 C80 44 84 50 86 58 C78 64 64 64 56 58 C50 53 46 47 44 40 Z" />
-
-        {/* Leading arm: shoulder → extended fist at far left */}
-        <path d="M50 40 C36 40 18 38 8 42 C4 43.5 4 47.5 8 49 C20 51 38 50 52 48 Z" />
-        {/* Fist */}
-        <circle cx="9" cy="45.5" r="6.5" />
+        <path d="M92 66 C112 68 134 70 150 78 C132 80 110 76 90 72 Z" />
 
         {/* Trailing arm tucked along the torso */}
-        <path d="M58 44 C70 46 82 52 90 60 C82 62 70 60 60 54 Z" />
+        <path d="M70 52 C86 56 100 64 110 74 C100 76 86 72 72 64 Z" />
+
+        {/* Torso */}
+        <path d="M54 44 C62 36 80 36 90 46 C96 52 100 60 100 66 C90 72 72 72 64 64 C58 58 54 51 54 44 Z" />
+
+        {/* Lead arm: shoulder → fist thrust up-left */}
+        <path d="M60 44 C44 38 26 28 16 22 C11 19 7 24 11 27 C22 33 44 44 58 50 Z" />
+        {/* Fist */}
+        <circle cx="13" cy="23" r="7.5" />
 
         {/* Head, leading just behind the fist; hair swept back */}
-        <circle cx="34" cy="36" r="10" />
-        <path d="M30 28 C36 22 50 24 52 32 C46 30 40 31 34 33 C32 30 31 29 30 28 Z" />
+        <circle cx="42" cy="37" r="11" />
+        <path d="M36 28 C42 22 56 24 58 33 C51 30 45 31 38 34 Z" />
       </g>
 
       {/* Chest S-shield: diamond punched out with the theme background, then a
-          stylised S in currentColor inside it. Reads on the silhouette in
-          light and dark. */}
+          stylised S in currentColor inside it. */}
       <path
         style={{ fill: "hsl(var(--background))" }}
-        d="M61 41 L67 36 L73 42 L67 51 Z"
+        d="M67 50 L74 43 L81 51 L74 61 Z"
       />
       <path
         fill="currentColor"
-        d="M70 40 C68 38 64 38 63.5 41 C63.5 43 66 43.5 67.5 44.2 C69 45 68.5 46 67 46 C65.8 46 65 45.4 64.6 44.7 L63 46 C64 47.6 66.6 48 68.2 47 C70 46 69.6 43.8 67.8 43 C66.4 42.4 65.4 42 65.6 41.2 C65.8 40.4 67.2 40.3 68.4 41.2 Z"
+        d="M78 48 C75.5 46 71 46 70.2 49 C69.6 51.2 72 52 74 52.8 C76 53.6 75.4 55 73.6 55 C72.4 55 71.4 54.4 70.8 53.6 L69 55.2 C70.2 57.2 73.4 57.6 75.4 56.2 C77.6 54.8 77 51.8 74.6 51 C72.9 50.4 71.6 50 71.9 49 C72.2 48.1 74 48 75.6 49.2 Z"
       />
     </svg>
   );
 }
 
-export function SupermanPush({
-  show,
-  onDone,
-}: {
-  show: boolean;
-  onDone: () => void;
-}) {
+export function SupermanPush() {
   const [mounted, setMounted] = useState(false);
+  const [playing, setPlaying] = useState(false);
   const [line, setLine] = useState(LINES[0]);
   const cycleRef = useRef(0);
 
-  useEffect(() => setMounted(true), []);
-
   useEffect(() => {
-    if (!show) return;
-    setLine(LINES[Math.floor(Math.random() * LINES.length)]);
-    cycleRef.current += 1;
-    const t = setTimeout(onDone, 3200);
-    return () => clearTimeout(t);
-  }, [show, onDone]);
+    setMounted(true);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onShove = () => {
+      setLine(LINES[Math.floor(Math.random() * LINES.length)]);
+      cycleRef.current += 1;
+      setPlaying(true);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setPlaying(false), SUPERMAN_DURATION_MS);
+    };
+    window.addEventListener(SUPERMAN_SHOVE_EVENT, onShove);
+    return () => {
+      window.removeEventListener(SUPERMAN_SHOVE_EVENT, onShove);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
 
-  if (!mounted || !show) return null;
+  if (!mounted || !playing) return null;
 
   return createPortal(
     <div
