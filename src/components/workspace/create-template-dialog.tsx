@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/select";
 import { createTemplate, getAvailableDatabases } from "@/lib/actions/workspace";
 import { Sparkle as Sparkles } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { toast } from "sonner";
 
 interface Props {
   open: boolean;
@@ -37,6 +38,10 @@ interface Props {
   // selected-org cookie) — otherwise the dropdown silently shows the
   // wrong org's databases and template saves attach to the wrong DB.
   orgSlug?: string;
+  // Fired after a template is saved so the opener can refresh its own
+  // template list (e.g. the empty-page "Templates" dropdown caches its
+  // fetch and otherwise wouldn't show the just-created template).
+  onCreated?: () => void;
 }
 
 type Step = "meta" | "edit";
@@ -46,6 +51,7 @@ export function CreateTemplateDialog({
   onOpenChange,
   initialPrompt,
   orgSlug,
+  onCreated,
 }: Props) {
   const router = useRouter();
   const { resolvedTheme } = useTheme();
@@ -148,7 +154,13 @@ export function CreateTemplateDialog({
         content: content as unknown[],
       });
       if (t) {
+        const dbName =
+          databases.find((d) => d.id === databaseId)?.title || "the database";
+        toast.success(`Template "${name.trim()}" saved`, {
+          description: `Find it under Settings → Templates, in any page's "Templates" button, or when creating a new page (${dbName}).`,
+        });
         onOpenChange(false);
+        onCreated?.();
         router.refresh();
       } else {
         // createTemplate returns null on auth / org-resolution / DB-insert

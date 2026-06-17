@@ -37,6 +37,7 @@ import {
 } from "@/lib/actions/workspace";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { broadcastWorkspaceTreeChanged } from "@/lib/workspace/tree-broadcast";
+import { toast } from "sonner";
 import { AskAiDialog } from "./ask-ai-dialog";
 // CreateTemplateDialog renders a BlockNote editor preview, and BlockNote
 // touches `window` during useMemo at module init. Importing eagerly inside
@@ -86,6 +87,15 @@ export function EmptyPageActions({
     setTemplatesLoaded(true);
   };
 
+  // Force a re-fetch (ignores the loaded guard). Used after creating a
+  // template so the just-saved one shows in the dropdowns immediately —
+  // otherwise the cached list hides it and the user thinks it vanished.
+  const reloadTemplates = async () => {
+    const list = await getAllOrgTemplates();
+    setTemplates(list);
+    setTemplatesLoaded(true);
+  };
+
   // Avoid an unused-import warning if useEffect ends up unused; this hook
   // intentionally runs only once to make the import side-effect free.
   useEffect(() => {
@@ -97,7 +107,12 @@ export function EmptyPageActions({
     setApplyingTemplate(true);
     try {
       const ok = await applyTemplateToPage(pageId, templateId);
-      if (ok) router.refresh();
+      if (ok) {
+        toast.success("Template applied to this page");
+        router.refresh();
+      } else {
+        toast.error("Couldn't apply the template. Please try again.");
+      }
     } finally {
       setApplyingTemplate(false);
     }
@@ -300,6 +315,7 @@ export function EmptyPageActions({
         }}
         initialPrompt={createTemplateInitialPrompt}
         orgSlug={orgSlug}
+        onCreated={reloadTemplates}
       />
     </TooltipProvider>
   );
