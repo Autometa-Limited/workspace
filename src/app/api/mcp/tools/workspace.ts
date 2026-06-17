@@ -2,6 +2,27 @@ import { SupabaseClient } from "@supabase/supabase-js";
 import { UserContext, ToolResult, ToolDefinition } from "../types";
 import { isFlagEnabled, trackMigrationCall } from "@/lib/migration-flags";
 import { deleteLiveblocksRoomsForPage } from "@/lib/workspace/liveblocks-rooms";
+import { broadcastPageUpdate } from "@/lib/realtime/broadcast";
+
+// Push a realtime "changed" event for a database row AND its parent database,
+// so anonymous /share viewers of either update live when an MCP agent edits.
+// Best-effort; never throws into the tool result.
+async function broadcastRowAndParent(
+  supabase: SupabaseClient,
+  rowId: string,
+): Promise<void> {
+  const { data } = await supabase
+    .from("workspace_pages")
+    .select("parent_id")
+    .eq("id", rowId)
+    .maybeSingle();
+  await Promise.all([
+    broadcastPageUpdate(rowId),
+    (data as { parent_id?: string } | null)?.parent_id
+      ? broadcastPageUpdate((data as { parent_id: string }).parent_id)
+      : Promise.resolve(),
+  ]);
+}
 
 /**
  * Normalise page/template block content into the structured array the editor
@@ -638,6 +659,8 @@ export async function updateWorkspacePage(
   if (args.content !== undefined) {
     roomReset = await deleteLiveblocksRoomsForPage(args.id as string);
   }
+  // Realtime push so /share viewers of this page update live on MCP edits.
+  await broadcastPageUpdate(args.id as string);
   return { data: { ...data, ...(roomReset ? { room_reset: roomReset } : {}) } };
 }
 
@@ -1286,6 +1309,9 @@ export async function createDatabaseRow(
     }
   }
 
+  // Realtime push so /share viewers of the parent database update live.
+  await broadcastPageUpdate(args.database_id as string);
+
   // Surface partial-write failures instead of silently reporting success.
   return {
     data: valueErrors.length ? { ...row, value_errors: valueErrors } : row,
@@ -1324,6 +1350,8 @@ export async function updateRowValue(
       .eq("id", args.row_id as string)
       .eq("org_id", ctx.orgId);
   }
+  // Realtime push so /share viewers of the row or its parent database update.
+  await broadcastRowAndParent(supabase, args.row_id as string);
   return { data: { updated: true } };
 }
 
@@ -1361,6 +1389,10 @@ export async function deleteDatabaseRow(
   }
 
   // Strip this row's id from any other row's relation arrays so rollups
+  // Realtime push BEFORE the delete so we can still resolve the row's parent
+  // database — /share viewers of either update live on MCP delete.
+  await broadcastRowAndParent(supabase, args.row_id as string);
+
   // recompute correctly and no cell renders a dangling chip — same
   // contract as deleteRow / deletePage in the server actions
   // (cleanup_relation_refs_to_row, migration 00106). Non-fatal: if the
