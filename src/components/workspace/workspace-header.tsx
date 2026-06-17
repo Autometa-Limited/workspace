@@ -17,6 +17,7 @@ import { DownloadSimple as Download } from "@phosphor-icons/react/dist/csr/Downl
 import { Copy } from "@phosphor-icons/react/dist/csr/Copy";
 import { FolderOpen } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { Lock } from "@phosphor-icons/react/dist/csr/Lock";
+import { Users } from "@phosphor-icons/react/dist/csr/Users";
 import { LockOpen } from "@phosphor-icons/react/dist/csr/LockOpen";
 import { Sliders } from "@phosphor-icons/react/dist/csr/Sliders";
 import { MoveToTeamspaceDialog } from "./move-to-teamspace-dialog";
@@ -378,9 +379,13 @@ export function WorkspaceHeader({
         <Popover open={rootOpen} onOpenChange={setRootOpen}>
           <PopoverTrigger asChild>
             <button className="flex items-center gap-1.5 px-1.5 py-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0 max-w-[160px]">
-              {/* Private scope gets a lock; a real teamspace shows its own icon. */}
+              {/* Private → lock; a teamspace → the members (Users) icon, same
+                  as the sidebar's manage-members affordance; anything else →
+                  the stored/fallback icon. */}
               {currentTeamspaceId === null ? (
                 <Lock className="h-4 w-4 shrink-0" />
+              ) : typeof currentTeamspaceId === "string" ? (
+                <Users className="h-4 w-4 shrink-0" />
               ) : (
                 <TeamspaceIcon icon={currentTeamspaceIcon} className="h-4 w-4" />
               )}
