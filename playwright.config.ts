@@ -12,6 +12,10 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:3000",
     trace: "on-first-retry",
+    // Seed the first-run tour as already-seen so its full-screen welcome
+    // overlay doesn't intercept clicks in clean browser contexts. Specs that
+    // test the tour itself clear this key via addInitScript before navigating.
+    storageState: "tests/e2e/.storage/tour-seen.json",
   },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
