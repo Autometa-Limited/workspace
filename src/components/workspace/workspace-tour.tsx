@@ -99,16 +99,20 @@ export function WorkspaceTour() {
   // screen (e.g. a collapsed sidebar) rather than getting stuck.
   const measure = useCallback(() => {
     if (phaseRef.current !== "running") return;
-    const el = document.querySelector<HTMLElement>(STEPS[step]?.selector);
+    const sel = STEPS[step]?.selector;
+    const el = sel ? document.querySelector<HTMLElement>(sel) : null;
     if (!el) {
-      if (step < STEPS.length - 1) setStep((s) => s + 1);
-      else finish();
+      // Anchor isn't in the DOM — the sidebar is collapsed to its rail, hidden
+      // on mobile, or hasn't mounted. Don't silently end the tour (the old bug:
+      // every missing anchor advanced → finish, so "Show me" closed instantly).
+      // Fall back to a centered card so the step still shows.
+      setRect(null);
       return;
     }
     el.scrollIntoView({ block: "nearest", inline: "nearest" });
     const r = el.getBoundingClientRect();
     setRect({ top: r.top, left: r.left, width: r.width, height: r.height });
-  }, [step, finish]);
+  }, [step]);
 
   useLayoutEffect(() => {
     if (phase !== "running") return;
@@ -172,47 +176,57 @@ export function WorkspaceTour() {
   }
 
   // running
-  if (!rect) return null;
-
   const last = step === STEPS.length - 1;
   const s = STEPS[step];
 
-  // Place the card to the right of the highlighted element (sidebar sits on
-  // the left); flip to the left edge if there isn't room. Clamp vertically.
-  const spaceRight = window.innerWidth - (rect.left + rect.width);
-  const placeRight = spaceRight > CARD_W + GAP + 16;
-  const cardLeft = placeRight
-    ? rect.left + rect.width + GAP
-    : Math.max(GAP, rect.left - CARD_W - GAP);
-  const cardTop = Math.min(
-    Math.max(GAP, rect.top - 4),
-    window.innerHeight - 220,
-  );
+  // Position the card beside the highlighted element when we have its rect;
+  // otherwise (anchor missing → no spotlight) center it on screen.
+  let cardClass =
+    "absolute w-72 rounded-2xl border-2 border-dashed border-border bg-popover p-4 text-popover-foreground shadow-2xl transition-all duration-300 ease-out";
+  let cardStyle: { top: number; left: number } | undefined;
+  if (rect) {
+    const spaceRight = window.innerWidth - (rect.left + rect.width);
+    const placeRight = spaceRight > CARD_W + GAP + 16;
+    const cardLeft = placeRight
+      ? rect.left + rect.width + GAP
+      : Math.max(GAP, rect.left - CARD_W - GAP);
+    const cardTop = Math.min(
+      Math.max(GAP, rect.top - 4),
+      window.innerHeight - 220,
+    );
+    cardStyle = { top: cardTop, left: cardLeft };
+  } else {
+    cardClass += " left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2";
+  }
 
   return (
     <div className="fixed inset-0 z-[200]">
-      {/* Click-blocker: keeps focus on the tour. Transparent; the dim comes
-          from the spotlight ring's box-shadow below. */}
-      <div className="absolute inset-0" aria-hidden onClick={() => {}} />
-
-      {/* Spotlight ring — dashed, with a giant box-shadow that dims everything
-          outside the hole. */}
+      {/* Click-blocker: keeps focus on the tour. With a spotlight rect the
+          ring's box-shadow provides the dim so this stays transparent; in the
+          centered fallback (no rect) it carries the dim itself. */}
       <div
-        className="pointer-events-none absolute rounded-lg border-2 border-dashed border-primary transition-all duration-300 ease-out"
-        style={{
-          top: rect.top - PAD,
-          left: rect.left - PAD,
-          width: rect.width + PAD * 2,
-          height: rect.height + PAD * 2,
-          boxShadow: "0 0 0 9999px rgba(15, 15, 15, 0.55)",
-        }}
+        className={`absolute inset-0 ${rect ? "" : "bg-foreground/40 backdrop-blur-[1px]"}`}
+        aria-hidden
+        onClick={() => {}}
       />
 
+      {/* Spotlight ring — only when the target element was located. Dashed,
+          with a giant box-shadow that dims everything outside the hole. */}
+      {rect && (
+        <div
+          className="pointer-events-none absolute rounded-lg border-2 border-dashed border-primary transition-all duration-300 ease-out"
+          style={{
+            top: rect.top - PAD,
+            left: rect.left - PAD,
+            width: rect.width + PAD * 2,
+            height: rect.height + PAD * 2,
+            boxShadow: "0 0 0 9999px rgba(15, 15, 15, 0.55)",
+          }}
+        />
+      )}
+
       {/* Step card */}
-      <div
-        className="absolute w-72 rounded-2xl border-2 border-dashed border-border bg-popover p-4 text-popover-foreground shadow-2xl transition-all duration-300 ease-out"
-        style={{ top: cardTop, left: cardLeft }}
-      >
+      <div className={cardClass} style={cardStyle}>
         <div className="mb-1 flex items-center justify-between">
           <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
             Step {step + 1} of {STEPS.length}

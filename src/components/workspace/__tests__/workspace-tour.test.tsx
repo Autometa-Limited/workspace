@@ -72,4 +72,76 @@ describe("WorkspaceTour", () => {
 
     await waitFor(() => expect(screen.getByText(WELCOME_TEXT)).toBeTruthy());
   });
+
+  // --- Centered fallback behavior (no [data-tour] anchors in jsdom) ---
+  // These tests are the regression guard: previously a missing anchor made the
+  // tour finish instantly, so "Show me" closed the tour. Now measure() sets
+  // rect=null and the step card renders centered, so the steps still show.
+
+  it("shows the first running step centered when anchors are absent (regression guard)", async () => {
+    render(<WorkspaceTour />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Show me/i }));
+
+    // The running step card should appear instead of the tour ending instantly.
+    expect(await screen.findByText(/Step 1 of 4/i)).toBeTruthy();
+    expect(screen.getByText(/This is your workspace/i)).toBeTruthy();
+    expect(screen.queryByText(WELCOME_TEXT)).toBeNull();
+  });
+
+  it("clicking 'Next' advances from step 1 to step 2", async () => {
+    render(<WorkspaceTour />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Show me/i }));
+    expect(await screen.findByText(/Step 1 of 4/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+
+    expect(await screen.findByText(/Step 2 of 4/i)).toBeTruthy();
+    expect(screen.getByText(/Create a page/i)).toBeTruthy();
+  });
+
+  it("advances through all steps; last button reads 'Done' and finishing closes the tour and marks it seen", async () => {
+    render(<WorkspaceTour />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Show me/i }));
+    expect(await screen.findByText(/Step 1 of 4/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(await screen.findByText(/Step 2 of 4/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(await screen.findByText(/Step 3 of 4/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(await screen.findByText(/Step 4 of 4/i)).toBeTruthy();
+
+    // On the last step the primary button is "Done", not "Next".
+    expect(screen.queryByRole("button", { name: /^Next$/i })).toBeNull();
+    const doneBtn = screen.getByRole("button", { name: /Done/i });
+    expect(doneBtn).toBeTruthy();
+
+    fireEvent.click(doneBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Step 4 of 4/i)).toBeNull();
+      expect(screen.queryByText(WELCOME_TEXT)).toBeNull();
+    });
+    expect(localStorage.getItem(SEEN_KEY)).toBe("1");
+  });
+
+  it("clicking 'Skip' on a step closes the tour and marks it seen", async () => {
+    render(<WorkspaceTour />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Show me/i }));
+    expect(await screen.findByText(/Step 1 of 4/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Skip/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Step 1 of 4/i)).toBeNull();
+      expect(screen.queryByText(WELCOME_TEXT)).toBeNull();
+    });
+    expect(localStorage.getItem(SEEN_KEY)).toBe("1");
+  });
 });

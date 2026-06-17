@@ -84,6 +84,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
+import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { WorkspaceAccount } from "./workspace-account";
@@ -483,6 +484,7 @@ export function WorkspaceSidebar({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [importOpen, setImportOpen] = useState(false);
+  const [teamspaceOpen, setTeamspaceOpen] = useState(false);
   // Which create action is mid-flight, so its trigger can show a spinner during
   // the ~2s create+navigate round trip instead of looking frozen.
   const [creating, setCreating] = useState<null | "page" | "db">(null);
@@ -554,9 +556,8 @@ export function WorkspaceSidebar({
       go(await createDatabase(null, "Untitled", undefined, teamspaceId)),
     );
   };
-  const newTeamspace = () => {
-    const name = window.prompt("Teamspace name");
-    if (!name?.trim()) return;
+  const newTeamspace = () => setTeamspaceOpen(true);
+  const submitTeamspace = (name: string) => {
     startTransition(async () => {
       await createTeamspace(name.trim());
       broadcastWorkspaceTreeChanged();
@@ -952,6 +953,11 @@ export function WorkspaceSidebar({
         </div>
 
         <ImportMarkdownDialog open={importOpen} onOpenChange={setImportOpen} />
+        <CreateTeamspaceDialog
+          open={teamspaceOpen}
+          onOpenChange={setTeamspaceOpen}
+          onSubmit={submitTeamspace}
+        />
       </aside>
     </TreeContext.Provider>
   );
