@@ -916,8 +916,18 @@ export function WorkspaceSidebar({
         </nav>
 
         <div className="space-y-1 border-t px-2 py-3">
-          {/* Templates / Import / Integrations / Trash live under one Settings
-              menu so they don't eat vertical nav space. */}
+          {/* Bin & Restore — deleted pages live here and are restored from this
+              page. Pulled out of the Settings menu into its own entry so it's
+              one click away. */}
+          <Link
+            href="/workspace/trash"
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-muted"
+          >
+            <Trash2 className="h-4 w-4 text-muted-foreground" />
+            Bin &amp; Restore
+          </Link>
+          {/* Templates / Import / Integrations live under one Settings menu so
+              they don't eat vertical nav space. */}
           <DropdownMenu>
             <DropdownMenuTrigger
               data-tour="settings"
@@ -946,12 +956,6 @@ export function WorkspaceSidebar({
               <DropdownMenuItem asChild>
                 <Link href="/workspace/integrations">
                   <Plug className="mr-2 h-4 w-4" /> Integrations
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem asChild>
-                <Link href="/workspace/trash">
-                  <Trash2 className="mr-2 h-4 w-4" /> Trash
                 </Link>
               </DropdownMenuItem>
             </DropdownMenuContent>
