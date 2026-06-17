@@ -31,6 +31,7 @@ import {
   PanelLeftClose,
   PanelLeft,
   Sparkles,
+  Lock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -746,12 +747,52 @@ export function WorkspaceSidebar({
             href="/workspace"
           />
           <div data-tour="new-page">
-            <Row
-              icon={<FilePlus2 className="h-4 w-4 text-muted-foreground" />}
-              label="New page"
-              onClick={newPage}
-              loading={creating === "page"}
-            />
+            {teamspaces.length === 0 ? (
+              // No teamspaces yet → a new page can only be Private, so skip the
+              // prompt and create it directly.
+              <Row
+                icon={<FilePlus2 className="h-4 w-4 text-muted-foreground" />}
+                label="New page"
+                onClick={newPage}
+                loading={creating === "page"}
+              />
+            ) : (
+              // Teamspaces exist → ask where the page should live (Private or a
+              // specific teamspace) instead of silently dropping it in Private.
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  disabled={pending}
+                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-muted"
+                >
+                  {creating === "page" ? (
+                    <BusyInline label="Creating" />
+                  ) : (
+                    <>
+                      <FilePlus2 className="h-4 w-4 text-muted-foreground" />
+                      New page
+                    </>
+                  )}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-56">
+                  <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+                    Create page in…
+                  </div>
+                  <DropdownMenuItem onClick={newPage}>
+                    <Lock className="mr-2 h-4 w-4" /> Private
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  {teamspaces.map((ts) => (
+                    <DropdownMenuItem
+                      key={ts.id}
+                      onClick={() => newPageInTeamspace(ts.id)}
+                    >
+                      <Users className="mr-2 h-4 w-4" />
+                      <span className="truncate">{ts.name}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
         </div>
 
