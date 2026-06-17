@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { UserPlus, X } from "lucide-react";
+import { Clock, UserPlus, X } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -19,6 +19,8 @@ import {
   addTeamspaceMember,
   removeTeamspaceMember,
   inviteTeamspaceMemberByEmail,
+  getTeamspacePendingInvites,
+  cancelTeamspaceInvite,
 } from "@/lib/actions/workspace";
 
 interface Member {
@@ -33,6 +35,12 @@ interface OrgPerson {
   name: string;
   email: string | null;
   avatar_url: string | null;
+}
+
+interface PendingInvite {
+  id: string;
+  email: string;
+  created_at: string;
 }
 
 // Manage the explicit member list of an existing teamspace. Lists current
@@ -54,6 +62,7 @@ export function ManageTeamspaceMembersDialog({
 }: Props) {
   const [members, setMembers] = useState<Member[]>([]);
   const [people, setPeople] = useState<OrgPerson[]>([]);
+  const [invites, setInvites] = useState<PendingInvite[]>([]);
   const [loading, setLoading] = useState(false);
   const [pending, startTransition] = useTransition();
   const [email, setEmail] = useState("");
@@ -63,18 +72,21 @@ export function ManageTeamspaceMembersDialog({
     if (!open) {
       setMembers([]);
       setPeople([]);
+      setInvites([]);
       return;
     }
     setLoading(true);
-    // Serialised on purpose: both actions call getCurrentUser(), which reads
+    // Serialised on purpose: these actions call getCurrentUser(), which reads
     // auth cookies, and overlapping cookie reads from parallel server actions
-    // are flaky under Next 16 Turbopack. Two sequential calls stay reliable.
+    // are flaky under Next 16 Turbopack. Sequential calls stay reliable.
     (async () => {
       try {
         const current = await getTeamspaceMembers(teamspaceId);
         setMembers(current);
         const org = await getWorkspaceOrgPeople();
         setPeople(org);
+        const pendingInvites = await getTeamspacePendingInvites(teamspaceId);
+        setInvites(pendingInvites);
       } catch (err) {
         console.error("[ManageTeamspaceMembers] load failed", err);
       } finally {
@@ -122,6 +134,13 @@ export function ManageTeamspaceMembersDialog({
       } else if (res.status === "invited") {
         toast.success(`Invite sent to ${value}`);
         setEmail("");
+        // Refresh the pending list so the new invite shows up immediately.
+        try {
+          const pendingInvites = await getTeamspacePendingInvites(teamspaceId);
+          setInvites(pendingInvites);
+        } catch (err) {
+          console.error("[ManageTeamspaceMembers] invite refresh failed", err);
+        }
       } else {
         toast.error(res.message ?? "Couldn't add this person.");
       }
@@ -135,6 +154,15 @@ export function ManageTeamspaceMembersDialog({
       const ok = await removeTeamspaceMember(teamspaceId, personId);
       if (ok) {
         setMembers((prev) => prev.filter((m) => m.person_id !== personId));
+      }
+    });
+  };
+
+  const handleCancelInvite = (inviteId: string) => {
+    startTransition(async () => {
+      const ok = await cancelTeamspaceInvite(inviteId);
+      if (ok) {
+        setInvites((prev) => prev.filter((i) => i.id !== inviteId));
       }
     });
   };
@@ -196,6 +224,42 @@ export function ManageTeamspaceMembersDialog({
                 </div>
               ))}
             </div>
+
+            {/* Pending invites */}
+            {invites.length > 0 && (
+              <div className="space-y-1 border-t pt-3">
+                <div className="text-xs text-muted-foreground mb-1">
+                  Pending invites
+                </div>
+                {invites.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="flex items-center gap-2 py-1.5 px-1 rounded hover:bg-muted/50"
+                  >
+                    <Avatar className="h-7 w-7">
+                      <AvatarFallback>
+                        {(inv.email || "?")[0].toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm truncate">{inv.email}</div>
+                      <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <Clock className="h-3 w-3" />
+                        Invited · pending
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleCancelInvite(inv.id)}
+                      disabled={pending}
+                      title="Cancel invite"
+                      className="h-7 w-7 flex items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-muted"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Add people */}
             <div className="space-y-1 border-t pt-3">

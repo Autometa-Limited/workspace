@@ -616,7 +616,38 @@ Open the workspace: ${workspaceUrl}
     return { ok: true, status: "added" };
   }
 
-  // Unknown email → send a sign-in invite only. No people row is created.
+  // Unknown email → record a pending invite, then send a sign-in invite.
+  // No people row is created here — that happens when the invitee signs in
+  // and ensureSelfServeWorkspace() consumes the pending invite. We org-scope
+  // via teamspace.org_id (already confirmed == user.org_id above) and use
+  // user.id as invited_by (the current person id in the teamspace's org —
+  // mirrors how addTeamspaceMember derives added_by).
+  const { error: inviteErr } = await supabase
+    .from("workspace_teamspace_invites")
+    .insert({
+      org_id: teamspace.org_id as string,
+      teamspace_id: teamspaceId,
+      email: cleanEmail,
+      invited_by: user.id,
+      status: "pending",
+    });
+  if (inviteErr) {
+    if (inviteErr.code === "42P01") {
+      // Table not created yet (migration not applied) — still send the
+      // invite email so the flow works; the pending row just won't exist.
+      console.warn(
+        "inviteTeamspaceMemberByEmail: workspace_teamspace_invites table missing; sending invite without recording pending row.",
+      );
+    } else if (inviteErr.code === "23505") {
+      // Already a pending invite for this (teamspace, email) — harmless.
+    } else {
+      console.error(
+        "inviteTeamspaceMemberByEmail pending-invite insert failed:",
+        inviteErr,
+      );
+    }
+  }
+
   const subject = `${user.name} invited you to ${orgName} on Autometa Workspace`;
   const text = `Hi,
 
@@ -652,6 +683,86 @@ Sign in: ${signInUrl}
     };
   }
   return { ok: true, status: "invited" };
+}
+
+// List the still-pending email invites for a teamspace (so the Manage Members
+// dialog can show "invited · pending" rows). Org-scoped: the caller's org must
+// own the teamspace. Returns [] if the invites table doesn't exist yet.
+export async function getTeamspacePendingInvites(teamspaceId: string): Promise<
+  Array<{ id: string; email: string; created_at: string }>
+> {
+  const user = await getCurrentUser();
+  if (!user) return [];
+
+  const supabase = await createAdminClient();
+
+  // Resolve teamspace org and enforce the caller's org matches.
+  const { data: teamspace, error: tsErr } = await supabase
+    .from("workspace_teamspaces")
+    .select("id, org_id")
+    .eq("id", teamspaceId)
+    .maybeSingle();
+  if (tsErr || !teamspace) return [];
+  if ((teamspace.org_id as string) !== user.org_id) return [];
+
+  const { data, error } = await supabase
+    .from("workspace_teamspace_invites")
+    .select("id, email, created_at")
+    .eq("teamspace_id", teamspaceId)
+    .eq("status", "pending")
+    .order("created_at", { ascending: true });
+  if (error) {
+    // Missing table (migration not applied) → behave as "no pending invites".
+    if (error.code !== "42P01") {
+      console.error("Error fetching teamspace pending invites:", error);
+    }
+    return [];
+  }
+  return (data ?? []).map((row) => ({
+    id: row.id as string,
+    email: row.email as string,
+    created_at: row.created_at as string,
+  }));
+}
+
+// Cancel (delete) a pending teamspace invite. Org-scoped: we confirm the
+// invite's teamspace belongs to the caller's org before deleting.
+export async function cancelTeamspaceInvite(
+  inviteId: string,
+): Promise<boolean> {
+  const user = await getCurrentUser();
+  if (!user) return false;
+
+  const supabase = await createAdminClient();
+
+  // Load the invite + its teamspace org to enforce org scope.
+  const { data: invite, error: invErr } = await supabase
+    .from("workspace_teamspace_invites")
+    .select("id, teamspace_id, workspace_teamspaces(org_id)")
+    .eq("id", inviteId)
+    .maybeSingle();
+  if (invErr) {
+    if (invErr.code !== "42P01") {
+      console.error("Error loading teamspace invite:", invErr);
+    }
+    return false;
+  }
+  if (!invite) return false;
+
+  const ts = invite.workspace_teamspaces as unknown as
+    | { org_id: string }
+    | null;
+  if (!ts || ts.org_id !== user.org_id) return false;
+
+  const { error: delErr } = await supabase
+    .from("workspace_teamspace_invites")
+    .delete()
+    .eq("id", inviteId);
+  if (delErr) {
+    console.error("Error cancelling teamspace invite:", delErr);
+    return false;
+  }
+  return true;
 }
 
 function escapeHtmlInvite(s: string): string {

@@ -75,6 +75,142 @@ export async function ensureSelfServeWorkspace(): Promise<EnsureSelfServeResult>
 
   const admin = await createAdminClient();
 
+  // Derive a friendly display name. Prefer the OAuth-provided full name,
+  // then `name`, then the email local-part. Computed up-front because invite
+  // consumption may need it to create a people row.
+  const metadata = user.user_metadata as Record<string, unknown> | null;
+  const metaFullName =
+    typeof metadata?.full_name === "string" ? metadata.full_name.trim() : "";
+  const metaName =
+    typeof metadata?.name === "string" ? metadata.name.trim() : "";
+  const emailLocalPart = user.email.split("@")[0] ?? "";
+  const displayName = metaFullName || metaName || emailLocalPart || "New User";
+
+  // Consume any pending teamspace invites for this email BEFORE provisioning
+  // a personal org. An invited user should join the inviter's org + teamspace
+  // rather than get a fresh personal org. Fully defensive: any error (most
+  // importantly 42P01 = table not created yet) skips this step and falls
+  // through to the existing behavior, so sign-in never breaks.
+  try {
+    const { data: invites, error: invErr } = await admin
+      .from("workspace_teamspace_invites")
+      .select("id, org_id, teamspace_id, invited_by")
+      .ilike("email", user.email)
+      .eq("status", "pending");
+
+    if (!invErr && invites && invites.length > 0) {
+      let firstOrgId: string | null = null;
+
+      for (const invite of invites) {
+        const inviteOrgId = invite.org_id as string;
+        const teamspaceId = invite.teamspace_id as string;
+        const invitedBy = (invite.invited_by as string | null) ?? null;
+
+        // (a) Ensure a people row for this user in invite.org_id.
+        let personId: string | null = null;
+
+        // Look up by (org_id, auth_user_id) first.
+        const { data: byAuth } = await admin
+          .from("people")
+          .select("id")
+          .eq("org_id", inviteOrgId)
+          .eq("auth_user_id", user.id)
+          .maybeSingle();
+        if (byAuth) {
+          personId = byAuth.id as string;
+        } else {
+          // Then by (org_id, email) — heal auth_user_id if the row exists
+          // but was created without it.
+          const { data: byEmail } = await admin
+            .from("people")
+            .select("id, auth_user_id")
+            .eq("org_id", inviteOrgId)
+            .ilike("email", user.email)
+            .maybeSingle();
+          if (byEmail) {
+            personId = byEmail.id as string;
+            if ((byEmail.auth_user_id as string | null) !== user.id) {
+              await admin
+                .from("people")
+                .update({ auth_user_id: user.id, is_active: true })
+                .eq("id", personId);
+            }
+          }
+        }
+
+        // Create the people row if still not found.
+        if (!personId) {
+          const { data: createdPerson, error: personErr } = await admin
+            .from("people")
+            .insert({
+              org_id: inviteOrgId,
+              auth_user_id: user.id,
+              email: user.email,
+              name: displayName,
+              role: "member",
+              is_on_leave: false,
+              include_in_standup: false,
+              is_active: true,
+            })
+            .select("id")
+            .single();
+          if (personErr || !createdPerson) {
+            console.error(
+              "ensureSelfServeWorkspace invite people insert failed:",
+              personErr,
+            );
+            continue; // skip this invite; don't break sign-in
+          }
+          personId = createdPerson.id as string;
+        }
+
+        // (b) Add to the teamspace (idempotent).
+        const { error: memberErr } = await admin
+          .from("workspace_teamspace_members")
+          .upsert(
+            {
+              teamspace_id: teamspaceId,
+              person_id: personId,
+              added_by: invitedBy,
+            },
+            { onConflict: "teamspace_id,person_id" },
+          );
+        if (memberErr) {
+          console.error(
+            "ensureSelfServeWorkspace invite member upsert failed:",
+            memberErr,
+          );
+        }
+
+        // (c) Mark the invite accepted.
+        await admin
+          .from("workspace_teamspace_invites")
+          .update({ status: "accepted", accepted_at: new Date().toISOString() })
+          .eq("id", invite.id as string);
+
+        if (!firstOrgId) firstOrgId = inviteOrgId;
+      }
+
+      // If at least one invite was consumed, activate the first invited org
+      // and return early — do NOT create a personal org.
+      if (firstOrgId) {
+        const { data: firstOrg } = await admin
+          .from("organizations")
+          .select("slug")
+          .eq("id", firstOrgId)
+          .maybeSingle();
+        const firstSlug = (firstOrg?.slug as string | undefined) ?? undefined;
+        await setSelectedOrgId(firstOrgId);
+        if (firstSlug) await setSelectedOrgSlug(firstSlug);
+        return { ok: true, orgId: firstOrgId, slug: firstSlug, created: false };
+      }
+    }
+  } catch (err) {
+    // Missing table or any unexpected failure → skip invite consumption and
+    // fall through to existing onboarding. Sign-in must never break here.
+    console.warn("ensureSelfServeWorkspace invite consumption skipped:", err);
+  }
+
   // Idempotency: if this auth user already has a person row, just activate
   // that org and return without provisioning anything new.
   const { data: existing } = await admin
@@ -96,17 +232,6 @@ export async function ensureSelfServeWorkspace(): Promise<EnsureSelfServeResult>
     }
     return { ok: true, orgId: existing.org_id, created: false };
   }
-
-  // Derive a friendly display name. Prefer the OAuth-provided full name,
-  // then `name`, then the email local-part.
-  const metadata = user.user_metadata as Record<string, unknown> | null;
-  const metaFullName =
-    typeof metadata?.full_name === "string" ? metadata.full_name.trim() : "";
-  const metaName =
-    typeof metadata?.name === "string" ? metadata.name.trim() : "";
-  const emailLocalPart = user.email.split("@")[0] ?? "";
-  const displayName =
-    metaFullName || metaName || emailLocalPart || "New User";
 
   const orgName = `${displayName}'s Workspace`;
   const slugBase = slugifyBase(emailLocalPart || displayName);
