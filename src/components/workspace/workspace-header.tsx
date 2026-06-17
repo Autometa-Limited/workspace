@@ -17,7 +17,6 @@ import { DownloadSimple as Download } from "@phosphor-icons/react/dist/csr/Downl
 import { Copy } from "@phosphor-icons/react/dist/csr/Copy";
 import { FolderOpen } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { Lock } from "@phosphor-icons/react/dist/csr/Lock";
-import { Users } from "@phosphor-icons/react/dist/csr/Users";
 import { LockOpen } from "@phosphor-icons/react/dist/csr/LockOpen";
 import { Sliders } from "@phosphor-icons/react/dist/csr/Sliders";
 import { MoveToTeamspaceDialog } from "./move-to-teamspace-dialog";
@@ -349,31 +348,17 @@ export function WorkspaceHeader({
     <header className="sticky top-0 z-10 flex h-12 items-center border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       {/* Breadcrumb trail */}
       <nav className="flex items-center gap-1 min-w-0 overflow-hidden text-sm">
-        {/* Workspace home — always-available way back to the home grid. The
-            leading glyph reflects the page's scope: a lock for Private pages,
-            a members icon inside a teamspace, else home. It still links to
-            /workspace (accessible name stays "Workspace home"); the title
-            tooltip carries the scope hint. */}
-        {(() => {
-          const isPrivate = currentTeamspaceId === null;
-          const inTeamspace = typeof currentTeamspaceId === "string";
-          const ScopeIcon = isPrivate ? Lock : inTeamspace ? Users : Home;
-          const tip = isPrivate
-            ? "Private · back to workspace home"
-            : inTeamspace
-              ? `${currentTeamspaceName || "Teamspace"} · back to workspace home`
-              : "Workspace home";
-          return (
-            <Link
-              href="/workspace"
-              title={tip}
-              aria-label="Workspace home"
-              className="mr-0.5 flex shrink-0 items-center justify-center rounded px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <ScopeIcon className="h-4 w-4" />
-            </Link>
-          );
-        })()}
+        {/* Home — first in the trail (house icon), back to the workspace home
+            grid. Followed by the scope root (lock for Private / teamspace
+            icon), then the page crumbs. */}
+        <Link
+          href="/workspace"
+          title="Workspace home"
+          aria-label="Workspace home"
+          className="mr-0.5 flex shrink-0 items-center justify-center rounded px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Home className="h-4 w-4" />
+        </Link>
         {pageType === "database_row" && (
           <button
             type="button"
@@ -393,7 +378,12 @@ export function WorkspaceHeader({
         <Popover open={rootOpen} onOpenChange={setRootOpen}>
           <PopoverTrigger asChild>
             <button className="flex items-center gap-1.5 px-1.5 py-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0 max-w-[160px]">
-              <TeamspaceIcon icon={currentTeamspaceIcon} className="h-4 w-4" />
+              {/* Private scope gets a lock; a real teamspace shows its own icon. */}
+              {currentTeamspaceId === null ? (
+                <Lock className="h-4 w-4 shrink-0" />
+              ) : (
+                <TeamspaceIcon icon={currentTeamspaceIcon} className="h-4 w-4" />
+              )}
               <span className="hidden sm:inline truncate">
                 {currentTeamspaceName || "Workspace"}
               </span>
