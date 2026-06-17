@@ -587,23 +587,23 @@ export async function inviteTeamspaceMemberByEmail(
     const subject = `You've been added to the "${teamspaceName}" teamspace`;
     const text = `Hi ${personName},
 
-${user.name} added you to the "${teamspaceName}" teamspace in ${orgName} on AI Labs Workspace.
+${user.name} added you to the "${teamspaceName}" teamspace in ${orgName} on Autometa Workspace.
 
 Open the workspace: ${workspaceUrl}
 
-— AI Labs Workspace`;
+— Autometa Workspace`;
     const html = `<!doctype html>
 <html>
   <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#f5f5f5; padding:24px; margin:0;">
     <div style="max-width:560px; margin:0 auto; background:#ffffff; border-radius:12px; padding:28px; border:1px solid #e5e5e5;">
-      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">AI Labs Workspace</p>
+      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">Autometa Workspace</p>
       <h1 style="margin:0 0 16px; font-size:20px; color:#111;">You've been added to a teamspace</h1>
       <p style="margin:0 0 20px; color:#333; font-size:15px; line-height:1.5;">
         Hi ${escapeHtmlInvite(personName)},<br/><br/>
         ${escapeHtmlInvite(user.name)} added you to the <strong>${escapeHtmlInvite(teamspaceName)}</strong> teamspace in ${escapeHtmlInvite(orgName)}.
       </p>
       <a href="${workspaceUrl}" style="display:inline-block; background:#111; color:#fff; padding:10px 20px; border-radius:8px; text-decoration:none; font-size:14px; font-weight:500;">Open workspace</a>
-      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated notification from AI Labs Workspace.</p>
+      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated notification from Autometa Workspace.</p>
     </div>
   </body>
 </html>`;
@@ -617,28 +617,28 @@ Open the workspace: ${workspaceUrl}
   }
 
   // Unknown email → send a sign-in invite only. No people row is created.
-  const subject = `${user.name} invited you to ${orgName} on AI Labs Workspace`;
+  const subject = `${user.name} invited you to ${orgName} on Autometa Workspace`;
   const text = `Hi,
 
-${user.name} has invited you to join ${orgName} on AI Labs Workspace.
+${user.name} has invited you to join ${orgName} on Autometa Workspace.
 
 To accept, sign in with your Google account at the link below. Your account will be created automatically when you sign in.
 
 Sign in: ${signInUrl}
 
-— AI Labs Workspace`;
+— Autometa Workspace`;
   const html = `<!doctype html>
 <html>
   <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#f5f5f5; padding:24px; margin:0;">
     <div style="max-width:560px; margin:0 auto; background:#ffffff; border-radius:12px; padding:28px; border:1px solid #e5e5e5;">
-      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">AI Labs Workspace</p>
+      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">Autometa Workspace</p>
       <h1 style="margin:0 0 16px; font-size:20px; color:#111;">You've been invited</h1>
       <p style="margin:0 0 20px; color:#333; font-size:15px; line-height:1.5;">
-        ${escapeHtmlInvite(user.name)} has invited you to join <strong>${escapeHtmlInvite(orgName)}</strong> on AI Labs Workspace.<br/><br/>
+        ${escapeHtmlInvite(user.name)} has invited you to join <strong>${escapeHtmlInvite(orgName)}</strong> on Autometa Workspace.<br/><br/>
         Sign in with your Google account to accept — your account is created automatically when you sign in.
       </p>
       <a href="${signInUrl}" style="display:inline-block; background:#111; color:#fff; padding:10px 20px; border-radius:8px; text-decoration:none; font-size:14px; font-weight:500;">Sign in to join</a>
-      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated invitation from AI Labs Workspace.</p>
+      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated invitation from Autometa Workspace.</p>
     </div>
   </body>
 </html>`;
