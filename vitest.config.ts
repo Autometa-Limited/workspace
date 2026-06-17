@@ -117,6 +117,10 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      // The real `server-only` package throws outside an RSC bundle, which
+      // breaks Vitest for any test that transitively imports a server-only
+      // module (e.g. src/lib/realtime/broadcast). Resolve it to a no-op stub.
+      "server-only": path.resolve(__dirname, "./src/test/empty-module.ts"),
     },
   },
 });
