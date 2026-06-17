@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
 // updateSession builds a real Supabase server client via createServerClient
@@ -35,60 +35,95 @@ beforeEach(() => {
   }));
 });
 
-describe("updateSession — unauthenticated", () => {
-  it.each(["/workspace", "/workspace/abc", "/"])(
-    "redirects %s to /login (no session)",
-    async (path) => {
+// The production auth gate is skipped outside production (local "no-login test
+// mode"). vitest runs with NODE_ENV="test", so these gate assertions must force
+// production for the duration of the block, then restore.
+describe("updateSession — production auth gate", () => {
+  beforeEach(() => {
+    vi.stubEnv("NODE_ENV", "production");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  describe("unauthenticated", () => {
+    it.each(["/workspace", "/workspace/abc", "/"])(
+      "redirects %s to /login (no session)",
+      async (path) => {
+        setUser(null);
+        const res = await updateSession(makeRequest(path));
+        // NextResponse.redirect uses a 307 by default.
+        expect([307, 308]).toContain(res.status);
+        const location = res.headers.get("location");
+        expect(location).toBeTruthy();
+        expect(new URL(location!).pathname).toBe("/login");
+      },
+    );
+
+    it("lets /login through without redirecting to /login", async () => {
       setUser(null);
-      const res = await updateSession(makeRequest(path));
-      // NextResponse.redirect uses a 307 by default.
+      const res = await updateSession(makeRequest("/login"));
+      const location = res.headers.get("location");
+      // Pass-through NextResponse.next() carries no redirect Location.
+      if (location) {
+        expect(new URL(location, "http://localhost:3000").pathname).not.toBe(
+          "/login",
+        );
+      } else {
+        expect(location).toBeNull();
+      }
+    });
+
+    it("lets the OAuth callback /auth/callback through", async () => {
+      setUser(null);
+      const res = await updateSession(makeRequest("/auth/callback"));
+      expect(res.headers.get("location")).toBeNull();
+    });
+
+    it("lets API routes /api/... through", async () => {
+      setUser(null);
+      const res = await updateSession(makeRequest("/api/anything"));
+      expect(res.headers.get("location")).toBeNull();
+    });
+  });
+
+  describe("authenticated", () => {
+    it("redirects a signed-in user off /login to /workspace", async () => {
+      setUser({ id: "u1" });
+      const res = await updateSession(makeRequest("/login"));
       expect([307, 308]).toContain(res.status);
       const location = res.headers.get("location");
       expect(location).toBeTruthy();
-      expect(new URL(location!).pathname).toBe("/login");
-    },
-  );
+      expect(new URL(location!).pathname).toBe("/workspace");
+    });
 
-  it("lets /login through without redirecting to /login", async () => {
-    setUser(null);
-    const res = await updateSession(makeRequest("/login"));
-    const location = res.headers.get("location");
-    // Pass-through NextResponse.next() carries no redirect Location.
-    if (location) {
-      expect(new URL(location, "http://localhost:3000").pathname).not.toBe(
-        "/login",
-      );
-    } else {
-      expect(location).toBeNull();
-    }
-  });
-
-  it("lets the OAuth callback /auth/callback through", async () => {
-    setUser(null);
-    const res = await updateSession(makeRequest("/auth/callback"));
-    expect(res.headers.get("location")).toBeNull();
-  });
-
-  it("lets API routes /api/... through", async () => {
-    setUser(null);
-    const res = await updateSession(makeRequest("/api/anything"));
-    expect(res.headers.get("location")).toBeNull();
+    it("lets a signed-in user reach /workspace", async () => {
+      setUser({ id: "u1" });
+      const res = await updateSession(makeRequest("/workspace"));
+      expect(res.headers.get("location")).toBeNull();
+    });
   });
 });
 
-describe("updateSession — authenticated", () => {
-  it("redirects a signed-in user off /login to /workspace", async () => {
-    setUser({ id: "u1" });
-    const res = await updateSession(makeRequest("/login"));
-    expect([307, 308]).toContain(res.status);
-    const location = res.headers.get("location");
-    expect(location).toBeTruthy();
-    expect(new URL(location!).pathname).toBe("/workspace");
+// Outside production the auth gate is bypassed entirely so local testing works
+// without a real Supabase session. An unauthenticated request to a protected
+// path must pass through (no /login redirect).
+describe("updateSession — local dev bypass", () => {
+  beforeEach(() => {
+    vi.stubEnv("NODE_ENV", "development");
   });
 
-  it("lets a signed-in user reach /workspace", async () => {
-    setUser({ id: "u1" });
-    const res = await updateSession(makeRequest("/workspace"));
-    expect(res.headers.get("location")).toBeNull();
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
+
+  it.each(["/workspace", "/workspace/abc"])(
+    "does NOT redirect unauthenticated %s to /login",
+    async (path) => {
+      setUser(null);
+      const res = await updateSession(makeRequest(path));
+      expect(res.headers.get("location")).toBeNull();
+    },
+  );
 });
