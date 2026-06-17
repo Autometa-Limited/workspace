@@ -6,9 +6,9 @@ import { test, expect } from "@playwright/test";
 test.describe("workspace golden paths", () => {
   test("home loads with the hero + create actions", async ({ page }) => {
     await page.goto("/workspace");
-    await expect(
-      page.getByRole("heading", { name: /all-in-one/i }),
-    ).toBeVisible();
+    // Hero copy ("Your all-in-one workspace.") renders via the Display
+    // component, not a semantic heading — match on text, not role.
+    await expect(page.getByText(/all-in-one/i).first()).toBeVisible();
     await expect(
       page.getByRole("button", { name: /new page/i }).first(),
     ).toBeVisible();
@@ -17,13 +17,20 @@ test.describe("workspace golden paths", () => {
     ).toBeVisible();
   });
 
-  test("the sidebar shows workspace nav, not OKR nav", async ({ page }) => {
+  test("the sidebar shows workspace nav under a Settings menu", async ({
+    page,
+  }) => {
     await page.goto("/workspace");
     await expect(page.getByText("Teamspaces").first()).toBeVisible();
-    await expect(page.getByText("Templates").first()).toBeVisible();
-    await expect(page.getByText("Trash").first()).toBeVisible();
-    // OKR app navigation must not leak into the workspace sidebar.
-    await expect(page.getByText("Integrations")).toHaveCount(0);
+    // Templates / Import / Integrations / Trash were consolidated into a single
+    // sidebar Settings menu — they live inside it, not as top-level rows.
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    await expect(page.getByRole("menuitem", { name: /Templates/i })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /Trash/i })).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: /Integrations/i }),
+    ).toBeVisible();
+    // OKR-only nav must never leak into the workspace.
     await expect(page.getByText("Migration")).toHaveCount(0);
   });
 

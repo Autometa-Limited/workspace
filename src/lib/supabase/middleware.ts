@@ -51,6 +51,17 @@ export async function updateSession(
 
   const { pathname } = request.nextUrl;
 
+  // Local dev runs in "no-login test mode": getCurrentUser() falls back to a
+  // fixed staging person so the workspace renders without a real Supabase
+  // session. Gating routes on getUser() here would bounce every local
+  // navigation to /login (and, because the Supabase Site URL points at
+  // production, the Google flow then lands on the cloud app). Skip the auth
+  // gate outside production so local testing works; production keeps protected
+  // routes.
+  if (process.env.NODE_ENV !== "production") {
+    return supabaseResponse;
+  }
+
   // Paths reachable WITHOUT a session: the login page, the OAuth callback
   // (/auth/...), and API routes (they enforce their own auth). Next internals
   // and static assets never reach here thanks to the matcher in

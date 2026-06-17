@@ -35,6 +35,9 @@ import {
   getAllOrgTemplates,
   applyTemplateToPage,
 } from "@/lib/actions/workspace";
+import { workspacePageHref } from "@/lib/utils/page-slug";
+import { broadcastWorkspaceTreeChanged } from "@/lib/workspace/tree-broadcast";
+import { toast } from "sonner";
 import { AskAiDialog } from "./ask-ai-dialog";
 // CreateTemplateDialog renders a BlockNote editor preview, and BlockNote
 // touches `window` during useMemo at module init. Importing eagerly inside
@@ -84,6 +87,15 @@ export function EmptyPageActions({
     setTemplatesLoaded(true);
   };
 
+  // Force a re-fetch (ignores the loaded guard). Used after creating a
+  // template so the just-saved one shows in the dropdowns immediately —
+  // otherwise the cached list hides it and the user thinks it vanished.
+  const reloadTemplates = async () => {
+    const list = await getAllOrgTemplates();
+    setTemplates(list);
+    setTemplatesLoaded(true);
+  };
+
   // Avoid an unused-import warning if useEffect ends up unused; this hook
   // intentionally runs only once to make the import side-effect free.
   useEffect(() => {
@@ -95,7 +107,12 @@ export function EmptyPageActions({
     setApplyingTemplate(true);
     try {
       const ok = await applyTemplateToPage(pageId, templateId);
-      if (ok) router.refresh();
+      if (ok) {
+        toast.success("Template applied to this page");
+        router.refresh();
+      } else {
+        toast.error("Couldn't apply the template. Please try again.");
+      }
     } finally {
       setApplyingTemplate(false);
     }
@@ -105,7 +122,10 @@ export function EmptyPageActions({
     if (isCreating) return;
     setIsCreating(true);
     try {
-      // Inline database — parented to current page so it shows below the editor.
+      // Create the database as a child of the current page, then open it.
+      // The regular page renderer doesn't surface child databases inline, so
+      // staying put left the DB invisible ("db nahi bnta"). Navigating to the
+      // new database page lands the user on the working table/board/calendar.
       const db = await createDatabase(
         pageId,
         "Untitled",
@@ -114,8 +134,8 @@ export function EmptyPageActions({
         viewType,
       );
       if (db) {
-        // Refresh current route so the new inline DB appears below the editor.
-        router.refresh();
+        broadcastWorkspaceTreeChanged();
+        router.push(workspacePageHref(orgSlug, { id: db.id, title: db.title }));
       }
     } finally {
       setIsCreating(false);
@@ -295,6 +315,7 @@ export function EmptyPageActions({
         }}
         initialPrompt={createTemplateInitialPrompt}
         orgSlug={orgSlug}
+        onCreated={reloadTemplates}
       />
     </TooltipProvider>
   );
