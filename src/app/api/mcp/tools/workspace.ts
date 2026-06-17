@@ -2141,7 +2141,16 @@ export async function createPageFromTemplate(
   const propertiesJsonb: Record<string, unknown> = {};
   for (const [name, value] of propEntries) {
     const propId = propMap.get(name);
-    if (propId && value != null) propertiesJsonb[propId] = value;
+    if (propId && value != null) {
+      // Same canonicalisation as create/update row value — a template's
+      // default select/status value must land as the option label, not an id,
+      // or rows created from it won't group/filter consistently.
+      propertiesJsonb[propId] = await normalizeRowValueForWrite(
+        supabase,
+        propId,
+        value,
+      );
+    }
   }
   const hasContent =
     Array.isArray(templateContent) && templateContent.length > 0;
