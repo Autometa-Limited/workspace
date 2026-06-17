@@ -1383,13 +1383,17 @@ function parseOptionList(raw: unknown): { id?: string; label: string }[] {
   }
   const obj = (o ?? {}) as Record<string, unknown>;
   if (Array.isArray(obj.options)) {
-    return (obj.options as Array<{ id?: string; label: string }>).map((x) => ({
-      id: x.id,
-      label: x.label,
-    }));
+    // Guard against malformed option entries (missing/non-string label) read
+    // straight from database_properties.options — otherwise a later
+    // `label.toLowerCase()` would throw on bad data.
+    return (obj.options as Array<{ id?: string; label?: unknown }>)
+      .filter((x) => x && typeof x.label === "string")
+      .map((x) => ({ id: x.id, label: x.label as string }));
   }
   if (Array.isArray(obj.values)) {
-    return (obj.values as string[]).map((v) => ({ label: v }));
+    return (obj.values as unknown[])
+      .filter((v) => typeof v === "string")
+      .map((v) => ({ label: v as string }));
   }
   return [];
 }
