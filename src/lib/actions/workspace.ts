@@ -455,6 +455,42 @@ export async function getTeamspaceMembers(teamspaceId: string): Promise<
   });
 }
 
+// Org-scoped list of active people for member-picker UIs (e.g. choosing
+// members when creating a 'members'-visibility teamspace). Mirrors the
+// people query used by the share dialog bootstrap. Excludes the current
+// user — the creator is always seeded into the teamspace anyway, so
+// showing them in the picker would be redundant.
+export async function getWorkspaceOrgPeople(): Promise<
+  Array<{
+    id: string;
+    name: string;
+    email: string | null;
+    avatar_url: string | null;
+  }>
+> {
+  const user = await getCurrentUser();
+  if (!user) return [];
+
+  const supabase = await createAdminClient();
+  const { data, error } = await supabase
+    .from("people")
+    .select("id, name, email, avatar_url")
+    .eq("org_id", user.org_id)
+    .eq("is_active", true)
+    .neq("id", user.id)
+    .order("name");
+  if (error) {
+    console.error("Error fetching org people:", error);
+    return [];
+  }
+  return (data ?? []).map((p) => ({
+    id: p.id as string,
+    name: (p.name as string) ?? "",
+    email: (p.email as string) ?? null,
+    avatar_url: (p.avatar_url as string) ?? null,
+  }));
+}
+
 export async function updateTeamspace(
   teamspaceId: string,
   updates: {

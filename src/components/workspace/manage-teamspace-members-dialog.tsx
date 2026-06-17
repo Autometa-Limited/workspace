@@ -1,0 +1,208 @@
+"use client";
+
+import { useEffect, useState, useTransition } from "react";
+import { UserPlus, X } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import {
+  getTeamspaceMembers,
+  getWorkspaceOrgPeople,
+  addTeamspaceMember,
+  removeTeamspaceMember,
+} from "@/lib/actions/workspace";
+
+interface Member {
+  person_id: string;
+  name: string;
+  email: string;
+  avatar_url: string | null;
+}
+
+interface OrgPerson {
+  id: string;
+  name: string;
+  email: string | null;
+  avatar_url: string | null;
+}
+
+// Manage the explicit member list of an existing teamspace. Lists current
+// members and lets an admin add anyone else from the org or remove an
+// existing member. Backed by the teamspace-member server actions in
+// src/lib/actions/workspace.ts.
+interface Props {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  teamspaceId: string;
+  teamspaceName: string;
+}
+
+export function ManageTeamspaceMembersDialog({
+  open,
+  onOpenChange,
+  teamspaceId,
+  teamspaceName,
+}: Props) {
+  const [members, setMembers] = useState<Member[]>([]);
+  const [people, setPeople] = useState<OrgPerson[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [pending, startTransition] = useTransition();
+
+  useEffect(() => {
+    if (!open) {
+      setMembers([]);
+      setPeople([]);
+      return;
+    }
+    setLoading(true);
+    // Serialised on purpose: both actions call getCurrentUser(), which reads
+    // auth cookies, and overlapping cookie reads from parallel server actions
+    // are flaky under Next 16 Turbopack. Two sequential calls stay reliable.
+    (async () => {
+      try {
+        const current = await getTeamspaceMembers(teamspaceId);
+        setMembers(current);
+        const org = await getWorkspaceOrgPeople();
+        setPeople(org);
+      } catch (err) {
+        console.error("[ManageTeamspaceMembers] load failed", err);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [open, teamspaceId]);
+
+  const memberIds = new Set(members.map((m) => m.person_id));
+  const candidates = people.filter((p) => !memberIds.has(p.id));
+
+  const handleAdd = (p: OrgPerson) => {
+    startTransition(async () => {
+      const ok = await addTeamspaceMember(teamspaceId, p.id);
+      if (ok) {
+        setMembers((prev) => [
+          ...prev,
+          {
+            person_id: p.id,
+            name: p.name,
+            email: p.email ?? "",
+            avatar_url: p.avatar_url,
+          },
+        ]);
+      }
+    });
+  };
+
+  const handleRemove = (personId: string) => {
+    startTransition(async () => {
+      const ok = await removeTeamspaceMember(teamspaceId, personId);
+      if (ok) {
+        setMembers((prev) => prev.filter((m) => m.person_id !== personId));
+      }
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <UserPlus className="h-4 w-4" />
+            Members of "{teamspaceName}"
+          </DialogTitle>
+          <DialogDescription>
+            Control who can see this teamspace. Add or remove people below.
+          </DialogDescription>
+        </DialogHeader>
+
+        {loading && (
+          <div className="text-xs text-muted-foreground py-2">Loading…</div>
+        )}
+
+        {!loading && (
+          <div className="space-y-4">
+            {/* Current members */}
+            <div className="space-y-1">
+              <div className="text-xs text-muted-foreground mb-1">
+                Current members
+              </div>
+              {members.length === 0 && (
+                <div className="text-xs text-muted-foreground py-1">
+                  No explicit members yet.
+                </div>
+              )}
+              {members.map((m) => (
+                <div
+                  key={m.person_id}
+                  className="flex items-center gap-2 py-1.5 px-1 rounded hover:bg-muted/50"
+                >
+                  <Avatar className="h-7 w-7">
+                    {m.avatar_url && <AvatarImage src={m.avatar_url} />}
+                    <AvatarFallback>{(m.name || "?")[0]}</AvatarFallback>
+                  </Avatar>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm truncate">{m.name}</div>
+                    {m.email && (
+                      <div className="text-xs text-muted-foreground truncate">
+                        {m.email}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => handleRemove(m.person_id)}
+                    disabled={pending}
+                    title="Remove"
+                    className="h-7 w-7 flex items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-muted"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Add people */}
+            <div className="space-y-1 border-t pt-3">
+              <div className="text-xs text-muted-foreground mb-1">
+                Add people
+              </div>
+              {candidates.length === 0 && (
+                <div className="text-xs text-muted-foreground py-1">
+                  Everyone is already a member.
+                </div>
+              )}
+              <div className="max-h-48 overflow-y-auto">
+                {candidates.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleAdd(p)}
+                    disabled={pending}
+                    className="w-full flex items-center gap-2 px-1 py-1.5 hover:bg-muted text-sm text-left rounded"
+                  >
+                    <Avatar className="h-6 w-6">
+                      {p.avatar_url && <AvatarImage src={p.avatar_url} />}
+                      <AvatarFallback>{(p.name || "?")[0]}</AvatarFallback>
+                    </Avatar>
+                    <span className="flex-1 min-w-0 truncate">{p.name}</span>
+                    <UserPlus className="h-3.5 w-3.5 text-muted-foreground" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="flex justify-end pt-1">
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Done
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

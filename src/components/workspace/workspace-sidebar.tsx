@@ -85,6 +85,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
+import { ManageTeamspaceMembersDialog } from "./manage-teamspace-members-dialog";
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { WorkspaceAccount } from "./workspace-account";
@@ -164,10 +165,13 @@ function CreateMenu({
   ariaLabel,
   onNewPage,
   onNewDatabase,
+  onManageMembers,
 }: {
   ariaLabel: string;
   onNewPage: () => void;
   onNewDatabase: () => void;
+  // Only teamspaces pass this — the Private group has no member list.
+  onManageMembers?: () => void;
 }) {
   return (
     <DropdownMenu>
@@ -185,6 +189,14 @@ function CreateMenu({
         <DropdownMenuItem onClick={onNewDatabase}>
           <DatabaseZap className="mr-2 h-4 w-4" /> New database
         </DropdownMenuItem>
+        {onManageMembers && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onManageMembers}>
+              <Users className="mr-2 h-4 w-4" /> Manage members
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -485,6 +497,11 @@ export function WorkspaceSidebar({
   const [pending, startTransition] = useTransition();
   const [importOpen, setImportOpen] = useState(false);
   const [teamspaceOpen, setTeamspaceOpen] = useState(false);
+  // Which teamspace's members are being managed (null = dialog closed).
+  const [manageMembersFor, setManageMembersFor] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   // Which create action is mid-flight, so its trigger can show a spinner during
   // the ~2s create+navigate round trip instead of looking frozen.
   const [creating, setCreating] = useState<null | "page" | "db">(null);
@@ -557,13 +574,24 @@ export function WorkspaceSidebar({
     );
   };
   const newTeamspace = () => setTeamspaceOpen(true);
-  const submitTeamspace = (name: string) => {
-    const trimmed = name.trim();
+  const submitTeamspace = (input: {
+    name: string;
+    visibility: "public" | "private" | "members";
+    memberIds: string[];
+  }) => {
+    const trimmed = input.name.trim();
     // Loader: creation runs server-side then revalidates the tree, so show a
     // pending toast until the teamspace lands instead of a silent gap.
     const tid = toast.loading(`Creating teamspace "${trimmed}"…`);
     startTransition(async () => {
-      const ts = await createTeamspace(trimmed);
+      // 'team' mode isn't exposed in this flow, so teamId is always null.
+      const ts = await createTeamspace(
+        trimmed,
+        undefined,
+        input.visibility,
+        null,
+        input.memberIds,
+      );
       broadcastWorkspaceTreeChanged();
       router.refresh();
       if (ts) {
@@ -873,6 +901,9 @@ export function WorkspaceSidebar({
                     ariaLabel={`Add to ${ts.name}`}
                     onNewPage={() => newPageInTeamspace(ts.id)}
                     onNewDatabase={() => newDatabaseInTeamspace(ts.id)}
+                    onManageMembers={() =>
+                      setManageMembersFor({ id: ts.id, name: ts.name })
+                    }
                   />
                 }
               >
@@ -971,6 +1002,16 @@ export function WorkspaceSidebar({
           onOpenChange={setTeamspaceOpen}
           onSubmit={submitTeamspace}
         />
+        {manageMembersFor && (
+          <ManageTeamspaceMembersDialog
+            open={!!manageMembersFor}
+            onOpenChange={(o) => {
+              if (!o) setManageMembersFor(null);
+            }}
+            teamspaceId={manageMembersFor.id}
+            teamspaceName={manageMembersFor.name}
+          />
+        )}
       </aside>
     </TreeContext.Provider>
   );
