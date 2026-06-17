@@ -2,6 +2,142 @@ import { SupabaseClient } from "@supabase/supabase-js";
 import { UserContext, ToolResult, ToolDefinition } from "../types";
 import { isFlagEnabled, trackMigrationCall } from "@/lib/migration-flags";
 import { deleteLiveblocksRoomsForPage } from "@/lib/workspace/liveblocks-rooms";
+import { broadcastPageUpdate } from "@/lib/realtime/broadcast";
+import { getViewerAccessForPage } from "@/lib/actions/workspace";
+
+// ── Teamspace ACL for the MCP surface ───────────────────────────────────────
+// MCP keys can be created by ANY active member (not just org_owners), so the
+// org gate (ctx.orgId) alone would let a member read pages in private/members/
+// team teamspaces they don't belong to — a leak the UI prevents. These helpers
+// apply the SAME teamspace ACL the UI enforces (getViewerAccessForPage /
+// canAccessTeamspaceForPage) to MCP reads. Org_owners short-circuit (admin).
+
+// Single page/row/database: deny unless the caller can view it. Reuses the
+// canonical UI resolver (ancestor-walk → governing teamspace → visibility).
+async function ctxCanViewPage(
+  ctx: UserContext,
+  pageId: string,
+): Promise<boolean> {
+  if (ctx.role === "org_owner") return true;
+  const access = await getViewerAccessForPage(pageId, {
+    id: ctx.personId,
+    role: ctx.role,
+    team_ids: ctx.teamIds,
+    org_id: ctx.orgId,
+  });
+  return access !== "none";
+}
+
+// Batch filter for list results: resolves each page's governing teamspace
+// in-memory (one org-wide page map + teamspaces + the caller's memberships)
+// so we don't fire an ancestor RPC per row. Mirrors canAccessTeamspaceForPage.
+async function filterPagesByTeamspaceAccess<
+  T extends { id: string },
+>(
+  supabase: SupabaseClient,
+  ctx: UserContext,
+  pages: T[],
+): Promise<T[]> {
+  if (ctx.role === "org_owner" || pages.length === 0) return pages;
+  const userId = ctx.personId;
+
+  const [{ data: allPages }, { data: tsRows }, { data: memberRows }] =
+    await Promise.all([
+      supabase
+        .from("workspace_pages")
+        .select("id, parent_id, teamspace_id, created_by")
+        .eq("org_id", ctx.orgId),
+      supabase
+        .from("workspace_teamspaces")
+        .select("id, visibility, team_id, created_by")
+        .eq("org_id", ctx.orgId),
+      supabase
+        .from("workspace_teamspace_members")
+        .select("teamspace_id")
+        .eq("person_id", userId),
+    ]);
+
+  const pageMap = new Map<
+    string,
+    { parent_id: string | null; teamspace_id: string | null; created_by: string | null }
+  >();
+  for (const p of allPages ?? []) {
+    pageMap.set(p.id as string, {
+      parent_id: (p.parent_id as string | null) ?? null,
+      teamspace_id: (p.teamspace_id as string | null) ?? null,
+      created_by: (p.created_by as string | null) ?? null,
+    });
+  }
+  const tsMap = new Map<
+    string,
+    { visibility: string; team_id: string | null; created_by: string | null }
+  >();
+  for (const t of tsRows ?? []) {
+    tsMap.set(t.id as string, {
+      visibility: t.visibility as string,
+      team_id: (t.team_id as string | null) ?? null,
+      created_by: (t.created_by as string | null) ?? null,
+    });
+  }
+  const memberSet = new Set(
+    (memberRows ?? []).map((r) => r.teamspace_id as string),
+  );
+  const teamSet = new Set(ctx.teamIds ?? []);
+
+  // Walk to the first ancestor carrying a teamspace_id (the governing one),
+  // tracking the root creator for the no-teamspace (Private) case.
+  const resolve = (
+    pageId: string,
+  ): { teamspaceId: string | null; rootCreatedBy: string | null } => {
+    let cur = pageMap.get(pageId);
+    let rootCreatedBy = cur?.created_by ?? null;
+    let guard = 0;
+    while (cur && guard++ < 32) {
+      rootCreatedBy = cur.created_by ?? rootCreatedBy;
+      if (cur.teamspace_id) {
+        return { teamspaceId: cur.teamspace_id, rootCreatedBy };
+      }
+      if (!cur.parent_id) break;
+      cur = pageMap.get(cur.parent_id);
+    }
+    return { teamspaceId: null, rootCreatedBy };
+  };
+
+  const canView = (pageId: string): boolean => {
+    const { teamspaceId, rootCreatedBy } = resolve(pageId);
+    if (!teamspaceId) return rootCreatedBy === userId; // Private section
+    const ts = tsMap.get(teamspaceId);
+    if (!ts) return true; // unresolved → fail open (matches the UI)
+    if (ts.visibility === "public") return true;
+    if (ts.visibility === "private") return ts.created_by === userId;
+    if (ts.visibility === "team")
+      return !!ts.team_id && teamSet.has(ts.team_id);
+    if (ts.visibility === "members") return memberSet.has(teamspaceId);
+    return false;
+  };
+
+  return pages.filter((p) => canView(p.id));
+}
+
+// Push a realtime "changed" event for a database row AND its parent database,
+// so anonymous /share viewers of either update live when an MCP agent edits.
+// Best-effort; never throws into the tool result.
+async function broadcastRowAndParent(
+  supabase: SupabaseClient,
+  rowId: string,
+): Promise<void> {
+  const { data } = await supabase
+    .from("workspace_pages")
+    .select("parent_id")
+    .eq("id", rowId)
+    .maybeSingle();
+  await Promise.all([
+    broadcastPageUpdate(rowId),
+    (data as { parent_id?: string } | null)?.parent_id
+      ? broadcastPageUpdate((data as { parent_id: string }).parent_id)
+      : Promise.resolve(),
+  ]);
+}
 
 /**
  * Normalise page/template block content into the structured array the editor
@@ -495,7 +631,10 @@ export async function listWorkspacePages(
 
   const { data, error } = await query.order("position");
   if (error) return { error: error.message };
-  return { data };
+  // Teamspace ACL: a non-owner only sees pages whose governing teamspace they
+  // can access (same rule as the UI sidebar). Org_owners pass through.
+  const visible = await filterPagesByTeamspaceAccess(supabase, ctx, data ?? []);
+  return { data: visible };
 }
 
 export async function getWorkspacePage(
@@ -512,6 +651,12 @@ export async function getWorkspacePage(
     .eq("org_id", ctx.orgId)
     .single();
   if (error) return { error: error.message };
+
+  // Teamspace ACL: deny a non-owner who can't view this page's governing
+  // teamspace, even though it's in their org.
+  if (!(await ctxCanViewPage(ctx, args.id as string))) {
+    return { error: "Not authorized to access this page" };
+  }
 
   // Get children
   const { data: children } = await supabase
@@ -638,6 +783,8 @@ export async function updateWorkspacePage(
   if (args.content !== undefined) {
     roomReset = await deleteLiveblocksRoomsForPage(args.id as string);
   }
+  // Realtime push so /share viewers of this page update live on MCP edits.
+  await broadcastPageUpdate(args.id as string);
   return { data: { ...data, ...(roomReset ? { room_reset: roomReset } : {}) } };
 }
 
@@ -1191,6 +1338,13 @@ export async function listDatabaseRows(
     return { data: [] };
   }
 
+  // Teamspace ACL: rows inherit the database page's teamspace, so gate on the
+  // database. A non-owner outside its teamspace gets an empty list (mirrors
+  // the cross-org behaviour above — don't confirm existence).
+  if (!(await ctxCanViewPage(ctx, args.database_id as string))) {
+    return { data: [] };
+  }
+
   // One round-trip — properties is a JSONB blob keyed by property_id, so
   // there's no separate values join. Replaces the legacy two-query pattern
   // that hit the now-frozen database_row_values table.
@@ -1286,6 +1440,9 @@ export async function createDatabaseRow(
     }
   }
 
+  // Realtime push so /share viewers of the parent database update live.
+  await broadcastPageUpdate(args.database_id as string);
+
   // Surface partial-write failures instead of silently reporting success.
   return {
     data: valueErrors.length ? { ...row, value_errors: valueErrors } : row,
@@ -1324,6 +1481,8 @@ export async function updateRowValue(
       .eq("id", args.row_id as string)
       .eq("org_id", ctx.orgId);
   }
+  // Realtime push so /share viewers of the row or its parent database update.
+  await broadcastRowAndParent(supabase, args.row_id as string);
   return { data: { updated: true } };
 }
 
@@ -1333,6 +1492,11 @@ export async function getRelatedDatabaseRows(
   supabase: SupabaseClient,
 ): Promise<ToolResult> {
   if (!args.database_id) return { error: "Missing database_id" };
+
+  // Teamspace ACL: gate on the database page (rows inherit its teamspace).
+  if (!(await ctxCanViewPage(ctx, args.database_id as string))) {
+    return { data: [] };
+  }
 
   const { data, error } = await supabase
     .from("workspace_pages")
@@ -1361,6 +1525,10 @@ export async function deleteDatabaseRow(
   }
 
   // Strip this row's id from any other row's relation arrays so rollups
+  // Realtime push BEFORE the delete so we can still resolve the row's parent
+  // database — /share viewers of either update live on MCP delete.
+  await broadcastRowAndParent(supabase, args.row_id as string);
+
   // recompute correctly and no cell renders a dangling chip — same
   // contract as deleteRow / deletePage in the server actions
   // (cleanup_relation_refs_to_row, migration 00106). Non-fatal: if the

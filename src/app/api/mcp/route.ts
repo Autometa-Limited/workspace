@@ -5,6 +5,13 @@ import { UserContext } from "./types";
 import { toolDefinitions, executeTool } from "./tools";
 import { mcpRateLimiter } from "@/lib/rate-limit";
 
+// Predictable serverless limits: a single MCP call (+ its DB queries) must not
+// run forever and hog a function slot under concurrency. 30s is generous for
+// the workspace tools; the platform default (10–15s) could 504 legitimate
+// calls when the DB is busy under load.
+export const runtime = "nodejs";
+export const maxDuration = 30;
+
 // Extract API key from either the custom `x-api-key` header or the standard
 // `Authorization: Bearer <key>` header (MCP clients typically use the latter).
 function getApiKey(request: NextRequest): string | null {

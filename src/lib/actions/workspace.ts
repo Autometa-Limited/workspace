@@ -455,6 +455,328 @@ export async function getTeamspaceMembers(teamspaceId: string): Promise<
   });
 }
 
+// Org-scoped list of active people for member-picker UIs (e.g. choosing
+// members when creating a 'members'-visibility teamspace). Mirrors the
+// people query used by the share dialog bootstrap. Excludes the current
+// user — the creator is always seeded into the teamspace anyway, so
+// showing them in the picker would be redundant.
+export async function getWorkspaceOrgPeople(): Promise<
+  Array<{
+    id: string;
+    name: string;
+    email: string | null;
+    avatar_url: string | null;
+  }>
+> {
+  const user = await getCurrentUser();
+  if (!user) return [];
+
+  const supabase = await createAdminClient();
+  const { data, error } = await supabase
+    .from("people")
+    .select("id, name, email, avatar_url")
+    .eq("org_id", user.org_id)
+    .eq("is_active", true)
+    .neq("id", user.id)
+    .order("name");
+  if (error) {
+    console.error("Error fetching org people:", error);
+    return [];
+  }
+  return (data ?? []).map((p) => ({
+    id: p.id as string,
+    name: (p.name as string) ?? "",
+    email: (p.email as string) ?? null,
+    avatar_url: (p.avatar_url as string) ?? null,
+  }));
+}
+
+// Add a member to a teamspace by typing their email. Two paths:
+//   - email belongs to an ACTIVE person in the same org → add them to the
+//     teamspace (same path as addTeamspaceMember) and email "you've been added".
+//   - email is unknown → send a sign-in invite. We deliberately do NOT create
+//     a people row or any pending-invite record; notion-clone self-onboards the
+//     people row when the invitee actually signs in with Google.
+//
+// Permission mirrors addTeamspaceMember: any authenticated org member may do
+// this. We additionally org-scope the lookups so a member of one org can't add
+// people to / invite into a teamspace that belongs to another org.
+export async function inviteTeamspaceMemberByEmail(
+  teamspaceId: string,
+  email: string,
+): Promise<{
+  ok: boolean;
+  status: "added" | "invited" | "error";
+  message?: string;
+}> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, status: "error", message: "Not signed in" };
+
+  const cleanEmail = email.trim().toLowerCase();
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRe.test(cleanEmail)) {
+    return {
+      ok: false,
+      status: "error",
+      message: "Please enter a valid email address.",
+    };
+  }
+
+  const supabase = await createAdminClient();
+
+  // Resolve the teamspace's org and name, and enforce it belongs to the
+  // current user's org.
+  const { data: teamspace, error: tsErr } = await supabase
+    .from("workspace_teamspaces")
+    .select("id, name, org_id")
+    .eq("id", teamspaceId)
+    .maybeSingle();
+  if (tsErr || !teamspace) {
+    return { ok: false, status: "error", message: "Teamspace not found." };
+  }
+  if ((teamspace.org_id as string) !== user.org_id) {
+    return { ok: false, status: "error", message: "Not allowed." };
+  }
+
+  const base =
+    process.env.NEXT_PUBLIC_APP_URL || "https://autometa-workspace.vercel.app";
+  const workspaceUrl = `${base}/workspace`;
+  // Point at /invite (not /login) so an already-signed-in invitee still gets
+  // their pending invite consumed — a live session skips the OAuth callback
+  // where new sign-ins consume it. /invite redirects to /login when no session.
+  const signInUrl = `${base}/invite`;
+  const orgName = user.org_name;
+  const teamspaceName = teamspace.name as string;
+
+  const { sendEmail } = await import("@/lib/email");
+
+  // Is this email already an active person in the same org?
+  const { data: existing } = await supabase
+    .from("people")
+    .select("id, name, email")
+    .eq("org_id", user.org_id)
+    .eq("is_active", true)
+    .ilike("email", cleanEmail)
+    .maybeSingle();
+
+  if (existing) {
+    // Reuse the add path: insert into the members junction with authorship.
+    const { error: addErr } = await supabase
+      .from("workspace_teamspace_members")
+      .upsert(
+        {
+          teamspace_id: teamspaceId,
+          person_id: existing.id as string,
+          added_by: user.id,
+        },
+        { onConflict: "teamspace_id,person_id" },
+      );
+    if (addErr) {
+      console.error("Error adding teamspace member by email:", addErr);
+      return {
+        ok: false,
+        status: "error",
+        message: "Couldn't add this person to the teamspace.",
+      };
+    }
+
+    const { revalidatePath, updateTag } = await import("next/cache");
+    revalidatePath("/org/[orgSlug]/workspace", "layout");
+    updateTag("teamspaces");
+
+    // Best-effort notification — never fail the add if email isn't configured.
+    const to = (existing.email as string) || cleanEmail;
+    const personName = (existing.name as string) || "there";
+    const subject = `You've been added to the "${teamspaceName}" teamspace`;
+    const text = `Hi ${personName},
+
+${user.name} added you to the "${teamspaceName}" teamspace in ${orgName} on Autometa Workspace.
+
+Open the workspace: ${workspaceUrl}
+
+— Autometa Workspace`;
+    const html = `<!doctype html>
+<html>
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#f5f5f5; padding:24px; margin:0;">
+    <div style="max-width:560px; margin:0 auto; background:#ffffff; border-radius:12px; padding:28px; border:1px solid #e5e5e5;">
+      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">Autometa Workspace</p>
+      <h1 style="margin:0 0 16px; font-size:20px; color:#111;">You've been added to a teamspace</h1>
+      <p style="margin:0 0 20px; color:#333; font-size:15px; line-height:1.5;">
+        Hi ${escapeHtmlInvite(personName)},<br/><br/>
+        ${escapeHtmlInvite(user.name)} added you to the <strong>${escapeHtmlInvite(teamspaceName)}</strong> teamspace in ${escapeHtmlInvite(orgName)}.
+      </p>
+      <a href="${workspaceUrl}" style="display:inline-block; background:#111; color:#fff; padding:10px 20px; border-radius:8px; text-decoration:none; font-size:14px; font-weight:500;">Open workspace</a>
+      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated notification from Autometa Workspace.</p>
+    </div>
+  </body>
+</html>`;
+    try {
+      await sendEmail({ to, subject, text, html });
+    } catch (err) {
+      console.error("inviteTeamspaceMemberByEmail add-notify failed:", err);
+    }
+
+    return { ok: true, status: "added" };
+  }
+
+  // Unknown email → record a pending invite, then send a sign-in invite.
+  // No people row is created here — that happens when the invitee signs in
+  // and ensureSelfServeWorkspace() consumes the pending invite. We org-scope
+  // via teamspace.org_id (already confirmed == user.org_id above) and use
+  // user.id as invited_by (the current person id in the teamspace's org —
+  // mirrors how addTeamspaceMember derives added_by).
+  const { error: inviteErr } = await supabase
+    .from("workspace_teamspace_invites")
+    .insert({
+      org_id: teamspace.org_id as string,
+      teamspace_id: teamspaceId,
+      email: cleanEmail,
+      invited_by: user.id,
+      status: "pending",
+    });
+  if (inviteErr) {
+    if (inviteErr.code === "42P01") {
+      // Table not created yet (migration not applied) — still send the
+      // invite email so the flow works; the pending row just won't exist.
+      console.warn(
+        "inviteTeamspaceMemberByEmail: workspace_teamspace_invites table missing; sending invite without recording pending row.",
+      );
+    } else if (inviteErr.code === "23505") {
+      // Already a pending invite for this (teamspace, email) — harmless.
+    } else {
+      console.error(
+        "inviteTeamspaceMemberByEmail pending-invite insert failed:",
+        inviteErr,
+      );
+    }
+  }
+
+  const subject = `${user.name} invited you to ${orgName} on Autometa Workspace`;
+  const text = `Hi,
+
+${user.name} has invited you to join ${orgName} on Autometa Workspace.
+
+To accept, sign in with your Google account at the link below. Your account will be created automatically when you sign in.
+
+Sign in: ${signInUrl}
+
+— Autometa Workspace`;
+  const html = `<!doctype html>
+<html>
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#f5f5f5; padding:24px; margin:0;">
+    <div style="max-width:560px; margin:0 auto; background:#ffffff; border-radius:12px; padding:28px; border:1px solid #e5e5e5;">
+      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">Autometa Workspace</p>
+      <h1 style="margin:0 0 16px; font-size:20px; color:#111;">You've been invited</h1>
+      <p style="margin:0 0 20px; color:#333; font-size:15px; line-height:1.5;">
+        ${escapeHtmlInvite(user.name)} has invited you to join <strong>${escapeHtmlInvite(orgName)}</strong> on Autometa Workspace.<br/><br/>
+        Sign in with your Google account to accept — your account is created automatically when you sign in.
+      </p>
+      <a href="${signInUrl}" style="display:inline-block; background:#111; color:#fff; padding:10px 20px; border-radius:8px; text-decoration:none; font-size:14px; font-weight:500;">Sign in to join</a>
+      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated invitation from Autometa Workspace.</p>
+    </div>
+  </body>
+</html>`;
+
+  const sent = await sendEmail({ to: cleanEmail, subject, text, html });
+  if (!sent) {
+    return {
+      ok: false,
+      status: "error",
+      message: "Couldn't send the invite email (email is not configured).",
+    };
+  }
+  return { ok: true, status: "invited" };
+}
+
+// List the still-pending email invites for a teamspace (so the Manage Members
+// dialog can show "invited · pending" rows). Org-scoped: the caller's org must
+// own the teamspace. Returns [] if the invites table doesn't exist yet.
+export async function getTeamspacePendingInvites(teamspaceId: string): Promise<
+  Array<{ id: string; email: string; created_at: string }>
+> {
+  const user = await getCurrentUser();
+  if (!user) return [];
+
+  const supabase = await createAdminClient();
+
+  // Resolve teamspace org and enforce the caller's org matches.
+  const { data: teamspace, error: tsErr } = await supabase
+    .from("workspace_teamspaces")
+    .select("id, org_id")
+    .eq("id", teamspaceId)
+    .maybeSingle();
+  if (tsErr || !teamspace) return [];
+  if ((teamspace.org_id as string) !== user.org_id) return [];
+
+  const { data, error } = await supabase
+    .from("workspace_teamspace_invites")
+    .select("id, email, created_at")
+    .eq("teamspace_id", teamspaceId)
+    .eq("status", "pending")
+    .order("created_at", { ascending: true });
+  if (error) {
+    // Missing table (migration not applied) → behave as "no pending invites".
+    if (error.code !== "42P01") {
+      console.error("Error fetching teamspace pending invites:", error);
+    }
+    return [];
+  }
+  return (data ?? []).map((row) => ({
+    id: row.id as string,
+    email: row.email as string,
+    created_at: row.created_at as string,
+  }));
+}
+
+// Cancel (delete) a pending teamspace invite. Org-scoped: we confirm the
+// invite's teamspace belongs to the caller's org before deleting.
+export async function cancelTeamspaceInvite(
+  inviteId: string,
+): Promise<boolean> {
+  const user = await getCurrentUser();
+  if (!user) return false;
+
+  const supabase = await createAdminClient();
+
+  // Load the invite + its teamspace org to enforce org scope.
+  const { data: invite, error: invErr } = await supabase
+    .from("workspace_teamspace_invites")
+    .select("id, teamspace_id, workspace_teamspaces(org_id)")
+    .eq("id", inviteId)
+    .maybeSingle();
+  if (invErr) {
+    if (invErr.code !== "42P01") {
+      console.error("Error loading teamspace invite:", invErr);
+    }
+    return false;
+  }
+  if (!invite) return false;
+
+  const ts = invite.workspace_teamspaces as unknown as
+    | { org_id: string }
+    | null;
+  if (!ts || ts.org_id !== user.org_id) return false;
+
+  const { error: delErr } = await supabase
+    .from("workspace_teamspace_invites")
+    .delete()
+    .eq("id", inviteId);
+  if (delErr) {
+    console.error("Error cancelling teamspace invite:", delErr);
+    return false;
+  }
+  return true;
+}
+
+function escapeHtmlInvite(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export async function updateTeamspace(
   teamspaceId: string,
   updates: {
@@ -1563,10 +1885,47 @@ export async function getDatabaseRows(databaseId: string): Promise<{
   return cachedGetDatabaseRows(databaseId);
 }
 
+// Fast first paint for large databases: fetch only the first `cap` rows so the
+// page server-renders quickly instead of waiting on every row. Returns
+// `complete=false` when more rows exist, signalling the client to pull the
+// full set (getDatabaseRows) in the background and swap it in — so filter /
+// sort / search still operate on everything once loaded. Small databases come
+// back complete and the client skips the second fetch entirely.
+//
+// Implementation: fetch cap+1 rows; if we got more than cap, there's more, so
+// trim to cap and mark incomplete. Avoids a separate COUNT round trip.
+export async function getDatabaseRowsFirstPage(
+  databaseId: string,
+  cap = 100,
+): Promise<{
+  rows: WorkspacePage[];
+  values: Record<string, Record<string, unknown>>;
+  complete: boolean;
+}> {
+  const supabase = await createAdminClient();
+  const useDatabaseRows = await isFlagEnabled("WORKSPACE_READ_DATABASE_ROWS");
+  const { rows, values } = await getDatabaseRowsImpl(
+    databaseId,
+    supabase,
+    useDatabaseRows,
+    cap + 1,
+  );
+  if (rows.length <= cap) {
+    return { rows, values, complete: true };
+  }
+  const trimmed = rows.slice(0, cap);
+  const trimmedValues: Record<string, Record<string, unknown>> = {};
+  for (const r of trimmed) {
+    if (values[r.id]) trimmedValues[r.id] = values[r.id];
+  }
+  return { rows: trimmed, values: trimmedValues, complete: false };
+}
+
 async function getDatabaseRowsImpl(
   databaseId: string,
   supabase: Awaited<ReturnType<typeof createAdminClient>>,
   useDatabaseRows: boolean,
+  limit?: number,
 ): Promise<{
   rows: WorkspacePage[];
   values: Record<string, Record<string, unknown>>;
@@ -1577,13 +1936,14 @@ async function getDatabaseRowsImpl(
       databaseId,
     );
     if (workspaceDatabaseId) {
+      const mirrorRowsQuery = supabase
+        .from("database_rows")
+        .select("*")
+        .eq("database_id", workspaceDatabaseId)
+        .eq("is_archived", false)
+        .order("position");
       const [rowsResult, propsResult] = await Promise.all([
-        supabase
-          .from("database_rows")
-          .select("*")
-          .eq("database_id", workspaceDatabaseId)
-          .eq("is_archived", false)
-          .order("position"),
+        limit ? mirrorRowsQuery.limit(limit) : mirrorRowsQuery,
         supabase
           .from("database_properties")
           .select("*")
@@ -1643,7 +2003,7 @@ async function getDatabaseRowsImpl(
   }
 
   // Get all rows — exclude content/threads_yjs_state (large JSONB, not needed for views)
-  const { data: rows, error: rowsError } = await supabase
+  const legacyRowsQuery = supabase
     .from("workspace_pages")
     .select(
       "id, org_id, title, icon, cover_url, parent_id, page_type, position, is_archived, created_at, updated_at, created_by, teamspace_id",
@@ -1652,6 +2012,9 @@ async function getDatabaseRowsImpl(
     .eq("page_type", "database_row")
     .eq("is_archived", false)
     .order("position");
+  const { data: rows, error: rowsError } = await (limit
+    ? legacyRowsQuery.limit(limit)
+    : legacyRowsQuery);
 
   if (rowsError) {
     console.error("Error fetching database rows:", rowsError);
@@ -2226,6 +2589,11 @@ export async function updatePageContent(
   // see a consistent (content + backlinks) snapshot.
   await syncPageReferences(pageId, pageOrgId, content);
 
+  // Push a realtime "page changed" event so anonymous /share viewers update
+  // live (no polling). Best-effort — never blocks the save.
+  const { broadcastPageUpdate } = await import("@/lib/realtime/broadcast");
+  await broadcastPageUpdate(pageId);
+
   return true;
 }
 
@@ -2290,6 +2658,10 @@ export async function updatePageContentAfter(
     .single();
   const combined = [...((page?.content as unknown[]) || []), ...content];
   await syncPageReferences(pageId, user.org_id, combined);
+
+  // Realtime push for /share viewers — see updatePageContent.
+  const { broadcastPageUpdate } = await import("@/lib/realtime/broadcast");
+  await broadcastPageUpdate(pageId);
 
   return true;
 }
@@ -2596,6 +2968,10 @@ export async function updatePageTitle(
   updateTag("workspace-children");
   updateTag("page-ancestors");
 
+  // Realtime push for /share viewers — a shared page's title changed.
+  const { broadcastPageUpdate } = await import("@/lib/realtime/broadcast");
+  await broadcastPageUpdate(pageId);
+
   return true;
 }
 
@@ -2753,6 +3129,22 @@ export async function updateRowValue(
   // databases. Same rationale for the create/delete paths below.
   const { updateTag } = await import("next/cache");
   updateTag("db-rows");
+
+  // Realtime push for /share viewers: a shared single row (its own page id)
+  // and the shared parent database both reflect the change live.
+  const { broadcastPageUpdate } = await import("@/lib/realtime/broadcast");
+  const { data: rowPage } = await supabase
+    .from("workspace_pages")
+    .select("parent_id")
+    .eq("id", rowId)
+    .maybeSingle();
+  await Promise.all([
+    broadcastPageUpdate(rowId),
+    rowPage?.parent_id
+      ? broadcastPageUpdate(rowPage.parent_id as string)
+      : Promise.resolve(),
+  ]);
+
   return true;
 }
 

@@ -21,7 +21,10 @@ vi.mock("@/lib/stores/org-store", () => ({
   setSelectedOrgSlug: setSelectedOrgSlugMock,
 }));
 
-import { ensureSelfServeWorkspace } from "../self-serve-onboard";
+import {
+  ensureSelfServeWorkspace,
+  consumePendingTeamspaceInvites,
+} from "../self-serve-onboard";
 
 // Auth client stub: only auth.getUser() is used.
 function makeAuthClient(user: unknown) {
@@ -36,7 +39,13 @@ type Resp = { data: unknown; error?: unknown };
 
 interface Captured {
   inserts: { table: string; payload: Record<string, unknown> }[];
+  updates: { table: string; payload: Record<string, unknown> }[];
+  upserts: { table: string; payload: Record<string, unknown> }[];
   deletes: { table: string }[];
+}
+
+function emptyCaptured(): Captured {
+  return { inserts: [], updates: [], upserts: [], deletes: [] };
 }
 
 /**
@@ -46,6 +55,10 @@ interface Captured {
  * shifts the next response, so a table can answer differently across calls
  * (e.g. organizations: availability probe → insert result). A non-array value
  * is reused for every call on that table.
+ *
+ * The chain itself is also thenable: chains that are awaited WITHOUT a terminal
+ * call (e.g. the invite list query `...select(...).ilike(...).eq(...)` which
+ * resolves to `{ data: rows, error }`) shift the next response too.
  */
 function makeAdmin(
   responses: Record<string, Resp | Resp[]>,
@@ -61,12 +74,24 @@ function makeAdmin(
 
   function builder(table: string) {
     const chain: Record<string, unknown> = {};
-    for (const m of ["select", "eq", "order", "limit"]) {
+    for (const m of ["select", "eq", "ilike", "order", "limit"]) {
       chain[m] = () => chain;
     }
     chain.insert = (payload: Record<string, unknown>) => {
       captured.inserts.push({ table, payload });
       return chain;
+    };
+    chain.update = (payload: Record<string, unknown>) => {
+      captured.updates.push({ table, payload });
+      // update(...).eq(...) is awaited directly — make eq resolve.
+      return {
+        eq: async () => ({ data: null, error: null }),
+      };
+    };
+    chain.upsert = (payload: Record<string, unknown>) => {
+      captured.upserts.push({ table, payload });
+      // upsert(...) is awaited directly.
+      return Promise.resolve({ data: null, error: null });
     };
     chain.delete = () => {
       captured.deletes.push({ table });
@@ -77,6 +102,8 @@ function makeAdmin(
     };
     chain.single = async () => nextResp(table);
     chain.maybeSingle = async () => nextResp(table);
+    // Thenable: support `await admin.from(t).select().ilike().eq()`.
+    chain.then = (resolve: (v: Resp) => unknown) => resolve(nextResp(table));
     return chain;
   }
 
@@ -109,7 +136,7 @@ describe("ensureSelfServeWorkspace", () => {
 
   it("brand-new user → provisions org + person (role=org_owner), returns created:true", async () => {
     createClientMock.mockResolvedValue(makeAuthClient(authUser));
-    const captured: Captured = { inserts: [], deletes: [] };
+    const captured: Captured = emptyCaptured();
     createAdminClientMock.mockResolvedValue(
       makeAdmin(
         {
@@ -164,7 +191,7 @@ describe("ensureSelfServeWorkspace", () => {
 
   it("returning user (person already exists) → does NOT double-provision, returns created:false", async () => {
     createClientMock.mockResolvedValue(makeAuthClient(authUser));
-    const captured: Captured = { inserts: [], deletes: [] };
+    const captured: Captured = emptyCaptured();
     createAdminClientMock.mockResolvedValue(
       makeAdmin(
         {
@@ -198,7 +225,7 @@ describe("ensureSelfServeWorkspace", () => {
 
   it("person insert fails → rolls back the freshly created org and returns ok:false", async () => {
     createClientMock.mockResolvedValue(makeAuthClient(authUser));
-    const captured: Captured = { inserts: [], deletes: [] };
+    const captured: Captured = emptyCaptured();
     createAdminClientMock.mockResolvedValue(
       makeAdmin(
         {
@@ -222,5 +249,375 @@ describe("ensureSelfServeWorkspace", () => {
     expect(captured.deletes).toEqual([{ table: "organizations" }]);
     // Cookie never set on the failed path.
     expect(setSelectedOrgIdMock).not.toHaveBeenCalled();
+  });
+
+  describe("pending teamspace invite consumption", () => {
+    it("pending invite (no existing person) → creates member person in inviter's org, joins teamspace, accepts invite, activates invited org, returns created:false WITHOUT provisioning a personal org", async () => {
+      createClientMock.mockResolvedValue(makeAuthClient(authUser));
+      const captured: Captured = emptyCaptured();
+      createAdminClientMock.mockResolvedValue(
+        makeAdmin(
+          {
+            // The invite list query is awaited directly (thenable).
+            workspace_teamspace_invites: [
+              {
+                data: [
+                  {
+                    id: "invite-1",
+                    org_id: "org-inviter",
+                    teamspace_id: "ts-1",
+                    invited_by: "person-inviter",
+                  },
+                ],
+              },
+            ],
+            people: [
+              { data: null }, // byAuth lookup → none
+              { data: null }, // byEmail lookup → none
+              { data: { id: "person-new" } }, // insert member person → created row
+            ],
+            organizations: [
+              // final slug lookup for the invited org
+              { data: { slug: "inviter-org" } },
+            ],
+          },
+          captured,
+        ),
+      );
+
+      const res = await ensureSelfServeWorkspace();
+
+      expect(res).toEqual({
+        ok: true,
+        orgId: "org-inviter",
+        slug: "inviter-org",
+        created: false,
+      });
+
+      // A member person row was created in the INVITER's org.
+      const personInsert = captured.inserts.find((i) => i.table === "people");
+      expect(personInsert).toBeTruthy();
+      expect(personInsert!.payload.org_id).toBe("org-inviter");
+      expect(personInsert!.payload.role).toBe("member");
+      expect(personInsert!.payload.auth_user_id).toBe("auth-1");
+      expect(personInsert!.payload.email).toBe("jane@example.com");
+
+      // It joined the teamspace.
+      const memberUpsert = captured.upserts.find(
+        (u) => u.table === "workspace_teamspace_members",
+      );
+      expect(memberUpsert).toBeTruthy();
+      expect(memberUpsert!.payload.teamspace_id).toBe("ts-1");
+      expect(memberUpsert!.payload.person_id).toBe("person-new");
+      expect(memberUpsert!.payload.added_by).toBe("person-inviter");
+
+      // The invite was marked accepted.
+      const inviteUpdate = captured.updates.find(
+        (u) => u.table === "workspace_teamspace_invites",
+      );
+      expect(inviteUpdate).toBeTruthy();
+      expect(inviteUpdate!.payload.status).toBe("accepted");
+      expect(inviteUpdate!.payload.accepted_at).toBeTruthy();
+
+      // CRITICAL: no personal org was provisioned.
+      const orgInsert = captured.inserts.find(
+        (i) => i.table === "organizations",
+      );
+      expect(orgInsert).toBeUndefined();
+
+      // Active org pointed at the invited org.
+      expect(setSelectedOrgIdMock).toHaveBeenCalledWith("org-inviter");
+      expect(setSelectedOrgSlugMock).toHaveBeenCalledWith("inviter-org");
+    });
+
+    it("pending invite where the person already exists in the inviter's org → reuses it (no person insert), still joins + accepts + activates invited org", async () => {
+      createClientMock.mockResolvedValue(makeAuthClient(authUser));
+      const captured: Captured = emptyCaptured();
+      createAdminClientMock.mockResolvedValue(
+        makeAdmin(
+          {
+            workspace_teamspace_invites: [
+              {
+                data: [
+                  {
+                    id: "invite-1",
+                    org_id: "org-inviter",
+                    teamspace_id: "ts-1",
+                    invited_by: null,
+                  },
+                ],
+              },
+            ],
+            people: [
+              { data: { id: "person-existing" } }, // byAuth lookup → found
+            ],
+            organizations: [{ data: { slug: "inviter-org" } }],
+          },
+          captured,
+        ),
+      );
+
+      const res = await ensureSelfServeWorkspace();
+
+      expect(res).toEqual({
+        ok: true,
+        orgId: "org-inviter",
+        slug: "inviter-org",
+        created: false,
+      });
+
+      // No person insert (reused existing) and no org insert.
+      expect(captured.inserts).toHaveLength(0);
+
+      const memberUpsert = captured.upserts.find(
+        (u) => u.table === "workspace_teamspace_members",
+      );
+      expect(memberUpsert!.payload.person_id).toBe("person-existing");
+      expect(memberUpsert!.payload.added_by).toBeNull();
+
+      expect(setSelectedOrgIdMock).toHaveBeenCalledWith("org-inviter");
+    });
+
+    it("invite query errors with table-missing (42P01) → does NOT throw, falls through to personal-org provisioning", async () => {
+      createClientMock.mockResolvedValue(makeAuthClient(authUser));
+      const captured: Captured = emptyCaptured();
+      createAdminClientMock.mockResolvedValue(
+        makeAdmin(
+          {
+            // invErr present → invite block is skipped.
+            workspace_teamspace_invites: [
+              { data: null, error: { code: "42P01", message: "missing table" } },
+            ],
+            people: [
+              { data: null }, // idempotency probe: no existing person
+              { data: { id: "person-1" } }, // insert person
+            ],
+            organizations: [
+              { data: null }, // slug free
+              { data: { id: "org-1", slug: "jane" } }, // org created
+            ],
+          },
+          captured,
+        ),
+      );
+
+      const res = await ensureSelfServeWorkspace();
+
+      // Fell through to normal personal-org provisioning.
+      expect(res).toEqual({
+        ok: true,
+        orgId: "org-1",
+        slug: "jane",
+        created: true,
+      });
+      // No invite-side writes occurred.
+      expect(captured.upserts).toHaveLength(0);
+      const orgInsert = captured.inserts.find(
+        (i) => i.table === "organizations",
+      );
+      expect(orgInsert).toBeTruthy();
+    });
+
+    it("invite query throws → caught, does NOT propagate, falls through to provisioning", async () => {
+      createClientMock.mockResolvedValue(makeAuthClient(authUser));
+      const captured: Captured = emptyCaptured();
+
+      // Build an admin whose invites query throws on await, but everything
+      // else behaves normally.
+      const baseAdmin = makeAdmin(
+        {
+          people: [
+            { data: null },
+            { data: { id: "person-1" } },
+          ],
+          organizations: [
+            { data: null },
+            { data: { id: "org-1", slug: "jane" } },
+          ],
+        },
+        captured,
+      );
+      const originalFrom = baseAdmin.from;
+      const throwingAdmin = {
+        from: (t: string) => {
+          if (t === "workspace_teamspace_invites") {
+            const chain: Record<string, unknown> = {};
+            for (const m of ["select", "eq", "ilike"]) {
+              chain[m] = () => chain;
+            }
+            chain.then = () => {
+              throw new Error("unexpected boom");
+            };
+            return chain;
+          }
+          return originalFrom(t);
+        },
+      };
+      createAdminClientMock.mockResolvedValue(throwingAdmin);
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      const res = await ensureSelfServeWorkspace();
+
+      expect(res).toEqual({
+        ok: true,
+        orgId: "org-1",
+        slug: "jane",
+        created: true,
+      });
+    });
+  });
+});
+
+// ===========================================================================
+// consumePendingTeamspaceInvites (exported, called directly here as well as
+// indirectly via ensureSelfServeWorkspace above).
+// ===========================================================================
+describe("consumePendingTeamspaceInvites", () => {
+  it("no authenticated user → consumed:false, never touches admin", async () => {
+    createClientMock.mockResolvedValue(makeAuthClient(null));
+
+    const res = await consumePendingTeamspaceInvites();
+
+    expect(res).toEqual({ consumed: false });
+    expect(createAdminClientMock).not.toHaveBeenCalled();
+  });
+
+  it("no pending invites → consumed:false, no writes", async () => {
+    createClientMock.mockResolvedValue(makeAuthClient(authUser));
+    const captured: Captured = emptyCaptured();
+    createAdminClientMock.mockResolvedValue(
+      makeAdmin(
+        {
+          // Invite list query resolves to an empty array.
+          workspace_teamspace_invites: [{ data: [] }],
+        },
+        captured,
+      ),
+    );
+
+    const res = await consumePendingTeamspaceInvites();
+
+    expect(res).toEqual({ consumed: false });
+    expect(captured.inserts).toHaveLength(0);
+    expect(captured.upserts).toHaveLength(0);
+    expect(captured.updates).toHaveLength(0);
+    expect(setSelectedOrgIdMock).not.toHaveBeenCalled();
+  });
+
+  it("pending invite + caller has a person row only in a DIFFERENT (personal) org → creates a person in the INVITE's org, joins teamspace, accepts invite, returns consumed:true with orgId+slug", async () => {
+    createClientMock.mockResolvedValue(makeAuthClient(authUser));
+    const captured: Captured = emptyCaptured();
+    createAdminClientMock.mockResolvedValue(
+      makeAdmin(
+        {
+          workspace_teamspace_invites: [
+            {
+              data: [
+                {
+                  id: "invite-1",
+                  org_id: "org-inviter",
+                  teamspace_id: "ts-1",
+                  invited_by: "person-inviter",
+                },
+              ],
+            },
+          ],
+          // The user's existing person row lives in a different (personal) org,
+          // so neither the (org_id=org-inviter, auth_user_id) nor the
+          // (org_id=org-inviter, email) lookup finds anything → a NEW person
+          // row is created in the invite's org.
+          people: [
+            { data: null }, // byAuth in org-inviter → none
+            { data: null }, // byEmail in org-inviter → none
+            { data: { id: "person-new" } }, // insert member person → created row
+          ],
+          organizations: [{ data: { slug: "inviter-org" } }],
+        },
+        captured,
+      ),
+    );
+
+    const res = await consumePendingTeamspaceInvites();
+
+    expect(res).toEqual({
+      consumed: true,
+      orgId: "org-inviter",
+      slug: "inviter-org",
+    });
+
+    // A member person row was created in the inviter's org.
+    const personInsert = captured.inserts.find((i) => i.table === "people");
+    expect(personInsert).toBeTruthy();
+    expect(personInsert!.payload.org_id).toBe("org-inviter");
+    expect(personInsert!.payload.role).toBe("member");
+    expect(personInsert!.payload.auth_user_id).toBe("auth-1");
+    expect(personInsert!.payload.email).toBe("jane@example.com");
+
+    // The teamspace membership upsert happened, wired to the new person.
+    const memberUpsert = captured.upserts.find(
+      (u) => u.table === "workspace_teamspace_members",
+    );
+    expect(memberUpsert).toBeTruthy();
+    expect(memberUpsert!.payload.teamspace_id).toBe("ts-1");
+    expect(memberUpsert!.payload.person_id).toBe("person-new");
+    expect(memberUpsert!.payload.added_by).toBe("person-inviter");
+
+    // The invite was marked accepted.
+    const inviteUpdate = captured.updates.find(
+      (u) => u.table === "workspace_teamspace_invites",
+    );
+    expect(inviteUpdate).toBeTruthy();
+    expect(inviteUpdate!.payload.status).toBe("accepted");
+    expect(inviteUpdate!.payload.accepted_at).toBeTruthy();
+
+    // Invited org was activated.
+    expect(setSelectedOrgIdMock).toHaveBeenCalledWith("org-inviter");
+    expect(setSelectedOrgSlugMock).toHaveBeenCalledWith("inviter-org");
+  });
+
+  it("invites query returns an error (table missing) → consumed:false, no throw, no writes", async () => {
+    createClientMock.mockResolvedValue(makeAuthClient(authUser));
+    const captured: Captured = emptyCaptured();
+    createAdminClientMock.mockResolvedValue(
+      makeAdmin(
+        {
+          workspace_teamspace_invites: [
+            { data: null, error: { code: "42P01", message: "missing table" } },
+          ],
+        },
+        captured,
+      ),
+    );
+
+    const res = await consumePendingTeamspaceInvites();
+
+    expect(res).toEqual({ consumed: false });
+    expect(captured.inserts).toHaveLength(0);
+    expect(captured.upserts).toHaveLength(0);
+    expect(captured.updates).toHaveLength(0);
+  });
+
+  it("invites query throws → caught, consumed:false, no throw", async () => {
+    createClientMock.mockResolvedValue(makeAuthClient(authUser));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const throwingAdmin = {
+      from: (t: string) => {
+        const chain: Record<string, unknown> = {};
+        for (const m of ["select", "eq", "ilike"]) {
+          chain[m] = () => chain;
+        }
+        if (t === "workspace_teamspace_invites") {
+          chain.then = () => {
+            throw new Error("unexpected boom");
+          };
+        }
+        return chain;
+      },
+    };
+    createAdminClientMock.mockResolvedValue(throwingAdmin);
+
+    const res = await consumePendingTeamspaceInvites();
+
+    expect(res).toEqual({ consumed: false });
   });
 });

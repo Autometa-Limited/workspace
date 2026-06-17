@@ -32,6 +32,7 @@ import {
   PanelLeft,
   Sparkles,
   Lock,
+  Search,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -85,10 +86,13 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
+import { WorkspaceSearchDialog } from "./workspace-search-dialog";
+import { ManageTeamspaceMembersDialog } from "./manage-teamspace-members-dialog";
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { WorkspaceAccount } from "./workspace-account";
 import { useRoomPrefetch } from "./use-room-prefetch";
+import { createClient } from "@/lib/supabase/client";
 
 type PageNode = SidebarPageNode;
 interface FavNode {
@@ -164,10 +168,13 @@ function CreateMenu({
   ariaLabel,
   onNewPage,
   onNewDatabase,
+  onManageMembers,
 }: {
   ariaLabel: string;
   onNewPage: () => void;
   onNewDatabase: () => void;
+  // Only teamspaces pass this — the Private group has no member list.
+  onManageMembers?: () => void;
 }) {
   return (
     <DropdownMenu>
@@ -185,6 +192,14 @@ function CreateMenu({
         <DropdownMenuItem onClick={onNewDatabase}>
           <DatabaseZap className="mr-2 h-4 w-4" /> New database
         </DropdownMenuItem>
+        {onManageMembers && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onManageMembers}>
+              <Users className="mr-2 h-4 w-4" /> Manage members
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -476,15 +491,25 @@ export function WorkspaceSidebar({
   pages,
   teamspaces,
   favorites,
+  orgId,
+  orgSlug,
 }: {
   pages: PageNode[];
   teamspaces: TeamspaceNode[];
   favorites: FavNode[];
+  orgId: string;
+  orgSlug: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [importOpen, setImportOpen] = useState(false);
   const [teamspaceOpen, setTeamspaceOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  // Which teamspace's members are being managed (null = dialog closed).
+  const [manageMembersFor, setManageMembersFor] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   // Which create action is mid-flight, so its trigger can show a spinner during
   // the ~2s create+navigate round trip instead of looking frozen.
   const [creating, setCreating] = useState<null | "page" | "db">(null);
@@ -520,6 +545,58 @@ export function WorkspaceSidebar({
     return () =>
       window.removeEventListener(WORKSPACE_TREE_CHANGED_EVENT, onChange);
   }, [router]);
+
+  // Cross-process live sync: when ANY writer — most importantly an MCP agent
+  // running in the background, or another device — inserts/updates/deletes a
+  // page in this org, Supabase Realtime fires and we pull a fresh tree. This
+  // is what makes MCP-added pages appear without a manual reload (Sir's
+  // report). Debounced so a bulk MCP import coalesces into a single refresh
+  // instead of one per row. Requires workspace_pages in the supabase_realtime
+  // publication (migration) and the viewer's RLS to permit SELECT on their
+  // org's pages (true for any org member).
+  useEffect(() => {
+    if (!orgId) return;
+    const supabase = createClient();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const bump = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => router.refresh(), 400);
+    };
+    const channel = supabase
+      .channel(`ws-pages:${orgId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "workspace_pages",
+          filter: `org_id=eq.${orgId}`,
+        },
+        bump,
+      )
+      .subscribe();
+    return () => {
+      if (timer) clearTimeout(timer);
+      supabase.removeChannel(channel);
+    };
+  }, [orgId, router]);
+
+  // Cmd/Ctrl+K opens page search from anywhere in the workspace shell.
+  // Listen on the CAPTURE phase (and stop propagation) so it fires before the
+  // BlockNote editor's own Cmd+K (link shortcut) or the browser default can
+  // swallow it when focus is inside a page.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   const go = (p: { id: string; title: string | null } | null) => {
     if (p) router.push(href(p));
@@ -557,11 +634,31 @@ export function WorkspaceSidebar({
     );
   };
   const newTeamspace = () => setTeamspaceOpen(true);
-  const submitTeamspace = (name: string) => {
+  const submitTeamspace = (input: {
+    name: string;
+    visibility: "public" | "private" | "members";
+    memberIds: string[];
+  }) => {
+    const trimmed = input.name.trim();
+    // Loader: creation runs server-side then revalidates the tree, so show a
+    // pending toast until the teamspace lands instead of a silent gap.
+    const tid = toast.loading(`Creating teamspace "${trimmed}"…`);
     startTransition(async () => {
-      await createTeamspace(name.trim());
+      // 'team' mode isn't exposed in this flow, so teamId is always null.
+      const ts = await createTeamspace(
+        trimmed,
+        undefined,
+        input.visibility,
+        null,
+        input.memberIds,
+      );
       broadcastWorkspaceTreeChanged();
       router.refresh();
+      if (ts) {
+        toast.success(`Teamspace "${trimmed}" created`, { id: tid });
+      } else {
+        toast.error("Couldn't create the teamspace", { id: tid });
+      }
     });
   };
 
@@ -700,6 +797,15 @@ export function WorkspaceSidebar({
         </button>
         <button
           type="button"
+          onClick={() => setSearchOpen(true)}
+          title="Search pages"
+          aria-label="Search pages"
+          className={railBtn}
+        >
+          <Search className="h-[18px] w-[18px]" />
+        </button>
+        <button
+          type="button"
           onClick={newPage}
           disabled={pending}
           title="New page"
@@ -714,6 +820,13 @@ export function WorkspaceSidebar({
           <div className="h-px w-5 bg-border/50" />
           <WorkspaceAccount compact />
         </div>
+
+        <WorkspaceSearchDialog
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          orgId={orgId}
+          orgSlug={orgSlug}
+        />
       </aside>
     );
   }
@@ -742,6 +855,19 @@ export function WorkspaceSidebar({
         </div>
 
         <div className="px-2 py-2">
+          {/* Search affordance styled like an input — opens the page search
+              dialog. Mirrors Notion's "Search" row above the nav. */}
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="mb-1 flex w-full items-center gap-2 rounded border border-border bg-muted/40 px-2 py-1.5 text-left text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Search className="h-4 w-4 shrink-0" />
+            <span className="flex-1 truncate text-sm">Search pages…</span>
+            <kbd className="hidden rounded border border-border bg-background px-1 text-[10px] font-medium text-muted-foreground sm:inline">
+              ⌘K
+            </kbd>
+          </button>
           <Row
             icon={<Home className="h-4 w-4 text-muted-foreground" />}
             label="Home"
@@ -860,11 +986,26 @@ export function WorkspaceSidebar({
                 key={ts.id}
                 label={ts.name}
                 action={
-                  <CreateMenu
-                    ariaLabel={`Add to ${ts.name}`}
-                    onNewPage={() => newPageInTeamspace(ts.id)}
-                    onNewDatabase={() => newDatabaseInTeamspace(ts.id)}
-                  />
+                  <div className="flex items-center gap-0.5">
+                    {/* Always-visible Members button — adding/removing people
+                        shouldn't be buried in a hover-only menu. */}
+                    <button
+                      type="button"
+                      aria-label={`Members of ${ts.name}`}
+                      title="Members"
+                      onClick={() =>
+                        setManageMembersFor({ id: ts.id, name: ts.name })
+                      }
+                      className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                    </button>
+                    <CreateMenu
+                      ariaLabel={`Add to ${ts.name}`}
+                      onNewPage={() => newPageInTeamspace(ts.id)}
+                      onNewDatabase={() => newDatabaseInTeamspace(ts.id)}
+                    />
+                  </div>
                 }
               >
                 {items.length > 0 ? (
@@ -907,8 +1048,18 @@ export function WorkspaceSidebar({
         </nav>
 
         <div className="space-y-1 border-t px-2 py-3">
-          {/* Templates / Import / Integrations / Trash live under one Settings
-              menu so they don't eat vertical nav space. */}
+          {/* Bin & Restore — deleted pages live here and are restored from this
+              page. Pulled out of the Settings menu into its own entry so it's
+              one click away. */}
+          <Link
+            href="/workspace/trash"
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-muted"
+          >
+            <Trash2 className="h-4 w-4 text-muted-foreground" />
+            Bin &amp; Restore
+          </Link>
+          {/* Templates / Import / Integrations live under one Settings menu so
+              they don't eat vertical nav space. */}
           <DropdownMenu>
             <DropdownMenuTrigger
               data-tour="settings"
@@ -939,12 +1090,6 @@ export function WorkspaceSidebar({
                   <Plug className="mr-2 h-4 w-4" /> Integrations
                 </Link>
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem asChild>
-                <Link href="/workspace/trash">
-                  <Trash2 className="mr-2 h-4 w-4" /> Trash
-                </Link>
-              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <div className="mt-1 border-t pt-1">
@@ -952,12 +1097,28 @@ export function WorkspaceSidebar({
           </div>
         </div>
 
+        <WorkspaceSearchDialog
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          orgId={orgId}
+          orgSlug={orgSlug}
+        />
         <ImportMarkdownDialog open={importOpen} onOpenChange={setImportOpen} />
         <CreateTeamspaceDialog
           open={teamspaceOpen}
           onOpenChange={setTeamspaceOpen}
           onSubmit={submitTeamspace}
         />
+        {manageMembersFor && (
+          <ManageTeamspaceMembersDialog
+            open={!!manageMembersFor}
+            onOpenChange={(o) => {
+              if (!o) setManageMembersFor(null);
+            }}
+            teamspaceId={manageMembersFor.id}
+            teamspaceName={manageMembersFor.name}
+          />
+        )}
       </aside>
     </TreeContext.Provider>
   );

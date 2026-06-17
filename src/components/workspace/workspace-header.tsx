@@ -17,6 +17,7 @@ import { DownloadSimple as Download } from "@phosphor-icons/react/dist/csr/Downl
 import { Copy } from "@phosphor-icons/react/dist/csr/Copy";
 import { FolderOpen } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { Lock } from "@phosphor-icons/react/dist/csr/Lock";
+import { Users } from "@phosphor-icons/react/dist/csr/Users";
 import { LockOpen } from "@phosphor-icons/react/dist/csr/LockOpen";
 import { Sliders } from "@phosphor-icons/react/dist/csr/Sliders";
 import { MoveToTeamspaceDialog } from "./move-to-teamspace-dialog";
@@ -85,6 +86,10 @@ interface WorkspaceHeaderProps {
   // BEFORE the "…"). Inferred from the page's teamspace_id upstream.
   currentTeamspaceName?: string;
   currentTeamspaceIcon?: string | null;
+  // The page's teamspace id: null = Private, a string = inside that
+  // teamspace, undefined = unknown. Drives the leading breadcrumb glyph
+  // (lock for Private, members for a teamspace, home otherwise).
+  currentTeamspaceId?: string | null;
   // Org members to render as the overlapping avatar stack on the
   // right side of the header. The current viewer's avatar gets a
   // ring highlight so they can spot themselves in the cluster.
@@ -193,6 +198,7 @@ export function WorkspaceHeader({
   teamspaces = [],
   currentTeamspaceName,
   currentTeamspaceIcon,
+  currentTeamspaceId,
   members = [],
   currentUserId,
   favorites = [],
@@ -343,6 +349,17 @@ export function WorkspaceHeader({
     <header className="sticky top-0 z-10 flex h-12 items-center border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       {/* Breadcrumb trail */}
       <nav className="flex items-center gap-1 min-w-0 overflow-hidden text-sm">
+        {/* Home — first in the trail (house icon), back to the workspace home
+            grid. Followed by the scope root (lock for Private / teamspace
+            icon), then the page crumbs. */}
+        <Link
+          href="/workspace"
+          title="Workspace home"
+          aria-label="Workspace home"
+          className="mr-0.5 flex shrink-0 items-center justify-center rounded px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Home className="h-4 w-4" />
+        </Link>
         {pageType === "database_row" && (
           <button
             type="button"
@@ -362,7 +379,16 @@ export function WorkspaceHeader({
         <Popover open={rootOpen} onOpenChange={setRootOpen}>
           <PopoverTrigger asChild>
             <button className="flex items-center gap-1.5 px-1.5 py-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0 max-w-[160px]">
-              <TeamspaceIcon icon={currentTeamspaceIcon} className="h-4 w-4" />
+              {/* Private → lock; a teamspace → the members (Users) icon, same
+                  as the sidebar's manage-members affordance; anything else →
+                  the stored/fallback icon. */}
+              {currentTeamspaceId === null ? (
+                <Lock className="h-4 w-4 shrink-0" />
+              ) : typeof currentTeamspaceId === "string" ? (
+                <Users className="h-4 w-4 shrink-0" />
+              ) : (
+                <TeamspaceIcon icon={currentTeamspaceIcon} className="h-4 w-4" />
+              )}
               <span className="hidden sm:inline truncate">
                 {currentTeamspaceName || "Workspace"}
               </span>

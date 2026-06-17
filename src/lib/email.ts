@@ -117,13 +117,13 @@ ${bodyLead} "${pageTitle}".
 
 Open it: ${pageUrl}
 
-— AI Labs Workspace`;
+— Autometa Workspace`;
 
   const html = `<!doctype html>
 <html>
   <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#f5f5f5; padding:24px; margin:0;">
     <div style="max-width:560px; margin:0 auto; background:#ffffff; border-radius:12px; padding:28px; border:1px solid #e5e5e5;">
-      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">AI Labs Workspace</p>
+      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">Autometa Workspace</p>
       <h1 style="margin:0 0 16px; font-size:20px; color:#111;">${headline}</h1>
       <p style="margin:0 0 20px; color:#333; font-size:15px; line-height:1.5;">
         Hi ${escapeHtml(assigneeName)},<br/><br/>
@@ -133,7 +133,7 @@ Open it: ${pageUrl}
         <p style="margin:0; font-size:15px; color:#111; font-weight:600;">${escapeHtml(pageTitle)}</p>
       </div>
       <a href="${pageUrl}" style="display:inline-block; background:#111; color:#fff; padding:10px 20px; border-radius:8px; text-decoration:none; font-size:14px; font-weight:500;">Open page</a>
-      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated notification from AI Labs Workspace.</p>
+      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated notification from Autometa Workspace.</p>
     </div>
   </body>
 </html>`;

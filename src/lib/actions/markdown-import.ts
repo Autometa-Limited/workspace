@@ -135,6 +135,24 @@ export async function importMarkdownAsPage(
         `[importMarkdownAsPage] content write rejected for ${page.id}; page exists but body is empty`,
       );
     }
+
+    // The editor hydrates from a Liveblocks Yjs room, not page.content
+    // directly. Without flushing, an empty room (e.g. spun up by an
+    // optimistic prefetch) masks the body we just wrote — the imported text
+    // "disappears". Deleting the room makes the next viewer cold-start-seed
+    // from the DB content. The MCP markdown import already does this; the UI
+    // import path was missing it.
+    try {
+      const { deleteLiveblocksRoomsForPage } = await import(
+        "@/lib/workspace/liveblocks-rooms"
+      );
+      await deleteLiveblocksRoomsForPage(page.id, { skipIfActive: true });
+    } catch (err) {
+      console.warn(
+        `[importMarkdownAsPage] room flush failed for ${page.id}:`,
+        err,
+      );
+    }
   }
 
   // Optional icon from frontmatter. Accepts a raw emoji ("📄") or
