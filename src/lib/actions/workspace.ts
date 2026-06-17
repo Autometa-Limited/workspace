@@ -1885,10 +1885,47 @@ export async function getDatabaseRows(databaseId: string): Promise<{
   return cachedGetDatabaseRows(databaseId);
 }
 
+// Fast first paint for large databases: fetch only the first `cap` rows so the
+// page server-renders quickly instead of waiting on every row. Returns
+// `complete=false` when more rows exist, signalling the client to pull the
+// full set (getDatabaseRows) in the background and swap it in — so filter /
+// sort / search still operate on everything once loaded. Small databases come
+// back complete and the client skips the second fetch entirely.
+//
+// Implementation: fetch cap+1 rows; if we got more than cap, there's more, so
+// trim to cap and mark incomplete. Avoids a separate COUNT round trip.
+export async function getDatabaseRowsFirstPage(
+  databaseId: string,
+  cap = 100,
+): Promise<{
+  rows: WorkspacePage[];
+  values: Record<string, Record<string, unknown>>;
+  complete: boolean;
+}> {
+  const supabase = await createAdminClient();
+  const useDatabaseRows = await isFlagEnabled("WORKSPACE_READ_DATABASE_ROWS");
+  const { rows, values } = await getDatabaseRowsImpl(
+    databaseId,
+    supabase,
+    useDatabaseRows,
+    cap + 1,
+  );
+  if (rows.length <= cap) {
+    return { rows, values, complete: true };
+  }
+  const trimmed = rows.slice(0, cap);
+  const trimmedValues: Record<string, Record<string, unknown>> = {};
+  for (const r of trimmed) {
+    if (values[r.id]) trimmedValues[r.id] = values[r.id];
+  }
+  return { rows: trimmed, values: trimmedValues, complete: false };
+}
+
 async function getDatabaseRowsImpl(
   databaseId: string,
   supabase: Awaited<ReturnType<typeof createAdminClient>>,
   useDatabaseRows: boolean,
+  limit?: number,
 ): Promise<{
   rows: WorkspacePage[];
   values: Record<string, Record<string, unknown>>;
@@ -1899,13 +1936,14 @@ async function getDatabaseRowsImpl(
       databaseId,
     );
     if (workspaceDatabaseId) {
+      const mirrorRowsQuery = supabase
+        .from("database_rows")
+        .select("*")
+        .eq("database_id", workspaceDatabaseId)
+        .eq("is_archived", false)
+        .order("position");
       const [rowsResult, propsResult] = await Promise.all([
-        supabase
-          .from("database_rows")
-          .select("*")
-          .eq("database_id", workspaceDatabaseId)
-          .eq("is_archived", false)
-          .order("position"),
+        limit ? mirrorRowsQuery.limit(limit) : mirrorRowsQuery,
         supabase
           .from("database_properties")
           .select("*")
@@ -1965,7 +2003,7 @@ async function getDatabaseRowsImpl(
   }
 
   // Get all rows — exclude content/threads_yjs_state (large JSONB, not needed for views)
-  const { data: rows, error: rowsError } = await supabase
+  const legacyRowsQuery = supabase
     .from("workspace_pages")
     .select(
       "id, org_id, title, icon, cover_url, parent_id, page_type, position, is_archived, created_at, updated_at, created_by, teamspace_id",
@@ -1974,6 +2012,9 @@ async function getDatabaseRowsImpl(
     .eq("page_type", "database_row")
     .eq("is_archived", false)
     .order("position");
+  const { data: rows, error: rowsError } = await (limit
+    ? legacyRowsQuery.limit(limit)
+    : legacyRowsQuery);
 
   if (rowsError) {
     console.error("Error fetching database rows:", rowsError);

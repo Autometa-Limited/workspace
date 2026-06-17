@@ -181,6 +181,9 @@ interface WorkspacePageClientProps {
   properties?: DatabaseProperty[];
   rows?: WorkspacePage[];
   values?: Record<string, Record<string, unknown>>;
+  // When false, `rows`/`values` are only the first page (large database); the
+  // client pulls the full set in the background. Undefined/true = complete.
+  rowsComplete?: boolean;
   views?: DatabaseView[];
   people?: SimplePerson[];
   childPages?: WorkspacePage[];
@@ -1716,6 +1719,7 @@ export function WorkspacePageClient({
   properties,
   rows,
   values,
+  rowsComplete,
   views,
   people,
   childPages,
@@ -1814,16 +1818,44 @@ export function WorkspacePageClient({
     };
   }, [childDatabaseStubs]);
 
+  // Fast first paint: page.tsx sends only the first page of rows for a large
+  // database. Hold them in state, and if the set is incomplete, pull the full
+  // set in the background and swap it in so filter / sort / search operate on
+  // everything. Small databases arrive complete and skip the second fetch.
+  const [liveRows, setLiveRows] = useState<WorkspacePage[] | undefined>(rows);
+  const [liveValues, setLiveValues] = useState<
+    Record<string, Record<string, unknown>> | undefined
+  >(values);
+  useEffect(() => {
+    setLiveRows(rows);
+    setLiveValues(values);
+  }, [rows, values]);
+  useEffect(() => {
+    if (rowsComplete !== false || !page.id) return;
+    let cancelled = false;
+    (async () => {
+      const { getDatabaseRows } = await import("@/lib/actions/workspace");
+      const full = await getDatabaseRows(page.id);
+      if (!cancelled) {
+        setLiveRows(full.rows);
+        setLiveValues(full.values);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [rowsComplete, page.id]);
+
   const activeView = views?.find((v) => v.id === activeViewId) || views?.[0];
 
   // Database page opened directly — show editor + database views
-  if (page.page_type === "database" && properties && rows && values) {
+  if (page.page_type === "database" && properties && liveRows && liveValues) {
     return (
       <DatabasePageView
         page={page}
         properties={properties}
-        rows={rows}
-        values={values}
+        rows={liveRows}
+        values={liveValues}
         views={views}
         activeViewId={activeViewId}
         onViewChange={setActiveViewId}

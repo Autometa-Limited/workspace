@@ -18,6 +18,7 @@ import {
   isPageFavorited,
   getRowValues,
   getThreadsState,
+  getDatabaseRowsFirstPage,
 } from "@/lib/actions/workspace";
 import { WorkspacePageClient } from "@/components/workspace/workspace-page-client";
 import { WorkspacePageLayout } from "@/components/workspace/workspace-page-layout";
@@ -165,7 +166,9 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
     const [properties, rowsData, views, allChildren, templates] =
       await Promise.all([
         getDatabaseProperties(pageId),
-        getDatabaseRows(pageId),
+        // Fast first paint: only the first 100 rows block SSR. If the database
+        // has more, the client pulls the full set in the background.
+        getDatabaseRowsFirstPage(pageId, 100),
         getDatabaseViews(pageId),
         getWorkspaceChildren(pageId),
         getDatabaseTemplates(pageId, orgId),
@@ -179,6 +182,7 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
           properties={properties}
           rows={rowsData.rows}
           values={rowsData.values}
+          rowsComplete={rowsData.complete}
           views={views}
           childPages={childPages}
           orgSlug={orgSlug}
