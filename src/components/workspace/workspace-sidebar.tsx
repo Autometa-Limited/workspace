@@ -30,6 +30,7 @@ import {
   Settings,
   PanelLeftClose,
   PanelLeft,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -82,6 +83,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
+import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { WorkspaceAccount } from "./workspace-account";
 import { useRoomPrefetch } from "./use-room-prefetch";
@@ -720,6 +722,7 @@ export function WorkspaceSidebar({
         <div className="flex items-center justify-between border-b px-3 py-3">
           <Link
             href="/workspace"
+            data-tour="home"
             className="flex items-center gap-2 font-semibold"
           >
             <LayoutGrid className="h-4 w-4" />
@@ -742,12 +745,14 @@ export function WorkspaceSidebar({
             label="Home"
             href="/workspace"
           />
-          <Row
-            icon={<FilePlus2 className="h-4 w-4 text-muted-foreground" />}
-            label="New page"
-            onClick={newPage}
-            loading={creating === "page"}
-          />
+          <div data-tour="new-page">
+            <Row
+              icon={<FilePlus2 className="h-4 w-4 text-muted-foreground" />}
+              label="New page"
+              onClick={newPage}
+              loading={creating === "page"}
+            />
+          </div>
         </div>
 
         <nav className="scrollbar-thin flex-1 space-y-2 overflow-y-auto px-2 py-1">
@@ -772,6 +777,7 @@ export function WorkspaceSidebar({
             </span>
             <DropdownMenu>
               <DropdownMenuTrigger
+                data-tour="add"
                 className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                 title="Add"
               >
@@ -862,11 +868,22 @@ export function WorkspaceSidebar({
           {/* Templates / Import / Integrations / Trash live under one Settings
               menu so they don't eat vertical nav space. */}
           <DropdownMenu>
-            <DropdownMenuTrigger className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-muted">
+            <DropdownMenuTrigger
+              data-tour="settings"
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-muted"
+            >
               <Settings className="h-4 w-4 text-muted-foreground" />
               Settings
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" side="top" className="w-52">
+              <DropdownMenuItem
+                onClick={() =>
+                  window.dispatchEvent(new Event(START_TOUR_EVENT))
+                }
+              >
+                <Sparkles className="mr-2 h-4 w-4" /> Take a tour
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem asChild>
                 <Link href="/workspace/templates">
                   <LayoutTemplate className="mr-2 h-4 w-4" /> Templates

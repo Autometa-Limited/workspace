@@ -13,6 +13,7 @@ import { OrgConfigProvider } from "@/contexts/org-config-context";
 import { PresenceProvider } from "@/contexts/presence-context";
 import { MobileNavProvider } from "@/contexts/mobile-nav-context";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
+import { WorkspaceTour } from "@/components/workspace/workspace-tour";
 import { WorkspaceLiveblocksRoot } from "@/components/workspace/liveblocks-provider";
 import { ConfirmProvider } from "@/components/workspace/confirm-dialog";
 
@@ -126,6 +127,10 @@ export default async function WorkspaceLayout({
                   {children}
                 </main>
               </div>
+              {/* First-run guided tour (welcome card → dashed spotlight).
+                  Mounted once for the whole workspace; self-gates on
+                  localStorage so it only auto-opens on the first visit. */}
+              <WorkspaceTour />
              </ConfirmProvider>
             </WorkspaceLiveblocksRoot>
           </MobileNavProvider>
