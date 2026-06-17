@@ -541,7 +541,10 @@ export async function inviteTeamspaceMemberByEmail(
   const base =
     process.env.NEXT_PUBLIC_APP_URL || "https://autometa-workspace.vercel.app";
   const workspaceUrl = `${base}/workspace`;
-  const signInUrl = `${base}/login`;
+  // Point at /invite (not /login) so an already-signed-in invitee still gets
+  // their pending invite consumed — a live session skips the OAuth callback
+  // where new sign-ins consume it. /invite redirects to /login when no session.
+  const signInUrl = `${base}/invite`;
   const orgName = user.org_name;
   const teamspaceName = teamspace.name as string;
 
