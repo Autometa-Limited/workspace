@@ -1369,6 +1369,75 @@ export async function listDatabaseRows(
   return { data: result };
 }
 
+// Parse a select/status/multi_select property's stored options into a flat
+// {id?, label} list, tolerating both the {options:[{id,label}]} and legacy
+// {values:[...]} shapes and a double-encoded JSON string.
+function parseOptionList(raw: unknown): { id?: string; label: string }[] {
+  let o = raw;
+  if (typeof o === "string") {
+    try {
+      o = JSON.parse(o);
+    } catch {
+      return [];
+    }
+  }
+  const obj = (o ?? {}) as Record<string, unknown>;
+  if (Array.isArray(obj.options)) {
+    return (obj.options as Array<{ id?: string; label: string }>).map((x) => ({
+      id: x.id,
+      label: x.label,
+    }));
+  }
+  if (Array.isArray(obj.values)) {
+    return (obj.values as string[]).map((v) => ({ label: v }));
+  }
+  return [];
+}
+
+// Canonicalise a select/status/multi_select write to the option LABEL — the
+// form the UI writes and every view groups/filters against. MCP's contract
+// says callers pass the label, but agents sometimes pass the option id
+// ("status-backlog") or a case variant; stored raw, that produces mixed
+// id/label data that breaks grouping/filtering in views which match on one
+// form (the Atlas board's "not grouping by column"). Resolve
+// id | label | case-variant → canonical label so MCP writes are always
+// consistent. Unknown values pass through untouched (never silently drop a
+// custom value). Non-option property types are returned as-is.
+async function normalizeRowValueForWrite(
+  supabase: SupabaseClient,
+  propertyId: string,
+  value: unknown,
+): Promise<unknown> {
+  const { data: prop } = await supabase
+    .from("database_properties")
+    .select("type, options")
+    .eq("id", propertyId)
+    .maybeSingle();
+  const type = (prop as { type?: string } | null)?.type;
+  if (type !== "select" && type !== "status" && type !== "multi_select") {
+    return value;
+  }
+  const opts = parseOptionList((prop as { options?: unknown }).options);
+  if (opts.length === 0) return value;
+  const toLabel = (v: unknown): unknown => {
+    if (v == null || v === "") return v;
+    const s = String(v);
+    const hit =
+      opts.find((o) => o.id === s || o.label === s) ??
+      opts.find((o) => o.label.toLowerCase() === s.toLowerCase());
+    return hit ? hit.label : v;
+  };
+  if (type === "multi_select") {
+    const arr = Array.isArray(value)
+      ? value
+      : value == null || value === ""
+        ? []
+        : [value];
+    return arr.map(toLabel);
+  }
+  return toLabel(value);
+}
+
 export async function createDatabaseRow(
   args: Record<string, unknown>,
   ctx: UserContext,
@@ -1432,9 +1501,14 @@ export async function createDatabaseRow(
   const valueErrors: string[] = [];
   if (initialValues && Array.isArray(initialValues) && row) {
     for (const v of initialValues) {
+      const normalized = await normalizeRowValueForWrite(
+        supabase,
+        v.property_id,
+        v.value,
+      );
       const { error: rpcError } = await supabase.rpc(
         "patch_database_row_property",
-        { p_row_id: row.id, p_property_id: v.property_id, p_value: v.value },
+        { p_row_id: row.id, p_property_id: v.property_id, p_value: normalized },
       );
       if (rpcError) valueErrors.push(`${v.property_id}: ${rpcError.message}`);
     }
@@ -1464,10 +1538,15 @@ export async function updateRowValue(
   // Atomic JSONB patch on database_rows.properties via the migration-00103
   // RPC. Previous code targeted a non-existent `database_values` table —
   // every call from MCP returned a "relation does not exist" error.
+  const normalizedValue = await normalizeRowValueForWrite(
+    supabase,
+    args.property_id as string,
+    args.value,
+  );
   const { error } = await supabase.rpc("patch_database_row_property", {
     p_row_id: args.row_id as string,
     p_property_id: args.property_id as string,
-    p_value: args.value,
+    p_value: normalizedValue,
   });
   if (error) return { error: error.message };
 
