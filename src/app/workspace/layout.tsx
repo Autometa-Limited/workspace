@@ -118,6 +118,8 @@ export default async function WorkspaceLayout({
                     pages={sidebarPages}
                     teamspaces={sidebarTeamspaces}
                     favorites={sidebarFavorites}
+                    orgId={orgId}
+                    orgSlug={orgSlug}
                   />
                 </div>
                 <main

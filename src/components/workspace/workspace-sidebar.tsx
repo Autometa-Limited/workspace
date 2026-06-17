@@ -32,6 +32,7 @@ import {
   PanelLeft,
   Sparkles,
   Lock,
+  Search,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -85,6 +86,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
+import { WorkspaceSearchDialog } from "./workspace-search-dialog";
 import { ManageTeamspaceMembersDialog } from "./manage-teamspace-members-dialog";
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
@@ -488,15 +490,20 @@ export function WorkspaceSidebar({
   pages,
   teamspaces,
   favorites,
+  orgId,
+  orgSlug,
 }: {
   pages: PageNode[];
   teamspaces: TeamspaceNode[];
   favorites: FavNode[];
+  orgId: string;
+  orgSlug: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [importOpen, setImportOpen] = useState(false);
   const [teamspaceOpen, setTeamspaceOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   // Which teamspace's members are being managed (null = dialog closed).
   const [manageMembersFor, setManageMembersFor] = useState<{
     id: string;
@@ -537,6 +544,19 @@ export function WorkspaceSidebar({
     return () =>
       window.removeEventListener(WORKSPACE_TREE_CHANGED_EVENT, onChange);
   }, [router]);
+
+  // Cmd/Ctrl+K opens page search from anywhere in the workspace shell.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const go = (p: { id: string; title: string | null } | null) => {
     if (p) router.push(href(p));
@@ -737,6 +757,15 @@ export function WorkspaceSidebar({
         </button>
         <button
           type="button"
+          onClick={() => setSearchOpen(true)}
+          title="Search pages"
+          aria-label="Search pages"
+          className={railBtn}
+        >
+          <Search className="h-[18px] w-[18px]" />
+        </button>
+        <button
+          type="button"
           onClick={newPage}
           disabled={pending}
           title="New page"
@@ -751,6 +780,13 @@ export function WorkspaceSidebar({
           <div className="h-px w-5 bg-border/50" />
           <WorkspaceAccount compact />
         </div>
+
+        <WorkspaceSearchDialog
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          orgId={orgId}
+          orgSlug={orgSlug}
+        />
       </aside>
     );
   }
@@ -779,6 +815,19 @@ export function WorkspaceSidebar({
         </div>
 
         <div className="px-2 py-2">
+          {/* Search affordance styled like an input — opens the page search
+              dialog. Mirrors Notion's "Search" row above the nav. */}
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="mb-1 flex w-full items-center gap-2 rounded border border-border bg-muted/40 px-2 py-1.5 text-left text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Search className="h-4 w-4 shrink-0" />
+            <span className="flex-1 truncate text-sm">Search pages…</span>
+            <kbd className="hidden rounded border border-border bg-background px-1 text-[10px] font-medium text-muted-foreground sm:inline">
+              ⌘K
+            </kbd>
+          </button>
           <Row
             icon={<Home className="h-4 w-4 text-muted-foreground" />}
             label="Home"
@@ -1008,6 +1057,12 @@ export function WorkspaceSidebar({
           </div>
         </div>
 
+        <WorkspaceSearchDialog
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          orgId={orgId}
+          orgSlug={orgSlug}
+        />
         <ImportMarkdownDialog open={importOpen} onOpenChange={setImportOpen} />
         <CreateTeamspaceDialog
           open={teamspaceOpen}
