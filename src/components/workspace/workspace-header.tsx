@@ -343,6 +343,17 @@ export function WorkspaceHeader({
     <header className="sticky top-0 z-10 flex h-12 items-center border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       {/* Breadcrumb trail */}
       <nav className="flex items-center gap-1 min-w-0 overflow-hidden text-sm">
+        {/* Workspace home — always-available way back to the home grid. The
+            old breadcrumb root only opened a teamspace popover, leaving no
+            one-click route back to /workspace. */}
+        <Link
+          href="/workspace"
+          title="Workspace home"
+          aria-label="Workspace home"
+          className="mr-0.5 flex shrink-0 items-center justify-center rounded px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Home className="h-4 w-4" />
+        </Link>
         {pageType === "database_row" && (
           <button
             type="button"
