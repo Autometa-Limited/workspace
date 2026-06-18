@@ -90,6 +90,7 @@ import { WorkspaceSearchDialog } from "./workspace-search-dialog";
 import { ManageTeamspaceMembersDialog } from "./manage-teamspace-members-dialog";
 import { InviteWorkspaceMembersDialog } from "./invite-workspace-members-dialog";
 import { WorkspaceSwitcher } from "./workspace-switcher";
+import { NotificationBell } from "@/components/layout/notification-bell";
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { WorkspaceAccount } from "./workspace-account";
@@ -866,15 +867,19 @@ export function WorkspaceSidebar({
               <span className="font-semibold">Workspace</span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={toggleCollapsed}
-            title="Collapse sidebar"
-            aria-label="Collapse sidebar"
-            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <PanelLeftClose className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center">
+            {/* Notification inbox — always reachable from the sidebar. */}
+            <NotificationBell />
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              title="Collapse sidebar"
+              aria-label="Collapse sidebar"
+              className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="px-2 py-2">

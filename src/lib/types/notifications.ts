@@ -13,7 +13,8 @@ export type NotificationType =
   | "mention"
   | "workspace_comment"
   | "workspace_assigned"
-  | "workspace_deadline";
+  | "workspace_deadline"
+  | "workspace_invite";
 
 export interface Notification {
   id: string;
@@ -97,6 +98,11 @@ export const NOTIFICATION_TYPE_CONFIG: Record<
     label: "Workspace Deadline",
     description:
       "Reminder the day before and day-of when a workspace deadline is approaching",
+  },
+  workspace_invite: {
+    label: "Workspace Invites",
+    description:
+      "When you're invited or added to a workspace or teamspace",
   },
 };
 

@@ -17,6 +17,10 @@ vi.mock("@/lib/supabase/server", () => ({
   createAdminClient: h.createAdminClient,
 }));
 vi.mock("@/lib/email", () => ({ sendEmail: h.sendEmail }));
+vi.mock("@/lib/workspace/notify", () => ({
+  createNotification: vi.fn().mockResolvedValue(undefined),
+  sendWorkspaceAlert: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("next/cache", () => ({
   unstable_cache: (fn: unknown) => fn,
   revalidatePath: vi.fn(),

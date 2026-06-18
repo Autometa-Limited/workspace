@@ -16,6 +16,7 @@ import {
   legacyContentToBlockNote,
 } from "@/lib/utils/legacy-to-blocknote";
 import { isFlagEnabled, trackMigrationCall } from "@/lib/migration-flags";
+import { createNotification } from "@/lib/workspace/notify";
 import type { Json } from "@/lib/types/database";
 
 // ============================================================
@@ -384,6 +385,28 @@ export async function addTeamspaceMember(
   if (error) {
     console.error("Error adding teamspace member:", error);
     return false;
+  }
+
+  // Notify the added person (skip self-adds). Best-effort — never block the add.
+  if (personId !== user.id) {
+    try {
+      const { data: ts } = await supabase
+        .from("workspace_teamspaces")
+        .select("name")
+        .eq("id", teamspaceId)
+        .maybeSingle();
+      const tsName = (ts?.name as string) || "a teamspace";
+      await createNotification(
+        personId,
+        user.org_id,
+        "workspace_invite",
+        `Added to "${tsName}"`,
+        `${user.name} added you to the "${tsName}" teamspace.`,
+        "/workspace",
+      );
+    } catch (err) {
+      console.error("addTeamspaceMember notify failed:", err);
+    }
   }
 
   const { revalidatePath, updateTag } = await import("next/cache");
@@ -1032,6 +1055,20 @@ export async function inviteWorkspaceMembers(
             { teamspace_id: tsId, person_id: existing.id as string, added_by: user.id },
             { onConflict: "teamspace_id,person_id" },
           );
+      }
+      if (validTs.length > 0) {
+        try {
+          await createNotification(
+            existing.id as string,
+            user.org_id,
+            "workspace_invite",
+            "Teamspace access granted",
+            `${user.name} gave you access to ${validTs.length} teamspace${validTs.length > 1 ? "s" : ""} in ${user.org_name}.`,
+            "/workspace",
+          );
+        } catch (err) {
+          console.error("inviteWorkspaceMembers notify failed:", err);
+        }
       }
       added++;
       continue;

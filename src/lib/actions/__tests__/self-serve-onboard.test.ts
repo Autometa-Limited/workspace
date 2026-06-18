@@ -20,6 +20,10 @@ vi.mock("@/lib/stores/org-store", () => ({
   setSelectedOrgId: setSelectedOrgIdMock,
   setSelectedOrgSlug: setSelectedOrgSlugMock,
 }));
+vi.mock("@/lib/workspace/notify", () => ({
+  createNotification: vi.fn().mockResolvedValue(undefined),
+  sendWorkspaceAlert: vi.fn().mockResolvedValue(undefined),
+}));
 
 import {
   ensureSelfServeWorkspace,
