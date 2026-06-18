@@ -344,6 +344,7 @@ export async function createTeamspace(
       teamspace_id: data.id,
       person_id: pid,
       added_by: user.id,
+      role: pid === user.id ? "owner" : "member",
     }));
     const { error: memberErr } = await supabase
       .from("workspace_teamspace_members")
@@ -365,6 +366,7 @@ export async function createTeamspace(
 export async function addTeamspaceMember(
   teamspaceId: string,
   personId: string,
+  role: "owner" | "member" = "member",
 ): Promise<boolean> {
   const user = await getCurrentUser();
   if (!user) return false;
@@ -375,11 +377,47 @@ export async function addTeamspaceMember(
       teamspace_id: teamspaceId,
       person_id: personId,
       added_by: user.id,
+      role,
     },
     { onConflict: "teamspace_id,person_id" },
   );
   if (error) {
     console.error("Error adding teamspace member:", error);
+    return false;
+  }
+
+  const { revalidatePath, updateTag } = await import("next/cache");
+  revalidatePath("/org/[orgSlug]/workspace", "layout");
+  updateTag("teamspaces");
+  return true;
+}
+
+// Change a member's teamspace role (owner / member). Signed-in + same-org
+// scoped (mirrors the permissive add/remove model). Returns false on failure.
+export async function setTeamspaceMemberRole(
+  teamspaceId: string,
+  personId: string,
+  role: "owner" | "member",
+): Promise<boolean> {
+  const user = await getCurrentUser();
+  if (!user) return false;
+
+  const supabase = await createAdminClient();
+  // Org-scope: the teamspace must belong to the caller's org.
+  const { data: ts } = await supabase
+    .from("workspace_teamspaces")
+    .select("org_id")
+    .eq("id", teamspaceId)
+    .maybeSingle();
+  if (!ts || (ts.org_id as string) !== user.org_id) return false;
+
+  const { error } = await supabase
+    .from("workspace_teamspace_members")
+    .update({ role })
+    .eq("teamspace_id", teamspaceId)
+    .eq("person_id", personId);
+  if (error) {
+    console.error("Error setting teamspace member role:", error);
     return false;
   }
 
@@ -425,13 +463,17 @@ export async function getTeamspaceMembers(teamspaceId: string): Promise<
     email: string;
     avatar_url: string | null;
     added_at: string;
+    // Teamspace role (owner/member) and the person's ORG role (org_owner/
+    // member) — the latter drives the "Workspace owner" badge.
+    role: "owner" | "member";
+    org_role: string;
   }>
 > {
   const supabase = await createAdminClient();
   const { data, error } = await supabase
     .from("workspace_teamspace_members")
     .select(
-      "person_id, added_at, person:people!workspace_teamspace_members_person_id_fkey(id, name, email, avatar_url)",
+      "person_id, added_at, role, person:people!workspace_teamspace_members_person_id_fkey(id, name, email, avatar_url, role)",
     )
     .eq("teamspace_id", teamspaceId);
   if (error) {
@@ -444,6 +486,7 @@ export async function getTeamspaceMembers(teamspaceId: string): Promise<
       name: string;
       email: string;
       avatar_url: string | null;
+      role: string;
     } | null;
     return {
       person_id: row.person_id as string,
@@ -451,6 +494,8 @@ export async function getTeamspaceMembers(teamspaceId: string): Promise<
       email: person?.email ?? "",
       avatar_url: person?.avatar_url ?? null,
       added_at: row.added_at as string,
+      role: ((row.role as string) ?? "member") as "owner" | "member",
+      org_role: person?.role ?? "member",
     };
   });
 }

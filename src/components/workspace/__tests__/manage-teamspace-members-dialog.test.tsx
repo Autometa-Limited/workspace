@@ -2,39 +2,32 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
-// ManageTeamspaceMembersDialog manages the explicit member list of an existing
-// teamspace. On open it serially loads current members (getTeamspaceMembers),
-// addable org people (getWorkspaceOrgPeople), and pending invites
-// (getTeamspacePendingInvites). It can add/remove people, invite by email, and
-// cancel invites. The "Add by email" input/button calls
-// inviteTeamspaceMemberByEmail; on status "invited" it refreshes the pending
-// invites list, on "added" it refreshes the members list.
-//
-// Server actions are mocked so the component renders without network/auth, and
-// `toast` (sonner) is stubbed since it expects a portal/provider.
+// ManageTeamspaceMembersDialog now wraps the Notion-style TeamspaceSettingsPanel
+// (General / Members / Security). On open it loads the teamspace (name +
+// visibility via listOrgTeamspaces), its members (getTeamspaceMembers, now with
+// teamspace `role` + `org_role`), and addable org people (getWorkspaceOrgPeople).
+// Members can be added/removed and have their role changed.
 
 const getTeamspaceMembers = vi.fn();
 const getWorkspaceOrgPeople = vi.fn();
-const getTeamspacePendingInvites = vi.fn();
+const listOrgTeamspaces = vi.fn();
 const addTeamspaceMember = vi.fn();
 const removeTeamspaceMember = vi.fn();
-const inviteTeamspaceMemberByEmail = vi.fn();
-const cancelTeamspaceInvite = vi.fn();
+const setTeamspaceMemberRole = vi.fn();
+const updateTeamspace = vi.fn();
 
 vi.mock("@/lib/actions/workspace", () => ({
   getTeamspaceMembers: (...a: unknown[]) => getTeamspaceMembers(...a),
   getWorkspaceOrgPeople: (...a: unknown[]) => getWorkspaceOrgPeople(...a),
-  getTeamspacePendingInvites: (...a: unknown[]) =>
-    getTeamspacePendingInvites(...a),
+  listOrgTeamspaces: (...a: unknown[]) => listOrgTeamspaces(...a),
   addTeamspaceMember: (...a: unknown[]) => addTeamspaceMember(...a),
   removeTeamspaceMember: (...a: unknown[]) => removeTeamspaceMember(...a),
-  inviteTeamspaceMemberByEmail: (...a: unknown[]) =>
-    inviteTeamspaceMemberByEmail(...a),
-  cancelTeamspaceInvite: (...a: unknown[]) => cancelTeamspaceInvite(...a),
+  setTeamspaceMemberRole: (...a: unknown[]) => setTeamspaceMemberRole(...a),
+  updateTeamspace: (...a: unknown[]) => updateTeamspace(...a),
 }));
 
 vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 
 import { ManageTeamspaceMembersDialog } from "../manage-teamspace-members-dialog";
@@ -45,16 +38,14 @@ const MEMBERS = [
     name: "Grace Hopper",
     email: "grace@x.com",
     avatar_url: null,
+    role: "owner",
+    org_role: "org_owner",
   },
 ];
 
 const ORG_PEOPLE = [
   { id: "m1", name: "Grace Hopper", email: "grace@x.com", avatar_url: null },
   { id: "p2", name: "Katherine Johnson", email: "kat@x.com", avatar_url: null },
-];
-
-const INVITES = [
-  { id: "inv1", email: "pending@x.com", created_at: "2026-06-01T00:00:00Z" },
 ];
 
 function renderDialog() {
@@ -72,101 +63,48 @@ beforeEach(() => {
   vi.clearAllMocks();
   getTeamspaceMembers.mockResolvedValue(MEMBERS);
   getWorkspaceOrgPeople.mockResolvedValue(ORG_PEOPLE);
-  getTeamspacePendingInvites.mockResolvedValue(INVITES);
-  inviteTeamspaceMemberByEmail.mockResolvedValue({ status: "invited" });
+  listOrgTeamspaces.mockResolvedValue([
+    { id: "ts-1", name: "Engineering", visibility: "members" },
+  ]);
+  addTeamspaceMember.mockResolvedValue(true);
+  removeTeamspaceMember.mockResolvedValue(true);
+  setTeamspaceMemberRole.mockResolvedValue(true);
+  updateTeamspace.mockResolvedValue(true);
 });
 
-describe("ManageTeamspaceMembersDialog", () => {
-  it("renders current members and pending invites on open", async () => {
+describe("ManageTeamspaceMembersDialog (teamspace settings)", () => {
+  it("renders the member with role + workspace-owner badge, and the three tabs", async () => {
     renderDialog();
 
-    // Current member loads.
     expect(await screen.findByText("Grace Hopper")).toBeTruthy();
-
-    // Pending invites section + the pending email with its pending badge.
-    expect(await screen.findByText("Pending invites")).toBeTruthy();
-    expect(screen.getByText("pending@x.com")).toBeTruthy();
-    expect(screen.getByText("Invited · pending")).toBeTruthy();
-
-    // Addable candidate (not already a member) shows in the Add people list.
-    expect(screen.getByText("Katherine Johnson")).toBeTruthy();
+    // Org-owner badge.
+    expect(screen.getByText("Workspace owner")).toBeTruthy();
+    // Teamspace role label (member is an owner).
+    expect(screen.getByText("Teamspace owner")).toBeTruthy();
+    // Tabs present.
+    expect(screen.getByText("General")).toBeTruthy();
+    expect(screen.getByText("Security")).toBeTruthy();
   });
 
-  it("invites by email and refreshes pending invites on status 'invited'", async () => {
-    // After the invite, the refreshed pending list includes the new invite.
-    getTeamspacePendingInvites
-      .mockResolvedValueOnce(INVITES) // initial load
-      .mockResolvedValueOnce([
-        ...INVITES,
-        { id: "inv2", email: "newbie@x.com", created_at: "2026-06-17T00:00:00Z" },
-      ]);
-
+  it("'Add members' reveals org people not already in the teamspace", async () => {
     renderDialog();
     await screen.findByText("Grace Hopper");
 
-    const input = screen.getByPlaceholderText(
-      "name@example.com",
-    ) as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "newbie@x.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /Add members/i }));
 
-    const inviteBtn = screen.getByRole("button", { name: "Invite" });
-    expect(inviteBtn.hasAttribute("disabled")).toBe(false);
-    fireEvent.click(inviteBtn);
-
-    await waitFor(() =>
-      expect(inviteTeamspaceMemberByEmail).toHaveBeenCalledWith(
-        "ts-1",
-        "newbie@x.com",
-      ),
-    );
-
-    // Pending invites re-fetched (initial + refresh) and the new invite shows.
-    await waitFor(() =>
-      expect(getTeamspacePendingInvites).toHaveBeenCalledTimes(2),
-    );
-    expect(await screen.findByText("newbie@x.com")).toBeTruthy();
+    // Katherine (p2) is not a member yet → shows as a candidate.
+    expect(await screen.findByText("Katherine Johnson")).toBeTruthy();
   });
 
-  it("invites by email and refreshes members on status 'added'", async () => {
-    inviteTeamspaceMemberByEmail.mockResolvedValue({ status: "added" });
-    getTeamspaceMembers
-      .mockResolvedValueOnce(MEMBERS) // initial load
-      .mockResolvedValueOnce([
-        ...MEMBERS,
-        {
-          person_id: "p2",
-          name: "Katherine Johnson",
-          email: "kat@x.com",
-          avatar_url: null,
-        },
-      ]);
-
+  it("adds a candidate via addTeamspaceMember", async () => {
     renderDialog();
     await screen.findByText("Grace Hopper");
-
-    const input = screen.getByPlaceholderText("name@example.com");
-    fireEvent.change(input, { target: { value: "kat@x.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+    fireEvent.click(screen.getByRole("button", { name: /Add members/i }));
+    const candidate = await screen.findByText("Katherine Johnson");
+    fireEvent.click(candidate);
 
     await waitFor(() =>
-      expect(inviteTeamspaceMemberByEmail).toHaveBeenCalledWith(
-        "ts-1",
-        "kat@x.com",
-      ),
+      expect(addTeamspaceMember).toHaveBeenCalledWith("ts-1", "p2"),
     );
-    // Members list refreshed (initial + refresh).
-    await waitFor(() =>
-      expect(getTeamspaceMembers).toHaveBeenCalledTimes(2),
-    );
-  });
-
-  it("disables the Invite button while the email field is empty", async () => {
-    renderDialog();
-    await screen.findByText("Grace Hopper");
-
-    const inviteBtn = screen.getByRole("button", {
-      name: "Invite",
-    }) as HTMLButtonElement;
-    expect(inviteBtn.disabled).toBe(true);
   });
 });
