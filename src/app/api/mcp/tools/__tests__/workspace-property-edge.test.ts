@@ -26,7 +26,12 @@ vi.mock("@/lib/realtime/broadcast", () => ({
   broadcastWorkspaceChange: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { createDatabaseProperty, createDatabaseRow } from "../workspace";
+import {
+  createDatabaseProperty,
+  createDatabaseRow,
+  createDatabaseView,
+  createTemplate,
+} from "../workspace";
 import type { UserContext } from "../types";
 
 // ---------------------------------------------------------------------------
@@ -470,5 +475,172 @@ describe("create_database_row — arg + org gates", () => {
     );
     expect(res.error).toBe("Database not found or not accessible");
     expect(captured.find((c) => c.op === "insert")).toBeUndefined();
+  });
+});
+
+// ===========================================================================
+// Double-encoded options (the Atlas board "No Value 100" bug).
+//
+// LLM callers frequently pass `options` as a JSON-encoded STRING rather than
+// an object. Stored verbatim into the JSONB column it becomes a JSON string,
+// so parsePropertyOptions (board/table views) reads `opts.options` off a
+// string, gets undefined, and renders the property as if it had no options —
+// every row on a board grouped by it collapses into "No Value".
+//
+// coerceOptionsObject must parse the string back into an object at the write
+// door so what lands in the column is always an object (or null).
+// ===========================================================================
+describe("create_database_property — options coercion", () => {
+  it("parses a JSON-string options payload into an object before insert", async () => {
+    const captured: Captured[] = [];
+    const supabase = propSupabase({
+      inserted: { data: { id: "prop-type", type: "select" } },
+      captured,
+    });
+    const res = await createDatabaseProperty(
+      {
+        database_id: "db-1",
+        name: "Type",
+        type: "select",
+        // The bug input: options as a stringified JSON blob.
+        options:
+          '{"options":[{"label":"Bug","color":"red"},{"label":"Feature","color":"blue"}]}',
+      },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    const stored = (insert?.payload as Record<string, unknown>).options;
+    // Must be a real object, NOT a string.
+    expect(typeof stored).toBe("object");
+    expect(Array.isArray(stored)).toBe(false);
+    expect(
+      ((stored as Record<string, unknown>).options as unknown[]).length,
+    ).toBe(2);
+  });
+
+  it("passes a real object options payload through untouched", async () => {
+    const captured: Captured[] = [];
+    const supabase = propSupabase({
+      inserted: { data: { id: "prop-pri", type: "select" } },
+      captured,
+    });
+    const optionsObj = {
+      options: [{ label: "P0", color: "red" }],
+    };
+    const res = await createDatabaseProperty(
+      { database_id: "db-1", name: "Priority", type: "select", options: optionsObj },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    expect((insert?.payload as Record<string, unknown>).options).toEqual(
+      optionsObj,
+    );
+  });
+
+  it("stores null when options is an unparseable string", async () => {
+    const captured: Captured[] = [];
+    const supabase = propSupabase({
+      inserted: { data: { id: "prop-x", type: "select" } },
+      captured,
+    });
+    const res = await createDatabaseProperty(
+      { database_id: "db-1", name: "Broken", type: "select", options: "not json{" },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    expect((insert?.payload as Record<string, unknown>).options).toBeNull();
+  });
+});
+
+// ===========================================================================
+// create_database_view — config coercion (same JSON-string trap as options).
+// A board/table view whose config (groupBy/sort/filters) is stored as a string
+// silently loses its grouping. Query order:
+//   1. isDatabaseInOrg -> workspace_pages.maybeSingle()
+//   2. workspace_databases mirror lookup -> maybeSingle()
+//   3. database_views position probe (awaited array)
+//   4. database_views.insert().select().single()
+// ===========================================================================
+describe("create_database_view — config coercion", () => {
+  function viewSupabase(captured: Captured[]) {
+    return makeSeqSupabase(
+      {
+        workspace_pages: [{ data: { org_id: "org-1" } }],
+        workspace_databases: [{ data: { id: "wsdb-1" } }],
+        database_views: [{ data: [] }, { data: { id: "view-new" } }],
+      },
+      { captured },
+    );
+  }
+
+  it("parses a JSON-string config into an object before insert", async () => {
+    const captured: Captured[] = [];
+    const res = await createDatabaseView(
+      {
+        database_id: "db-1",
+        name: "Board",
+        type: "board",
+        config: '{"groupBy":"Type"}',
+      },
+      ctx,
+      viewSupabase(captured) as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    const cfg = (insert?.payload as Record<string, unknown>).config;
+    expect(typeof cfg).toBe("object");
+    expect((cfg as Record<string, unknown>).groupBy).toBe("Type");
+  });
+
+  it("defaults to {} when config is an unparseable string", async () => {
+    const captured: Captured[] = [];
+    const res = await createDatabaseView(
+      { database_id: "db-1", name: "Table", type: "table", config: "oops{" },
+      ctx,
+      viewSupabase(captured) as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    expect((insert?.payload as Record<string, unknown>).config).toEqual({});
+  });
+});
+
+// ===========================================================================
+// create_template — default_properties (object) + child_pages (array) coercion.
+// createTemplate inserts straight into workspace_templates.
+// ===========================================================================
+describe("create_template — JSONB field coercion", () => {
+  it("parses JSON-string default_properties and child_pages before insert", async () => {
+    const captured: Captured[] = [];
+    const supabase = makeSeqSupabase(
+      { workspace_templates: [{ data: { id: "tpl-new" } }] },
+      { captured },
+    );
+    const res = await createTemplate(
+      {
+        database_id: "db-1",
+        name: "Bug",
+        default_properties: '{"Status":"Backlog"}',
+        child_pages: '[{"title":"Repro steps"}]',
+      },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    const payload = insert?.payload as Record<string, unknown>;
+    expect(typeof payload.default_properties).toBe("object");
+    expect(Array.isArray(payload.default_properties)).toBe(false);
+    expect(
+      (payload.default_properties as Record<string, unknown>).Status,
+    ).toBe("Backlog");
+    expect(Array.isArray(payload.child_pages)).toBe(true);
+    expect((payload.child_pages as unknown[]).length).toBe(1);
   });
 });

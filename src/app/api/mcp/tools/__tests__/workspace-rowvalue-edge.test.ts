@@ -231,12 +231,26 @@ describe("updateRowValue — multi_select coercion", () => {
     expect(rpc.mock.calls[0][1].p_value).toEqual(["Red"]);
   });
 
-  it("6c. a comma string is NOT split — it is treated as one (unknown) value", async () => {
-    // Documents the ACTUAL behaviour: multi_select wraps a single string into
-    // [value] and runs toLabel on the whole "Red,Green" string, which matches
-    // no option → it is kept verbatim as a single element. No comma splitting.
-    const { rpc } = await runUpdateRowValue(multiSelectProp(), "Red,Green");
-    expect(rpc.mock.calls[0][1].p_value).toEqual(["Red,Green"]);
+  it("6c. a comma-separated string is split into canonical labels", async () => {
+    // An LLM passing "Red, Green" for a multi_select used to become ONE bogus
+    // tag "Red, Green"; it is now split on commas and each part canonicalised.
+    const { rpc } = await runUpdateRowValue(multiSelectProp(), "Red, Green");
+    expect(rpc.mock.calls[0][1].p_value).toEqual(["Red", "Green"]);
+  });
+
+  it("6c-2. a JSON-string array is parsed then canonicalised", async () => {
+    // '["tag-red","blue"]' (ids/case-variants in a stringified array) →
+    // parsed to a real array → resolved to labels.
+    const { rpc } = await runUpdateRowValue(
+      multiSelectProp(),
+      '["tag-red","blue"]',
+    );
+    expect(rpc.mock.calls[0][1].p_value).toEqual(["Red", "Blue"]);
+  });
+
+  it("6c-3. a single non-comma string is still wrapped into one label", async () => {
+    const { rpc } = await runUpdateRowValue(multiSelectProp(), "tag-green");
+    expect(rpc.mock.calls[0][1].p_value).toEqual(["Green"]);
   });
 
   it("6d. an empty string → empty array (not ['']);", async () => {

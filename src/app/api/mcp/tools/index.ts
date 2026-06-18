@@ -45,6 +45,7 @@ import {
   deleteTemplate,
   createPageFromTemplate,
 } from "./workspace";
+import { normalizeToolArgs } from "./normalize-args";
 
 // Workspace-only MCP: pages, databases, rows, comments, templates, teamspaces.
 // Intentionally exposes NONE of the OKR app's task/sprint/okr/kpi/etc. tools.
@@ -125,5 +126,9 @@ export async function executeTool(
   if ("orgSlug" in args) {
     delete args.orgSlug;
   }
-  return handler(args, ctx, supabase);
+  // Central conversion boundary: whatever shape a client serialized JSON args
+  // in (object vs JSON-encoded string), coerce them to the workspace-canonical
+  // shape before the handler runs. See normalize-args.ts for the why + safety.
+  const normalizedArgs = normalizeToolArgs(tool, args);
+  return handler(normalizedArgs, ctx, supabase);
 }
