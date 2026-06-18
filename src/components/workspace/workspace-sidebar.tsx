@@ -88,6 +88,7 @@ import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
 import { WorkspaceSearchDialog } from "./workspace-search-dialog";
 import { ManageTeamspaceMembersDialog } from "./manage-teamspace-members-dialog";
+import { InviteWorkspaceMembersDialog } from "./invite-workspace-members-dialog";
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { WorkspaceAccount } from "./workspace-account";
@@ -505,6 +506,9 @@ export function WorkspaceSidebar({
   const [importOpen, setImportOpen] = useState(false);
   const [teamspaceOpen, setTeamspaceOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Workspace (org-level) invite dialog — invite people to the whole workspace,
+  // distinct from teamspace member management below.
+  const [inviteWorkspaceOpen, setInviteWorkspaceOpen] = useState(false);
   // Which teamspace's members are being managed (null = dialog closed).
   const [manageMembersFor, setManageMembersFor] = useState<{
     id: string;
@@ -1069,6 +1073,10 @@ export function WorkspaceSidebar({
               Settings
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" side="top" className="w-52">
+              <DropdownMenuItem onClick={() => setInviteWorkspaceOpen(true)}>
+                <Users className="mr-2 h-4 w-4" /> Invite members
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() =>
                   window.dispatchEvent(new Event(START_TOUR_EVENT))
@@ -1108,6 +1116,11 @@ export function WorkspaceSidebar({
           open={teamspaceOpen}
           onOpenChange={setTeamspaceOpen}
           onSubmit={submitTeamspace}
+        />
+        <InviteWorkspaceMembersDialog
+          open={inviteWorkspaceOpen}
+          onOpenChange={setInviteWorkspaceOpen}
+          workspaceName={orgSlug}
         />
         {manageMembersFor && (
           <ManageTeamspaceMembersDialog

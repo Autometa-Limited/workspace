@@ -768,6 +768,176 @@ export async function cancelTeamspaceInvite(
   return true;
 }
 
+// =====================================================================
+// Workspace (org-level) invites
+//
+// The teamspace functions above pin an invitee to one teamspace. These
+// invite someone to the WHOLE workspace (org) as a member, not tied to a
+// teamspace. They share the workspace_teamspace_invites table with a NULL
+// teamspace_id (migration 00004) and the same /invite + consume path; the
+// consumer just skips the teamspace-member step for NULL-teamspace rows.
+// =====================================================================
+
+// Invite an email to the current user's workspace (org). If the email already
+// belongs to an active person in the org we report "already_member"; otherwise
+// we record a NULL-teamspace pending invite and send a sign-in email.
+export async function inviteWorkspaceMemberByEmail(email: string): Promise<{
+  ok: boolean;
+  status: "invited" | "already_member" | "error";
+  message?: string;
+}> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, status: "error", message: "Not signed in" };
+
+  const cleanEmail = email.trim().toLowerCase();
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRe.test(cleanEmail)) {
+    return {
+      ok: false,
+      status: "error",
+      message: "Please enter a valid email address.",
+    };
+  }
+
+  const supabase = await createAdminClient();
+
+  // Already an active member of this org? Nothing to do.
+  const { data: existing } = await supabase
+    .from("people")
+    .select("id")
+    .eq("org_id", user.org_id)
+    .eq("is_active", true)
+    .ilike("email", cleanEmail)
+    .maybeSingle();
+  if (existing) {
+    return {
+      ok: true,
+      status: "already_member",
+      message: "This person is already a member of the workspace.",
+    };
+  }
+
+  // Record a pending org-level invite (teamspace_id NULL). No people row is
+  // created here — consumePendingTeamspaceInvites() does that on first sign-in.
+  const { error: inviteErr } = await supabase
+    .from("workspace_teamspace_invites")
+    .insert({
+      org_id: user.org_id,
+      teamspace_id: null,
+      email: cleanEmail,
+      invited_by: user.id,
+      status: "pending",
+    });
+  if (inviteErr) {
+    if (inviteErr.code === "42P01") {
+      console.warn(
+        "inviteWorkspaceMemberByEmail: invites table missing; sending invite without recording pending row.",
+      );
+    } else if (inviteErr.code === "23505") {
+      // Already a pending workspace invite for this email — harmless, re-send.
+    } else {
+      console.error(
+        "inviteWorkspaceMemberByEmail pending-invite insert failed:",
+        inviteErr,
+      );
+    }
+  }
+
+  const base =
+    process.env.NEXT_PUBLIC_APP_URL || "https://autometa-workspace.vercel.app";
+  const signInUrl = `${base}/invite`;
+  const orgName = user.org_name;
+
+  const { sendEmail } = await import("@/lib/email");
+  const subject = `${user.name} invited you to ${orgName} on Autometa Workspace`;
+  const text = `Hi,
+
+${user.name} has invited you to join the ${orgName} workspace on Autometa Workspace.
+
+To accept, sign in with your Google account at the link below. Your account will be created automatically when you sign in.
+
+Sign in: ${signInUrl}
+
+— Autometa Workspace`;
+  const html = `<!doctype html>
+<html>
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#f5f5f5; padding:24px; margin:0;">
+    <div style="max-width:560px; margin:0 auto; background:#ffffff; border-radius:12px; padding:28px; border:1px solid #e5e5e5;">
+      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">Autometa Workspace</p>
+      <h1 style="margin:0 0 16px; font-size:20px; color:#111;">You've been invited to a workspace</h1>
+      <p style="margin:0 0 20px; color:#333; font-size:15px; line-height:1.5;">
+        ${escapeHtmlInvite(user.name)} has invited you to join the <strong>${escapeHtmlInvite(orgName)}</strong> workspace on Autometa Workspace.<br/><br/>
+        Sign in with your Google account to accept — your account is created automatically when you sign in.
+      </p>
+      <a href="${signInUrl}" style="display:inline-block; background:#111; color:#fff; padding:10px 20px; border-radius:8px; text-decoration:none; font-size:14px; font-weight:500;">Sign in to join</a>
+      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated invitation from Autometa Workspace.</p>
+    </div>
+  </body>
+</html>`;
+
+  const sent = await sendEmail({ to: cleanEmail, subject, text, html });
+  if (!sent) {
+    return {
+      ok: false,
+      status: "error",
+      message: "Couldn't send the invite email (email is not configured).",
+    };
+  }
+  return { ok: true, status: "invited" };
+}
+
+// List the still-pending workspace (org-level) invites for the caller's org —
+// the NULL-teamspace rows. Returns [] if the table doesn't exist yet.
+export async function getWorkspacePendingInvites(): Promise<
+  Array<{ id: string; email: string; created_at: string }>
+> {
+  const user = await getCurrentUser();
+  if (!user) return [];
+
+  const supabase = await createAdminClient();
+  const { data, error } = await supabase
+    .from("workspace_teamspace_invites")
+    .select("id, email, created_at")
+    .eq("org_id", user.org_id)
+    .is("teamspace_id", null)
+    .eq("status", "pending")
+    .order("created_at", { ascending: true });
+  if (error) {
+    if (error.code !== "42P01") {
+      console.error("Error fetching workspace pending invites:", error);
+    }
+    return [];
+  }
+  return (data ?? []).map((row) => ({
+    id: row.id as string,
+    email: row.email as string,
+    created_at: row.created_at as string,
+  }));
+}
+
+// Cancel a pending workspace (org-level) invite. Org-scoped via the invite's
+// own org_id column (the teamspace-join scoping in cancelTeamspaceInvite can't
+// apply to a NULL-teamspace row).
+export async function cancelWorkspaceInvite(inviteId: string): Promise<boolean> {
+  const user = await getCurrentUser();
+  if (!user) return false;
+
+  const supabase = await createAdminClient();
+  const { error } = await supabase
+    .from("workspace_teamspace_invites")
+    .delete()
+    .eq("id", inviteId)
+    .eq("org_id", user.org_id)
+    .is("teamspace_id", null);
+  if (error) {
+    if (error.code !== "42P01") {
+      console.error("Error cancelling workspace invite:", error);
+    }
+    return false;
+  }
+  return true;
+}
+
 function escapeHtmlInvite(s: string): string {
   return s
     .replace(/&/g, "&amp;")
