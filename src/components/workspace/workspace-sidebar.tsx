@@ -119,9 +119,9 @@ const href = (p: { id: string; title: string | null }) =>
 
 function pageIcon(type: string) {
   return type === "database" ? (
-    <Database className="h-4 w-4 shrink-0 text-muted-foreground" />
+    <Database className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
   ) : (
-    <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+    <FileText className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
   );
 }
 
@@ -145,18 +145,31 @@ function CollapsibleGroup({
   label,
   defaultOpen = false,
   action,
+  icon,
   children,
 }: {
   label: string;
   defaultOpen?: boolean;
   action?: React.ReactNode;
+  // When provided, the icon shows by default and swaps to the expand chevron
+  // on hover (Notion-style). Without it, the chevron is always shown.
+  icon?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <Collapsible defaultOpen={defaultOpen} className="group/cg">
       <div className="flex items-center justify-between pr-1">
-        <CollapsibleTrigger className="flex flex-1 items-center gap-1 rounded px-2 py-1 text-xs font-bold uppercase tracking-wide text-foreground hover:bg-muted">
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/cg:rotate-90" />
+        <CollapsibleTrigger className="flex flex-1 items-center gap-1.5 rounded px-2 py-1 text-xs font-bold uppercase tracking-wide text-foreground hover:bg-muted">
+          {icon ? (
+            <span className="relative flex h-[18px] w-[18px] shrink-0 items-center justify-center">
+              <span className="flex items-center justify-center transition-opacity group-hover/cg:opacity-0">
+                {icon}
+              </span>
+              <ChevronRight className="absolute inset-0 m-auto h-3.5 w-3.5 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/cg:opacity-100 group-data-[state=open]/cg:rotate-90" />
+            </span>
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/cg:rotate-90" />
+          )}
           <span className="truncate">{label}</span>
         </CollapsibleTrigger>
         {action}
@@ -427,7 +440,7 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
               className="flex min-w-0 flex-1 items-center gap-2 py-1"
             >
               {node.icon ? (
-                <RenderStoredIcon value={node.icon} size={16} />
+                <RenderStoredIcon value={node.icon} size={18} />
               ) : (
                 pageIcon(node.page_type)
               )}
@@ -1093,6 +1106,13 @@ export function WorkspaceSidebar({
               <CollapsibleGroup
                 key={ts.id}
                 label={ts.name}
+                icon={
+                  ts.icon ? (
+                    <RenderStoredIcon value={ts.icon} size={18} />
+                  ) : (
+                    <House className="h-[18px] w-[18px] text-muted-foreground" />
+                  )
+                }
                 action={
                   <div className="flex items-center gap-0.5">
                     {/* Always-visible Members button — adding/removing people
@@ -1133,6 +1153,7 @@ export function WorkspaceSidebar({
 
           <CollapsibleGroup
             label="Private"
+            icon={<Lock className="h-[18px] w-[18px] text-muted-foreground" />}
             action={
               <CreateMenu
                 ariaLabel="Add to Private"
