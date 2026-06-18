@@ -695,6 +695,7 @@ export function WorkspaceSidebar({
   const newTeamspace = () => setTeamspaceOpen(true);
   const submitTeamspace = (input: {
     name: string;
+    icon: string | null;
     visibility: "public" | "private" | "members";
     memberIds: string[];
   }) => {
@@ -706,7 +707,7 @@ export function WorkspaceSidebar({
       // 'team' mode isn't exposed in this flow, so teamId is always null.
       const ts = await createTeamspace(
         trimmed,
-        undefined,
+        input.icon,
         input.visibility,
         null,
         input.memberIds,

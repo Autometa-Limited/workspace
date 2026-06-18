@@ -307,6 +307,25 @@ export function IconPicker({
   })();
   const [iconColor, setIconColor] = useState<string>(initialColor);
 
+  // Filled (solid) vs outline (boundary-only) — Phosphor's weight prop.
+  // Seeded from the current value so re-opening on an outline icon keeps it.
+  const initialWeight = (() => {
+    const parsed = parseStoredIcon(value);
+    return parsed?.kind === "icon" ? parsed.weight : "fill";
+  })();
+  const [iconWeight, setIconWeight] = useState<"fill" | "regular">(
+    initialWeight,
+  );
+
+  // Compose the stored value from name + color + weight. Keeps the legacy
+  // short form (icon:Name / icon:Name:color) for filled icons so existing
+  // rows never churn; only outline icons carry the trailing :regular, which
+  // forces the color segment to be present (positional format).
+  const buildIconValue = (name: string, color: string, weight: string) => {
+    if (weight === "regular") return `icon:${name}:${color}:regular`;
+    return color === "default" ? `icon:${name}` : `icon:${name}:${color}`;
+  };
+
   const filteredIcons = useMemo(() => {
     if (!query.trim()) return ICON_SET;
     const q = query.toLowerCase();
@@ -327,9 +346,7 @@ export function IconPicker({
   };
 
   const handlePickIcon = (name: string) => {
-    const stored =
-      iconColor === "default" ? `icon:${name}` : `icon:${name}:${iconColor}`;
-    onChange(stored);
+    onChange(buildIconValue(name, iconColor, iconWeight));
     setOpen(false);
   };
 
@@ -343,11 +360,16 @@ export function IconPicker({
     // without needing another click.
     const parsed = parseStoredIcon(value);
     if (parsed?.kind === "icon") {
-      const next =
-        color === "default"
-          ? `icon:${parsed.name}`
-          : `icon:${parsed.name}:${color}`;
-      onChange(next);
+      onChange(buildIconValue(parsed.name, color, iconWeight));
+    }
+  };
+
+  // Toggle filled ↔ outline, live-updating any already-selected icon.
+  const handleWeightChange = (weight: "fill" | "regular") => {
+    setIconWeight(weight);
+    const parsed = parseStoredIcon(value);
+    if (parsed?.kind === "icon") {
+      onChange(buildIconValue(parsed.name, iconColor, weight));
     }
   };
 
@@ -436,6 +458,30 @@ export function IconPicker({
           </TabsContent>
 
           <TabsContent value="icons" className="p-2 pt-0 mt-0">
+            {/* Style row — filled (solid) vs outline (boundary-only). Mirrors
+                Notion's fill toggle; applies to the whole grid and re-styles
+                the current icon immediately. */}
+            <div className="flex items-center gap-1 px-1 pb-2">
+              {([
+                { value: "fill", label: "Filled" },
+                { value: "regular", label: "Outline" },
+              ] as const).map((w) => (
+                <button
+                  key={w.value}
+                  type="button"
+                  onClick={() => handleWeightChange(w.value)}
+                  className={cn(
+                    "rounded-md border px-2 py-0.5 text-xs transition-colors",
+                    iconWeight === w.value
+                      ? "border-foreground/30 bg-muted text-foreground"
+                      : "border-transparent text-muted-foreground hover:bg-muted/60",
+                  )}
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
+
             {/* Color row — picks the tint applied to every icon in the
                 grid below and re-colors the currently-selected icon
                 immediately (no extra click to confirm). */}
@@ -469,10 +515,7 @@ export function IconPicker({
                 stored on click. */}
             <div className="grid grid-cols-12 gap-0.5 max-h-[260px] overflow-y-auto">
               {filteredIcons.map(({ name, Icon }) => {
-                const storedName =
-                  iconColor === "default"
-                    ? `icon:${name}`
-                    : `icon:${name}:${iconColor}`;
+                const storedName = buildIconValue(name, iconColor, iconWeight);
                 const colorClass = ICON_COLOR_MAP[iconColor] ?? "";
                 return (
                   <button
@@ -486,7 +529,7 @@ export function IconPicker({
                       value === storedName && "bg-muted ring-1 ring-ring",
                     )}
                   >
-                    <Icon width={16} height={16} weight="fill" />
+                    <Icon width={16} height={16} weight={iconWeight} />
                   </button>
                 );
               })}
