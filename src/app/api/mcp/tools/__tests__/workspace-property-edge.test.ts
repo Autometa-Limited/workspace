@@ -472,3 +472,83 @@ describe("create_database_row — arg + org gates", () => {
     expect(captured.find((c) => c.op === "insert")).toBeUndefined();
   });
 });
+
+// ===========================================================================
+// Double-encoded options (the Atlas board "No Value 100" bug).
+//
+// LLM callers frequently pass `options` as a JSON-encoded STRING rather than
+// an object. Stored verbatim into the JSONB column it becomes a JSON string,
+// so parsePropertyOptions (board/table views) reads `opts.options` off a
+// string, gets undefined, and renders the property as if it had no options —
+// every row on a board grouped by it collapses into "No Value".
+//
+// coerceOptionsObject must parse the string back into an object at the write
+// door so what lands in the column is always an object (or null).
+// ===========================================================================
+describe("create_database_property — options coercion", () => {
+  it("parses a JSON-string options payload into an object before insert", async () => {
+    const captured: Captured[] = [];
+    const supabase = propSupabase({
+      inserted: { data: { id: "prop-type", type: "select" } },
+      captured,
+    });
+    const res = await createDatabaseProperty(
+      {
+        database_id: "db-1",
+        name: "Type",
+        type: "select",
+        // The bug input: options as a stringified JSON blob.
+        options:
+          '{"options":[{"label":"Bug","color":"red"},{"label":"Feature","color":"blue"}]}',
+      },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    const stored = (insert?.payload as Record<string, unknown>).options;
+    // Must be a real object, NOT a string.
+    expect(typeof stored).toBe("object");
+    expect(Array.isArray(stored)).toBe(false);
+    expect(
+      ((stored as Record<string, unknown>).options as unknown[]).length,
+    ).toBe(2);
+  });
+
+  it("passes a real object options payload through untouched", async () => {
+    const captured: Captured[] = [];
+    const supabase = propSupabase({
+      inserted: { data: { id: "prop-pri", type: "select" } },
+      captured,
+    });
+    const optionsObj = {
+      options: [{ label: "P0", color: "red" }],
+    };
+    const res = await createDatabaseProperty(
+      { database_id: "db-1", name: "Priority", type: "select", options: optionsObj },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    expect((insert?.payload as Record<string, unknown>).options).toEqual(
+      optionsObj,
+    );
+  });
+
+  it("stores null when options is an unparseable string", async () => {
+    const captured: Captured[] = [];
+    const supabase = propSupabase({
+      inserted: { data: { id: "prop-x", type: "select" } },
+      captured,
+    });
+    const res = await createDatabaseProperty(
+      { database_id: "db-1", name: "Broken", type: "select", options: "not json{" },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    expect((insert?.payload as Record<string, unknown>).options).toBeNull();
+  });
+});

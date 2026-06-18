@@ -1165,6 +1165,42 @@ function validatePropertyOptions(
   }
 }
 
+// Coerce a property `options` value to a JSONB object before it is written.
+//
+// MCP callers are LLMs, and they frequently pass `options` as a JSON-encoded
+// STRING (e.g. '{"options":[{"label":"Bug"}]}') instead of an object. The
+// `options` column is JSONB, so a string gets stored as a JSON string rather
+// than an object — and every reader (parsePropertyOptions on the board / table
+// views) does `opts.options` on what is actually a string, gets undefined, and
+// renders the property as if it had no options at all. On a board grouped by
+// that property, EVERY row collapses into the "No Value" column.
+//
+// Normalize at the write door: parse a string back into an object; pass real
+// objects through untouched; map null/undefined to null. A string that isn't
+// valid JSON (or doesn't parse to an object) falls through to null rather than
+// poisoning the column.
+function coerceOptionsObject(
+  raw: unknown,
+): Record<string, unknown> | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  return null;
+}
+
 export async function createDatabaseProperty(
   args: Record<string, unknown>,
   ctx: UserContext,
@@ -1184,10 +1220,11 @@ export async function createDatabaseProperty(
     };
   }
 
-  const optionsErr = validatePropertyOptions(
-    type,
-    args.options as Record<string, unknown> | undefined,
-  );
+  // Coerce options to a real object FIRST — LLM callers often pass a
+  // JSON-encoded string, which would otherwise be stored as a JSON string and
+  // break every reader (see coerceOptionsObject).
+  const options = coerceOptionsObject(args.options);
+  const optionsErr = validatePropertyOptions(type, options ?? undefined);
   if (optionsErr) return { error: optionsErr };
 
   // database_properties.workspace_database_id is NOT NULL post-Notion
@@ -1221,7 +1258,7 @@ export async function createDatabaseProperty(
       workspace_database_id: wsdb.id,
       name: args.name as string,
       type: args.type as string,
-      options: (args.options as Record<string, unknown>) || null,
+      options,
       position,
     })
     .select()
@@ -1240,19 +1277,22 @@ export async function updateDatabaseProperty(
     return { error: ORG_GATE_ERROR };
   }
 
+  // Coerce options to a real object (LLM callers often pass a JSON string).
+  const coercedOptions =
+    args.options !== undefined ? coerceOptionsObject(args.options) : undefined;
+
   const updates: Record<string, unknown> = {};
   if (args.name !== undefined) updates.name = args.name;
   if (args.type !== undefined) updates.type = args.type;
-  if (args.options !== undefined) updates.options = args.options;
+  if (args.options !== undefined) updates.options = coercedOptions;
 
   // If type is changing, validate it. If options is changing, validate
   // against the (new or existing) type. Loading the current row only
   // when needed keeps the no-op path one round trip.
   if (args.type !== undefined || args.options !== undefined) {
     let effectiveType = args.type as string | undefined;
-    let effectiveOptions = args.options as
-      | Record<string, unknown>
-      | undefined;
+    let effectiveOptions =
+      coercedOptions === null ? undefined : coercedOptions;
 
     if (effectiveType !== undefined && !VALID_PROPERTY_TYPES.has(effectiveType)) {
       return {
