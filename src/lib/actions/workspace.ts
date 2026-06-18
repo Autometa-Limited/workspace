@@ -1043,14 +1043,14 @@ Sign in: ${signInUrl}
 
 // List the caller's org teamspaces (for the invite-time access picker).
 export async function listOrgTeamspaces(): Promise<
-  { id: string; name: string; visibility: string }[]
+  { id: string; name: string; icon: string | null; visibility: string }[]
 > {
   const user = await getCurrentUser();
   if (!user) return [];
   const supabase = await createAdminClient();
   const { data, error } = await supabase
     .from("workspace_teamspaces")
-    .select("id, name, visibility")
+    .select("id, name, icon, visibility")
     .eq("org_id", user.org_id)
     .order("position");
   if (error) {
@@ -1060,6 +1060,7 @@ export async function listOrgTeamspaces(): Promise<
   return (data ?? []).map((t) => ({
     id: t.id as string,
     name: t.name as string,
+    icon: (t.icon as string | null) ?? null,
     visibility: (t.visibility as string) ?? "public",
   }));
 }
