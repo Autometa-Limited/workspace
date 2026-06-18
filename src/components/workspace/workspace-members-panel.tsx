@@ -389,11 +389,11 @@ export function WorkspaceMembersPanel({
                   <button
                     onClick={() => handleRemoveMember(p.id, p.name)}
                     disabled={pending}
-                    title="Remove from workspace"
-                    aria-label={`Remove ${p.name} from workspace`}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-destructive group-hover:opacity-100"
+                    title="Revoke access — remove from workspace"
+                    aria-label={`Revoke ${p.name}'s access`}
+                    className="flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-3.5 w-3.5" /> Revoke
                   </button>
                 )}
               </div>
