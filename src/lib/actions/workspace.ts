@@ -896,12 +896,39 @@ Sign in: ${signInUrl}
   return sendEmail({ to: toEmail, subject, text, html });
 }
 
-// Bulk workspace invite. For each email:
-//   • already an active member → counted as "added" (nothing to do).
-//   • new → a pending org-level invite (NULL teamspace) +
-//     consumePendingTeamspaceInvites() turns it into org membership on first
-//     sign-in. One email per address.
-export async function inviteWorkspaceMembers(emails: string[]): Promise<{
+// List the caller's org teamspaces (for the invite-time access picker).
+export async function listOrgTeamspaces(): Promise<
+  { id: string; name: string; visibility: string }[]
+> {
+  const user = await getCurrentUser();
+  if (!user) return [];
+  const supabase = await createAdminClient();
+  const { data, error } = await supabase
+    .from("workspace_teamspaces")
+    .select("id, name, visibility")
+    .eq("org_id", user.org_id)
+    .order("position");
+  if (error) {
+    console.error("listOrgTeamspaces failed:", error);
+    return [];
+  }
+  return (data ?? []).map((t) => ({
+    id: t.id as string,
+    name: t.name as string,
+    visibility: (t.visibility as string) ?? "public",
+  }));
+}
+
+// Bulk workspace invite, with optional teamspace access grants. For each email:
+//   • already an active member → add them to the selected teamspaces ("added").
+//   • new → a pending org-level invite (NULL teamspace) + one pending invite per
+//     selected teamspace; consumePendingTeamspaceInvites() turns those into org
+//     membership + teamspace memberships on first sign-in. One email per
+//     address. Public teamspaces need no grant (every member sees them).
+export async function inviteWorkspaceMembers(
+  emails: string[],
+  teamspaceIds: string[] = [],
+): Promise<{
   ok: boolean;
   invited: number;
   added: number;
@@ -912,6 +939,17 @@ export async function inviteWorkspaceMembers(emails: string[]): Promise<{
     return { ok: false, invited: 0, added: 0, errors: ["Not signed in"] };
 
   const supabase = await createAdminClient();
+
+  // Keep only teamspace ids that belong to the caller's org.
+  let validTs: string[] = [];
+  if (teamspaceIds.length > 0) {
+    const { data } = await supabase
+      .from("workspace_teamspaces")
+      .select("id")
+      .eq("org_id", user.org_id)
+      .in("id", teamspaceIds);
+    validTs = (data ?? []).map((t) => t.id as string);
+  }
 
   const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   const clean = Array.from(
@@ -941,20 +979,43 @@ export async function inviteWorkspaceMembers(emails: string[]): Promise<{
       .ilike("email", email)
       .maybeSingle();
     if (existing) {
+      // Existing member → grant the selected teamspaces directly.
+      for (const tsId of validTs) {
+        await supabase
+          .from("workspace_teamspace_members")
+          .upsert(
+            { teamspace_id: tsId, person_id: existing.id as string, added_by: user.id },
+            { onConflict: "teamspace_id,person_id" },
+          );
+      }
       added++;
       continue;
     }
 
-    const { error } = await supabase.from("workspace_teamspace_invites").insert({
-      org_id: user.org_id,
-      teamspace_id: null,
-      email,
-      invited_by: user.id,
-      status: "pending",
-    });
-    // 23505 (already pending) / 42P01 (table missing) are non-fatal.
-    if (error && error.code !== "23505" && error.code !== "42P01") {
-      console.error("inviteWorkspaceMembers insert failed:", error);
+    // New person → base org-level invite + one row per selected teamspace.
+    const rows: {
+      org_id: string;
+      teamspace_id: string | null;
+      email: string;
+      invited_by: string | null;
+      status: string;
+    }[] = [
+      { org_id: user.org_id, teamspace_id: null, email, invited_by: user.id, status: "pending" },
+      ...validTs.map((tsId) => ({
+        org_id: user.org_id,
+        teamspace_id: tsId,
+        email,
+        invited_by: user.id,
+        status: "pending",
+      })),
+    ];
+    for (const row of rows) {
+      const { error } = await supabase
+        .from("workspace_teamspace_invites")
+        .insert(row);
+      if (error && error.code !== "23505" && error.code !== "42P01") {
+        console.error("inviteWorkspaceMembers insert failed:", error);
+      }
     }
 
     const sent = await sendWorkspaceInviteEmail(user.name, user.org_name, email);

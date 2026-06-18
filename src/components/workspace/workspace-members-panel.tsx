@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { Clock, X } from "lucide-react";
+import { Clock, X, Hash, Check } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import {
   getWorkspaceOrgPeople,
   inviteWorkspaceMembers,
+  listOrgTeamspaces,
   getWorkspacePendingInvites,
   cancelWorkspaceInvite,
   removeWorkspaceMember,
@@ -36,6 +37,12 @@ interface PendingInvite {
   created_at: string;
 }
 
+interface TeamspaceLite {
+  id: string;
+  name: string;
+  visibility: string;
+}
+
 // Inline members + invite UI for the WHOLE workspace (org). Self-loads its data
 // on mount. Used both inline on the settings page and inside the sidebar's
 // invite dialog (one implementation, two mount points). `canManage` (owner)
@@ -52,6 +59,8 @@ export function WorkspaceMembersPanel({
   const [mode, setMode] = useState<"single" | "bulk">("single");
   const [singleEmail, setSingleEmail] = useState("");
   const [emailsText, setEmailsText] = useState("");
+  const [teamspaces, setTeamspaces] = useState<TeamspaceLite[]>([]);
+  const [selectedTs, setSelectedTs] = useState<Set<string>>(new Set());
   const [inviting, setInviting] = useState(false);
 
   useEffect(() => {
@@ -65,6 +74,8 @@ export function WorkspaceMembersPanel({
         if (!cancelled) setPeople(org);
         const pendingInvites = await getWorkspacePendingInvites();
         if (!cancelled) setInvites(pendingInvites);
+        const ts = await listOrgTeamspaces();
+        if (!cancelled) setTeamspaces(ts);
       } catch (err) {
         console.error("[WorkspaceMembersPanel] load failed", err);
       } finally {
@@ -76,6 +87,14 @@ export function WorkspaceMembersPanel({
     };
   }, []);
 
+  const toggleTs = (id: string) =>
+    setSelectedTs((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
   const list =
     mode === "single" ? parseEmails(singleEmail) : parseEmails(emailsText);
 
@@ -83,7 +102,7 @@ export function WorkspaceMembersPanel({
     if (list.length === 0 || inviting) return;
     setInviting(true);
     try {
-      const res = await inviteWorkspaceMembers(list);
+      const res = await inviteWorkspaceMembers(list, Array.from(selectedTs));
       if (res.ok) {
         const parts: string[] = [];
         if (res.invited) parts.push(`${res.invited} invited`);
@@ -91,6 +110,7 @@ export function WorkspaceMembersPanel({
         toast.success(parts.join(" · ") || "Done");
         setSingleEmail("");
         setEmailsText("");
+        setSelectedTs(new Set());
         try {
           setInvites(await getWorkspacePendingInvites());
           setPeople(await getWorkspaceOrgPeople());
@@ -193,6 +213,63 @@ export function WorkspaceMembersPanel({
             rows={3}
             className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring"
           />
+        )}
+
+        {/* Which teamspaces this invite can see. ALL teamspaces are listed:
+            invite-only ones have a real on/off toggle (tick = grant access);
+            public ones are visible to everyone by design, shown as a fixed
+            "Everyone" chip so it's clear they can't be restricted per person
+            (make them Invite-only on the Teamspace members tab to control). */}
+        {teamspaces.length > 0 && (
+          <div className="space-y-1">
+            <div className="text-xs text-muted-foreground">
+              Teamspace access
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {teamspaces.map((t) => {
+                const isPublic = t.visibility === "public";
+                const on = isPublic || selectedTs.has(t.id);
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => !isPublic && toggleTs(t.id)}
+                    disabled={inviting || isPublic}
+                    title={
+                      isPublic
+                        ? "Public — visible to everyone. Make it Invite-only to control access."
+                        : on
+                          ? "Will get access — click to remove"
+                          : "Won't see this — click to grant access"
+                    }
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                      isPublic
+                        ? "cursor-default border-border bg-muted/60 text-muted-foreground"
+                        : on
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border text-muted-foreground hover:bg-muted",
+                    )}
+                  >
+                    {on ? (
+                      <Check className="h-3 w-3" />
+                    ) : (
+                      <Hash className="h-3 w-3" />
+                    )}
+                    {t.name}
+                    {isPublic && (
+                      <span className="text-[10px] opacity-70">· Everyone</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              🔒 Invite-only teamspaces: tick to grant. 🌐 Public ones are seen
+              by everyone — make them Invite-only (Teamspace members tab) to
+              control who sees them.
+            </div>
+          </div>
         )}
 
         <div className="flex items-center justify-between gap-2">
