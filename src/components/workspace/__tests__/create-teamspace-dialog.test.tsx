@@ -6,7 +6,8 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 // <body>, so content is queried document-wide via screen). It exposes a name
 // Input, a Visibility select (Public/Private/Members), and Cancel/Create
 // buttons. Create is disabled until the trimmed name is non-empty. Submit
-// fires onSubmit({ name, visibility, memberIds }) + onOpenChange(false), and
+// fires onSubmit({ name, icon, visibility, memberIds }) + onOpenChange(false),
+// where icon is null unless one was picked; and
 // Cancel only closes. When "Members" is chosen a people picker appears, fed by
 // getWorkspaceOrgPeople().
 
@@ -103,6 +104,7 @@ describe("CreateTeamspaceDialog", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith({
       name: "Engineering",
+      icon: null,
       visibility: "public",
       memberIds: [],
     });
@@ -127,6 +129,7 @@ describe("CreateTeamspaceDialog", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith({
       name: "Design",
+      icon: null,
       visibility: "public",
       memberIds: [],
     });
@@ -220,6 +223,7 @@ describe("CreateTeamspaceDialog", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith({
       name: "Secret Squad",
+      icon: null,
       visibility: "members",
       memberIds: ["p1"],
     });
@@ -244,6 +248,7 @@ describe("CreateTeamspaceDialog", () => {
 
     expect(onSubmit).toHaveBeenCalledWith({
       name: "Squad",
+      icon: null,
       visibility: "members",
       memberIds: [],
     });

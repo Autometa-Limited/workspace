@@ -22,6 +22,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { getWorkspaceOrgPeople } from "@/lib/actions/workspace";
+import { IconPicker } from "./icon-picker";
+import { RenderStoredIcon } from "./render-stored-icon";
 
 // Only the visibility modes a user picks at create time. 'team' mode is
 // intentionally not offered here — it needs an OKR team_id which this flow
@@ -50,6 +52,7 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   onSubmit: (input: {
     name: string;
+    icon: string | null;
     visibility: CreateVisibility;
     memberIds: string[];
   }) => void;
@@ -57,6 +60,7 @@ interface Props {
 
 export function CreateTeamspaceDialog({ open, onOpenChange, onSubmit }: Props) {
   const [name, setName] = useState("");
+  const [icon, setIcon] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<CreateVisibility>("public");
   const [people, setPeople] = useState<OrgPerson[]>([]);
   const [peopleLoading, setPeopleLoading] = useState(false);
@@ -66,6 +70,7 @@ export function CreateTeamspaceDialog({ open, onOpenChange, onSubmit }: Props) {
   useEffect(() => {
     if (!open) {
       setName("");
+      setIcon(null);
       setVisibility("public");
       setSelectedIds(new Set());
     }
@@ -102,6 +107,7 @@ export function CreateTeamspaceDialog({ open, onOpenChange, onSubmit }: Props) {
     if (!trimmed) return;
     onSubmit({
       name: trimmed,
+      icon,
       visibility,
       memberIds:
         visibility === "members" ? Array.from(selectedIds) : [],
@@ -124,18 +130,40 @@ export function CreateTeamspaceDialog({ open, onOpenChange, onSubmit }: Props) {
         </DialogHeader>
 
         <div className="space-y-4">
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Engineering"
-            autoFocus
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                submit();
+          {/* Icon + name row. The icon button opens the full picker (emoji /
+              Phosphor icons with a color + filled/outline choice). Falls back
+              to a Users glyph when nothing is picked yet. */}
+          <div className="flex items-center gap-2">
+            <IconPicker
+              value={icon}
+              onChange={setIcon}
+              trigger={
+                <button
+                  type="button"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-input bg-background transition-colors hover:bg-muted/60"
+                  title="Pick an icon"
+                >
+                  {icon ? (
+                    <RenderStoredIcon value={icon} size={18} />
+                  ) : (
+                    <Users className="h-4 w-4 text-muted-foreground" />
+                  )}
+                </button>
               }
-            }}
-          />
+            />
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Engineering"
+              autoFocus
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+            />
+          </div>
 
           <div className="space-y-1.5">
             <label className="text-sm font-medium text-foreground">

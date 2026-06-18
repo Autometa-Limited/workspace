@@ -24,7 +24,12 @@ vi.mock("@/lib/workspace/liveblocks-rooms", () => ({
 }));
 
 import { executeTool, toolDefinitions } from "../index";
-import { listTeamspaces, createTeamspace, listWorkspacePages } from "../workspace";
+import {
+  listTeamspaces,
+  createTeamspace,
+  updateTeamspace,
+  listWorkspacePages,
+} from "../workspace";
 import type { UserContext, ToolResult } from "../types";
 
 // ---------------------------------------------------------------------------
@@ -229,6 +234,85 @@ describe("workspace WRITE tools", () => {
     const res = await createTeamspace({}, ctx, supabase as never);
     expect(res.error).toMatch(/missing name/i);
     expect(captured.find((c) => c.op === "insert")).toBeUndefined();
+  });
+
+  it("update_teamspace patches name + icon scoped to the org, and stores the icon string verbatim", async () => {
+    const captured: { table: string; op: string; payload: unknown }[] = [];
+    const updated = {
+      id: "ts-1",
+      name: "Renamed",
+      icon: "icon:Rocket:blue:regular",
+    };
+    const supabase = makeSupabase(
+      { workspace_teamspaces: { data: updated } },
+      captured,
+    );
+    const res = await updateTeamspace(
+      { teamspace_id: "ts-1", name: "Renamed", icon: "icon:Rocket:blue:regular" },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    expect(res.data).toEqual(updated);
+    const update = captured.find((c) => c.op === "update");
+    expect(update?.table).toBe("workspace_teamspaces");
+    // The icon:Name:color:weight string is scalar — stored exactly as given.
+    expect(update?.payload).toEqual({
+      name: "Renamed",
+      icon: "icon:Rocket:blue:regular",
+    });
+  });
+
+  it("update_teamspace never accepts ACL fields (visibility/team_id are dropped)", async () => {
+    const captured: { table: string; op: string; payload: unknown }[] = [];
+    const supabase = makeSupabase(
+      { workspace_teamspaces: { data: { id: "ts-1", name: "X" } } },
+      captured,
+    );
+    await updateTeamspace(
+      {
+        teamspace_id: "ts-1",
+        name: "X",
+        visibility: "public",
+        team_id: "team-9",
+      } as Record<string, unknown>,
+      ctx,
+      supabase as never,
+    );
+    const update = captured.find((c) => c.op === "update");
+    expect(update?.payload).not.toHaveProperty("visibility");
+    expect(update?.payload).not.toHaveProperty("team_id");
+  });
+
+  it("update_teamspace clears the icon when passed null", async () => {
+    const captured: { table: string; op: string; payload: unknown }[] = [];
+    const supabase = makeSupabase(
+      { workspace_teamspaces: { data: { id: "ts-1", icon: null } } },
+      captured,
+    );
+    await updateTeamspace(
+      { teamspace_id: "ts-1", icon: null },
+      ctx,
+      supabase as never,
+    );
+    const update = captured.find((c) => c.op === "update");
+    expect(update?.payload).toEqual({ icon: null });
+  });
+
+  it("update_teamspace rejects a missing teamspace_id and an empty patch without writing", async () => {
+    const captured: { table: string; op: string; payload: unknown }[] = [];
+    const supabase = makeSupabase({}, captured);
+
+    const noId = await updateTeamspace({ name: "X" }, ctx, supabase as never);
+    expect(noId.error).toMatch(/missing teamspace_id/i);
+
+    const empty = await updateTeamspace(
+      { teamspace_id: "ts-1" },
+      ctx,
+      supabase as never,
+    );
+    expect(empty.error).toMatch(/nothing to update/i);
+    expect(captured.find((c) => c.op === "update")).toBeUndefined();
   });
 });
 

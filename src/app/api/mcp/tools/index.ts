@@ -10,6 +10,7 @@ import {
   workspaceTools,
   listTeamspaces,
   createTeamspace,
+  updateTeamspace,
   listWorkspacePages,
   getWorkspacePage,
   createWorkspacePage,
@@ -56,6 +57,7 @@ const toolHandlers: Record<string, ToolHandler> = {
   // Teamspaces
   list_teamspaces: listTeamspaces,
   create_teamspace: createTeamspace,
+  update_teamspace: updateTeamspace,
 
   // Pages
   list_workspace_pages: listWorkspacePages,

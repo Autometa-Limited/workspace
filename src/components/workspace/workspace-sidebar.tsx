@@ -16,7 +16,6 @@ import {
   Database,
   Trash2,
   LayoutTemplate,
-  Home,
   Plus,
   FilePlus2,
   DatabaseZap,
@@ -33,9 +32,15 @@ import {
   Sparkles,
   Lock,
   Search,
+  Inbox,
+  House,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { getUnreadCount } from "@/lib/workspace/notify";
+import { useUserSafe } from "@/contexts/user-context";
+import { WorkspaceInboxPanel } from "./workspace-inbox";
+import { WorkspaceSearchPanel } from "./workspace-search-panel";
 import { BusyInline } from "@/components/ui/spinner";
 import {
   Collapsible,
@@ -114,9 +119,9 @@ const href = (p: { id: string; title: string | null }) =>
 
 function pageIcon(type: string) {
   return type === "database" ? (
-    <Database className="h-4 w-4 shrink-0 text-muted-foreground" />
+    <Database className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
   ) : (
-    <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+    <FileText className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
   );
 }
 
@@ -140,18 +145,31 @@ function CollapsibleGroup({
   label,
   defaultOpen = false,
   action,
+  icon,
   children,
 }: {
   label: string;
   defaultOpen?: boolean;
   action?: React.ReactNode;
+  // When provided, the icon shows by default and swaps to the expand chevron
+  // on hover (Notion-style). Without it, the chevron is always shown.
+  icon?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <Collapsible defaultOpen={defaultOpen} className="group/cg">
       <div className="flex items-center justify-between pr-1">
-        <CollapsibleTrigger className="flex flex-1 items-center gap-1 rounded px-2 py-1 text-xs font-bold uppercase tracking-wide text-foreground hover:bg-muted">
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/cg:rotate-90" />
+        <CollapsibleTrigger className="flex flex-1 items-center gap-1.5 rounded px-2 py-1 text-xs font-bold uppercase tracking-wide text-foreground hover:bg-muted">
+          {icon ? (
+            <span className="relative flex h-[18px] w-[18px] shrink-0 items-center justify-center">
+              <span className="flex items-center justify-center transition-opacity group-hover/cg:opacity-0">
+                {icon}
+              </span>
+              <ChevronRight className="absolute inset-0 m-auto h-3.5 w-3.5 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/cg:opacity-100 group-data-[state=open]/cg:rotate-90" />
+            </span>
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/cg:rotate-90" />
+          )}
           <span className="truncate">{label}</span>
         </CollapsibleTrigger>
         {action}
@@ -422,7 +440,7 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
               className="flex min-w-0 flex-1 items-center gap-2 py-1"
             >
               {node.icon ? (
-                <RenderStoredIcon value={node.icon} size={16} />
+                <RenderStoredIcon value={node.icon} size={18} />
               ) : (
                 pageIcon(node.page_type)
               )}
@@ -509,10 +527,40 @@ export function WorkspaceSidebar({
   canRenameCurrent?: boolean;
 }) {
   const router = useRouter();
+  const userCtx = useUserSafe();
+  const sidebarUserId = userCtx?.user?.id ?? null;
   const [pending, startTransition] = useTransition();
   const [importOpen, setImportOpen] = useState(false);
   const [teamspaceOpen, setTeamspaceOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Sidebar body view — the tab strip swaps the page tree for the inbox or
+  // search panel (tabs, not popovers). `unread` drives the Inbox badge.
+  const [view, setView] = useState<"pages" | "inbox" | "search">("pages");
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    getUnreadCount().then(setUnread).catch(() => {});
+  }, []);
+  // Live badge — bump on any new notification for this person.
+  useEffect(() => {
+    if (!sidebarUserId) return;
+    const supabase = createClient();
+    const channel = supabase
+      .channel("sidebar-inbox")
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "notifications",
+          filter: `person_id=eq.${sidebarUserId}`,
+        },
+        () => setUnread((n) => n + 1),
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [sidebarUserId]);
   // Workspace (org-level) invite dialog — invite people to the whole workspace,
   // distinct from teamspace member management below.
   const [inviteWorkspaceOpen, setInviteWorkspaceOpen] = useState(false);
@@ -647,6 +695,7 @@ export function WorkspaceSidebar({
   const newTeamspace = () => setTeamspaceOpen(true);
   const submitTeamspace = (input: {
     name: string;
+    icon: string | null;
     visibility: "public" | "private" | "members";
     memberIds: string[];
   }) => {
@@ -658,7 +707,7 @@ export function WorkspaceSidebar({
       // 'team' mode isn't exposed in this flow, so teamId is always null.
       const ts = await createTeamspace(
         trimmed,
-        undefined,
+        input.icon,
         input.visibility,
         null,
         input.memberIds,
@@ -845,8 +894,9 @@ export function WorkspaceSidebar({
   return (
     <TreeContext.Provider value={treeCtx}>
       <aside className="flex h-screen w-64 shrink-0 flex-col overflow-hidden border-r bg-background text-sm">
-        <div className="flex items-center justify-between gap-1 border-b px-3 py-3">
-          <div className="flex min-w-0 items-center gap-1">
+        <div className="border-b">
+          {/* Row 1: workspace switcher */}
+          <div className="flex min-w-0 items-center gap-1 px-3 pb-1 pt-3">
             <Link
               href="/workspace"
               data-tour="home"
@@ -866,36 +916,85 @@ export function WorkspaceSidebar({
               <span className="font-semibold">Workspace</span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={toggleCollapsed}
-            title="Collapse sidebar"
-            aria-label="Collapse sidebar"
-            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <PanelLeftClose className="h-4 w-4" />
-          </button>
+
+          {/* Row 2: tab strip — Home | Inbox | Search … collapse. Each tab is
+              icon-only and reveals its label on hover (slide+fade) with a
+              playful icon wiggle; the strip has a hand-drawn dashed boundary so
+              it reads less rigid. Way back from Inbox/Search → Home. */}
+          <div className="mx-2 mb-2 mt-1.5 flex items-center gap-0.5 rounded-xl border border-dashed border-border/70 p-1">
+            <button
+              type="button"
+              onClick={() => setView("pages")}
+              title="Home"
+              className={cn(
+                "group flex items-center rounded-lg border-2 border-dashed px-1.5 py-1 text-sm transition-colors hover:bg-muted",
+                view === "pages"
+                  ? "border-foreground/30 bg-muted font-medium text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <House className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:-rotate-12" />
+              <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 group-hover:ml-1.5 group-hover:max-w-[60px] group-hover:opacity-100">
+                Home
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("inbox")}
+              title="Inbox"
+              className={cn(
+                "group relative flex items-center rounded-lg border-2 border-dashed px-1.5 py-1 text-sm transition-colors hover:bg-muted",
+                view === "inbox"
+                  ? "border-foreground/30 bg-muted font-medium text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Inbox className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:-rotate-12" />
+              <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 group-hover:ml-1.5 group-hover:max-w-[60px] group-hover:opacity-100">
+                Inbox
+              </span>
+              {unread > 0 && (
+                <span className="ml-1 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-medium leading-none text-destructive-foreground">
+                  {unread > 99 ? "99+" : unread}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("search")}
+              title="Search"
+              className={cn(
+                "group flex items-center rounded-lg border-2 border-dashed px-1.5 py-1 text-sm transition-colors hover:bg-muted",
+                view === "search"
+                  ? "border-foreground/30 bg-muted font-medium text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Search className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:-rotate-12" />
+              <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 group-hover:ml-1.5 group-hover:max-w-[60px] group-hover:opacity-100">
+                Search
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              title="Collapse sidebar"
+              aria-label="Collapse sidebar"
+              className="ml-auto shrink-0 rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
+        {view === "inbox" ? (
+          <WorkspaceInboxPanel onReadChange={setUnread} />
+        ) : view === "search" ? (
+          <WorkspaceSearchPanel orgId={orgId} />
+        ) : (
+          <>
         <div className="px-2 py-2">
-          {/* Search affordance styled like an input — opens the page search
-              dialog. Mirrors Notion's "Search" row above the nav. */}
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            className="mb-1 flex w-full items-center gap-2 rounded border border-border bg-muted/40 px-2 py-1.5 text-left text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <Search className="h-4 w-4 shrink-0" />
-            <span className="flex-1 truncate text-sm">Search pages…</span>
-            <kbd className="hidden rounded border border-border bg-background px-1 text-[10px] font-medium text-muted-foreground sm:inline">
-              ⌘K
-            </kbd>
-          </button>
-          <Row
-            icon={<Home className="h-4 w-4 text-muted-foreground" />}
-            label="Home"
-            href="/workspace"
-          />
+          {/* Home / Inbox / Search live in the header tab strip above. */}
           <div data-tour="new-page">
             {teamspaces.length === 0 ? (
               // No teamspaces yet → a new page can only be Private, so skip the
@@ -1008,6 +1107,13 @@ export function WorkspaceSidebar({
               <CollapsibleGroup
                 key={ts.id}
                 label={ts.name}
+                icon={
+                  ts.icon ? (
+                    <RenderStoredIcon value={ts.icon} size={18} />
+                  ) : (
+                    <House className="h-[18px] w-[18px] text-muted-foreground" />
+                  )
+                }
                 action={
                   <div className="flex items-center gap-0.5">
                     {/* Always-visible Members button — adding/removing people
@@ -1048,6 +1154,7 @@ export function WorkspaceSidebar({
 
           <CollapsibleGroup
             label="Private"
+            icon={<Lock className="h-[18px] w-[18px] text-muted-foreground" />}
             action={
               <CreateMenu
                 ariaLabel="Add to Private"
@@ -1069,6 +1176,8 @@ export function WorkspaceSidebar({
             )}
           </CollapsibleGroup>
         </nav>
+          </>
+        )}
 
         <div className="space-y-1 border-t px-2 py-3">
           {/* Bin & Restore — deleted pages live here and are restored from this

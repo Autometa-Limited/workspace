@@ -14,6 +14,9 @@ describe("parseStoredIcon", () => {
       kind: "icon",
       name: "SealCheck",
       color: "default",
+      // No weight segment → defaults to solid (back-compat with every
+      // pre-existing icon:Name value).
+      weight: "fill",
     });
   });
 
@@ -22,6 +25,16 @@ describe("parseStoredIcon", () => {
       kind: "icon",
       name: "Fire",
       color: "orange",
+      weight: "fill",
+    });
+  });
+
+  it("parses a named icon with a color and outline weight", () => {
+    expect(parseStoredIcon("icon:Fire:orange:regular")).toEqual({
+      kind: "icon",
+      name: "Fire",
+      color: "orange",
+      weight: "regular",
     });
   });
 

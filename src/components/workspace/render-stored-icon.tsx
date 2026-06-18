@@ -20,15 +20,23 @@ export const ICON_COLOR_MAP: Record<string, string> = {
 export function parseStoredIcon(
   value: string | null | undefined,
 ):
-  | { kind: "icon"; name: string; color: string }
+  | { kind: "icon"; name: string; color: string; weight: "fill" | "regular" }
   | { kind: "emoji"; emoji: string }
   | { kind: "image"; url: string }
   | null {
   if (!value) return null;
   if (value.startsWith("icon:")) {
     const rest = value.slice(5);
-    const [name, color] = rest.split(":");
-    return { kind: "icon", name, color: color || "default" };
+    // Format: icon:Name[:color[:weight]]. weight is "fill" (solid, the
+    // back-compat default for every pre-existing icon:Name value) or
+    // "regular" (outline / boundary-only).
+    const [name, color, weight] = rest.split(":");
+    return {
+      kind: "icon",
+      name,
+      color: color || "default",
+      weight: weight === "regular" ? "regular" : "fill",
+    };
   }
   if (value.startsWith("image:")) {
     return { kind: "image", url: value.slice(6) };
@@ -138,7 +146,7 @@ export function RenderStoredIcon({
       width={size}
       height={size}
       className={cn(colorClass, className)}
-      weight="fill"
+      weight={parsed.weight}
     />
   );
 }

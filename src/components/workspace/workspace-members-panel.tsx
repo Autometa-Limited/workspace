@@ -14,7 +14,9 @@ import {
   getWorkspacePendingInvites,
   cancelWorkspaceInvite,
   removeWorkspaceMember,
+  setWorkspaceMemberExpiry,
 } from "@/lib/actions/workspace";
+import { AccessExpiryMenu } from "./access-expiry-menu";
 
 // Split a free-text blob of emails on commas / whitespace / newlines.
 function parseEmails(raw: string): string[] {
@@ -29,6 +31,7 @@ interface OrgPerson {
   name: string;
   email: string | null;
   avatar_url: string | null;
+  access_expires_at?: string | null;
 }
 
 interface PendingInvite {
@@ -132,6 +135,22 @@ export function WorkspaceMembersPanel({
     startTransition(async () => {
       const ok = await cancelWorkspaceInvite(inviteId);
       if (ok) setInvites((prev) => prev.filter((i) => i.id !== inviteId));
+    });
+  };
+
+  const handleMemberExpiry = (personId: string, iso: string | null) => {
+    startTransition(async () => {
+      const ok = await setWorkspaceMemberExpiry(personId, iso);
+      if (ok) {
+        setPeople((prev) =>
+          prev.map((p) =>
+            p.id === personId ? { ...p, access_expires_at: iso } : p,
+          ),
+        );
+        toast.success(iso ? "Access expiry set" : "Set to permanent");
+      } else {
+        toast.error("Couldn't update access.");
+      }
     });
   };
 
@@ -360,14 +379,21 @@ export function WorkspaceMembersPanel({
                   )}
                 </div>
                 {canManage && (
+                  <AccessExpiryMenu
+                    expiresAt={p.access_expires_at ?? null}
+                    disabled={pending}
+                    onChange={(iso) => handleMemberExpiry(p.id, iso)}
+                  />
+                )}
+                {canManage && (
                   <button
                     onClick={() => handleRemoveMember(p.id, p.name)}
                     disabled={pending}
-                    title="Remove from workspace"
-                    aria-label={`Remove ${p.name} from workspace`}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-destructive group-hover:opacity-100"
+                    title="Revoke access — remove from workspace"
+                    aria-label={`Revoke ${p.name}'s access`}
+                    className="flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-3.5 w-3.5" /> Revoke
                   </button>
                 )}
               </div>

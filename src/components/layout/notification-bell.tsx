@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   FileEdit,
   BarChart3,
+  UserPlus,
 } from "lucide-react";
 import { useRouter, usePathname } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,7 @@ const TYPE_ICONS: Record<string, React.ReactNode> = {
   sprint_completed: <CheckCircle2 className="h-4 w-4 text-green-600" />,
   standup_reminder: <FileEdit className="h-4 w-4 text-amber-500" />,
   standup_summary: <BarChart3 className="h-4 w-4 text-indigo-500" />,
+  workspace_invite: <UserPlus className="h-4 w-4 text-emerald-500" />,
 };
 
 export function NotificationBell() {

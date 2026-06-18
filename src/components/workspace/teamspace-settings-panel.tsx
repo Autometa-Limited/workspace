@@ -33,9 +33,14 @@ import {
   addTeamspaceMember,
   removeTeamspaceMember,
   setTeamspaceMemberRole,
+  setTeamspaceMemberExpiry,
   updateTeamspace,
   listOrgTeamspaces,
 } from "@/lib/actions/workspace";
+import { AccessExpiryMenu } from "./access-expiry-menu";
+import { IconPicker } from "./icon-picker";
+import { RenderStoredIcon } from "./render-stored-icon";
+import { broadcastWorkspaceTreeChanged } from "@/lib/workspace/tree-broadcast";
 
 interface Member {
   person_id: string;
@@ -44,6 +49,7 @@ interface Member {
   avatar_url: string | null;
   role: "owner" | "member";
   org_role: string;
+  expires_at: string | null;
 }
 interface OrgPerson {
   id: string;
@@ -65,6 +71,7 @@ export function TeamspaceSettingsPanel({
   const [members, setMembers] = useState<Member[]>([]);
   const [people, setPeople] = useState<OrgPerson[]>([]);
   const [name, setName] = useState(teamspaceName);
+  const [icon, setIcon] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<string>("public");
   const [loading, setLoading] = useState(true);
   const [pending, startTransition] = useTransition();
@@ -89,6 +96,7 @@ export function TeamspaceSettingsPanel({
         const ts = list.find((t) => t.id === teamspaceId);
         if (!cancelled && ts) {
           setName(ts.name);
+          setIcon(ts.icon ?? null);
           setVisibility(ts.visibility);
         }
         const m = await getTeamspaceMembers(teamspaceId);
@@ -118,6 +126,23 @@ export function TeamspaceSettingsPanel({
     } finally {
       setSavingName(false);
     }
+  };
+
+  // Icon (and its color / filled-vs-outline) is saved immediately on pick —
+  // there's no Save button for it. Optimistically updates local state + the
+  // sidebar tree so the new glyph shows everywhere without a refresh.
+  const handleIconChange = (next: string | null) => {
+    const prev = icon;
+    setIcon(next);
+    startTransition(async () => {
+      const ok = await updateTeamspace(teamspaceId, { icon: next });
+      if (ok) {
+        broadcastWorkspaceTreeChanged();
+      } else {
+        setIcon(prev);
+        toast.error("Couldn't update the icon.");
+      }
+    });
   };
 
   const setVis = (next: "public" | "members") => {
@@ -178,6 +203,21 @@ export function TeamspaceSettingsPanel({
       }
     });
   };
+  const handleExpiry = (personId: string, iso: string | null) => {
+    startTransition(async () => {
+      const ok = await setTeamspaceMemberExpiry(teamspaceId, personId, iso);
+      if (ok) {
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.person_id === personId ? { ...m, expires_at: iso } : m,
+          ),
+        );
+        toast.success(iso ? "Access expiry set" : "Set to permanent");
+      } else {
+        toast.error("Couldn't update access.");
+      }
+    });
+  };
 
   return (
     <Tabs defaultValue="members" className="w-full">
@@ -191,6 +231,33 @@ export function TeamspaceSettingsPanel({
 
       {/* ── General ── */}
       <TabsContent value="general" className="mt-4 space-y-3">
+        <label className="block text-xs font-medium text-muted-foreground">
+          Icon
+        </label>
+        <div className="flex items-center gap-2">
+          <IconPicker
+            value={icon}
+            onChange={handleIconChange}
+            trigger={
+              <button
+                type="button"
+                disabled={loading || pending}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-input bg-background transition-colors hover:bg-muted/60 disabled:opacity-60"
+                title="Change icon"
+              >
+                {icon ? (
+                  <RenderStoredIcon value={icon} size={18} />
+                ) : (
+                  <span className="text-xs text-muted-foreground/60">+</span>
+                )}
+              </button>
+            }
+          />
+          <span className="text-xs text-muted-foreground">
+            Pick an icon, its color, and filled or outline.
+          </span>
+        </div>
+
         <label className="block text-xs font-medium text-muted-foreground">
           Name
         </label>
@@ -292,6 +359,12 @@ export function TeamspaceSettingsPanel({
                   </div>
                 )}
               </div>
+              {/* Time-limited access */}
+              <AccessExpiryMenu
+                expiresAt={m.expires_at}
+                disabled={pending}
+                onChange={(iso) => handleExpiry(m.person_id, iso)}
+              />
               {/* Role dropdown: owner / member / remove */}
               <DropdownMenu>
                 <DropdownMenuTrigger

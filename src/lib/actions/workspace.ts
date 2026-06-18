@@ -16,6 +16,7 @@ import {
   legacyContentToBlockNote,
 } from "@/lib/utils/legacy-to-blocknote";
 import { isFlagEnabled, trackMigrationCall } from "@/lib/migration-flags";
+import { createNotification } from "@/lib/workspace/notify";
 import type { Json } from "@/lib/types/database";
 
 // ============================================================
@@ -150,10 +151,15 @@ export async function getTeamspaces(
   // Avoids per-row queries inside the .filter() loop.
   const { data: memberRows } = await supabase
     .from("workspace_teamspace_members")
-    .select("teamspace_id")
+    .select("teamspace_id, expires_at")
     .eq("person_id", user.id);
+  // Time-limited access: a member row whose expires_at is in the past no longer
+  // grants visibility (auto-revoke on read).
+  const nowIsoTs = new Date().toISOString();
   const memberTeamspaceIds = new Set(
-    (memberRows ?? []).map((r) => r.teamspace_id as string),
+    (memberRows ?? [])
+      .filter((r) => !r.expires_at || (r.expires_at as string) > nowIsoTs)
+      .map((r) => r.teamspace_id as string),
   );
 
   // Apply visibility filter:
@@ -367,6 +373,7 @@ export async function addTeamspaceMember(
   teamspaceId: string,
   personId: string,
   role: "owner" | "member" = "member",
+  expiresAt: string | null = null,
 ): Promise<boolean> {
   const user = await getCurrentUser();
   if (!user) return false;
@@ -378,12 +385,35 @@ export async function addTeamspaceMember(
       person_id: personId,
       added_by: user.id,
       role,
+      expires_at: expiresAt,
     },
     { onConflict: "teamspace_id,person_id" },
   );
   if (error) {
     console.error("Error adding teamspace member:", error);
     return false;
+  }
+
+  // Notify the added person (skip self-adds). Best-effort — never block the add.
+  if (personId !== user.id) {
+    try {
+      const { data: ts } = await supabase
+        .from("workspace_teamspaces")
+        .select("name")
+        .eq("id", teamspaceId)
+        .maybeSingle();
+      const tsName = (ts?.name as string) || "a teamspace";
+      await createNotification(
+        personId,
+        user.org_id,
+        "workspace_invite",
+        `Added to "${tsName}"`,
+        `${user.name} added you to the "${tsName}" teamspace.`,
+        "/workspace",
+      );
+    } catch (err) {
+      console.error("addTeamspaceMember notify failed:", err);
+    }
   }
 
   const { revalidatePath, updateTag } = await import("next/cache");
@@ -427,6 +457,71 @@ export async function setTeamspaceMemberRole(
   return true;
 }
 
+// Set/clear a teamspace member's access expiry (null = permanent). Time-limited
+// access auto-revokes on read once past (see getTeamspaces). Org-scoped.
+export async function setTeamspaceMemberExpiry(
+  teamspaceId: string,
+  personId: string,
+  expiresAt: string | null,
+): Promise<boolean> {
+  const user = await getCurrentUser();
+  if (!user) return false;
+
+  const supabase = await createAdminClient();
+  const { data: ts } = await supabase
+    .from("workspace_teamspaces")
+    .select("org_id")
+    .eq("id", teamspaceId)
+    .maybeSingle();
+  if (!ts || (ts.org_id as string) !== user.org_id) return false;
+
+  const { error } = await supabase
+    .from("workspace_teamspace_members")
+    .update({ expires_at: expiresAt })
+    .eq("teamspace_id", teamspaceId)
+    .eq("person_id", personId);
+  if (error) {
+    console.error("Error setting teamspace member expiry:", error);
+    return false;
+  }
+
+  const { revalidatePath, updateTag } = await import("next/cache");
+  revalidatePath("/org/[orgSlug]/workspace", "layout");
+  updateTag("teamspaces");
+  return true;
+}
+
+// Set/clear a workspace member's access expiry (null = permanent). Owner-only.
+// A lazy sweep (resolveWorkspaceOrg) deactivates the person once past.
+export async function setWorkspaceMemberExpiry(
+  personId: string,
+  expiresAt: string | null,
+): Promise<boolean> {
+  const user = await getCurrentUser();
+  if (!user) return false;
+  if (user.role !== "org_owner") return false;
+  if (personId === user.id) return false; // never time-limit yourself
+
+  const supabase = await createAdminClient();
+  // Scope: target must be in the caller's org.
+  const { data: target } = await supabase
+    .from("people")
+    .select("id, org_id")
+    .eq("id", personId)
+    .maybeSingle();
+  if (!target || (target.org_id as string) !== user.org_id) return false;
+
+  const { error } = await supabase
+    .from("people")
+    .update({ access_expires_at: expiresAt })
+    .eq("id", personId);
+  if (error) {
+    console.error("Error setting workspace member expiry:", error);
+    return false;
+  }
+  return true;
+}
+
 // Remove a person from a 'members'-visibility teamspace. Returns true
 // even if the row didn't exist — caller doesn't need to differentiate.
 export async function removeTeamspaceMember(
@@ -467,13 +562,15 @@ export async function getTeamspaceMembers(teamspaceId: string): Promise<
     // member) — the latter drives the "Workspace owner" badge.
     role: "owner" | "member";
     org_role: string;
+    // Time-limited access (null = permanent).
+    expires_at: string | null;
   }>
 > {
   const supabase = await createAdminClient();
   const { data, error } = await supabase
     .from("workspace_teamspace_members")
     .select(
-      "person_id, added_at, role, person:people!workspace_teamspace_members_person_id_fkey(id, name, email, avatar_url, role)",
+      "person_id, added_at, role, expires_at, person:people!workspace_teamspace_members_person_id_fkey(id, name, email, avatar_url, role)",
     )
     .eq("teamspace_id", teamspaceId);
   if (error) {
@@ -496,6 +593,7 @@ export async function getTeamspaceMembers(teamspaceId: string): Promise<
       added_at: row.added_at as string,
       role: ((row.role as string) ?? "member") as "owner" | "member",
       org_role: person?.role ?? "member",
+      expires_at: (row.expires_at as string | null) ?? null,
     };
   });
 }
@@ -511,6 +609,7 @@ export async function getWorkspaceOrgPeople(): Promise<
     name: string;
     email: string | null;
     avatar_url: string | null;
+    access_expires_at?: string | null;
   }>
 > {
   const user = await getCurrentUser();
@@ -519,7 +618,7 @@ export async function getWorkspaceOrgPeople(): Promise<
   const supabase = await createAdminClient();
   const { data, error } = await supabase
     .from("people")
-    .select("id, name, email, avatar_url")
+    .select("id, name, email, avatar_url, access_expires_at")
     .eq("org_id", user.org_id)
     .eq("is_active", true)
     .neq("id", user.id)
@@ -533,6 +632,7 @@ export async function getWorkspaceOrgPeople(): Promise<
     name: (p.name as string) ?? "",
     email: (p.email as string) ?? null,
     avatar_url: (p.avatar_url as string) ?? null,
+    access_expires_at: (p.access_expires_at as string | null) ?? null,
   }));
 }
 
@@ -943,14 +1043,14 @@ Sign in: ${signInUrl}
 
 // List the caller's org teamspaces (for the invite-time access picker).
 export async function listOrgTeamspaces(): Promise<
-  { id: string; name: string; visibility: string }[]
+  { id: string; name: string; icon: string | null; visibility: string }[]
 > {
   const user = await getCurrentUser();
   if (!user) return [];
   const supabase = await createAdminClient();
   const { data, error } = await supabase
     .from("workspace_teamspaces")
-    .select("id, name, visibility")
+    .select("id, name, icon, visibility")
     .eq("org_id", user.org_id)
     .order("position");
   if (error) {
@@ -960,6 +1060,7 @@ export async function listOrgTeamspaces(): Promise<
   return (data ?? []).map((t) => ({
     id: t.id as string,
     name: t.name as string,
+    icon: (t.icon as string | null) ?? null,
     visibility: (t.visibility as string) ?? "public",
   }));
 }
@@ -1032,6 +1133,20 @@ export async function inviteWorkspaceMembers(
             { teamspace_id: tsId, person_id: existing.id as string, added_by: user.id },
             { onConflict: "teamspace_id,person_id" },
           );
+      }
+      if (validTs.length > 0) {
+        try {
+          await createNotification(
+            existing.id as string,
+            user.org_id,
+            "workspace_invite",
+            "Teamspace access granted",
+            `${user.name} gave you access to ${validTs.length} teamspace${validTs.length > 1 ? "s" : ""} in ${user.org_name}.`,
+            "/workspace",
+          );
+        } catch (err) {
+          console.error("inviteWorkspaceMembers notify failed:", err);
+        }
       }
       added++;
       continue;

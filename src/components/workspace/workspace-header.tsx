@@ -48,7 +48,6 @@ import {
   exportDatabaseAsCsv,
 } from "@/lib/actions/workspace-export";
 import { workspacePageHref } from "@/lib/utils/page-slug";
-import { NotificationBell } from "@/components/layout/notification-bell";
 import { AvatarStack } from "./avatar-stack";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { ShareDialog } from "./share-dialog";
@@ -774,7 +773,6 @@ export function WorkspaceHeader({
             <AvatarStack members={members} currentUserId={currentUserId} />
           </div>
         )}
-        <NotificationBell />
         {actions}
       </div>
       {pageId && (

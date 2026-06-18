@@ -112,6 +112,7 @@ export async function consumePendingTeamspaceInvites(): Promise<{
     }
 
     let firstOrgId: string | null = null;
+    let firstPersonId: string | null = null;
 
     for (const invite of invites) {
       const inviteOrgId = invite.org_id as string;
@@ -206,16 +207,38 @@ export async function consumePendingTeamspaceInvites(): Promise<{
         .update({ status: "accepted", accepted_at: new Date().toISOString() })
         .eq("id", invite.id as string);
 
-      if (!firstOrgId) firstOrgId = inviteOrgId;
+      if (!firstOrgId) {
+        firstOrgId = inviteOrgId;
+        firstPersonId = personId;
+      }
     }
 
     if (firstOrgId) {
       const { data: firstOrg } = await admin
         .from("organizations")
-        .select("slug")
+        .select("slug, name")
         .eq("id", firstOrgId)
         .maybeSingle();
       const firstSlug = (firstOrg?.slug as string | undefined) ?? undefined;
+      // Welcome notification so the joined workspace shows an inbox entry.
+      // Best-effort — never block invite consumption on a notify failure.
+      if (firstPersonId) {
+        try {
+          const orgName =
+            (firstOrg?.name as string | undefined) ?? "the workspace";
+          const { createNotification } = await import("@/lib/workspace/notify");
+          await createNotification(
+            firstPersonId,
+            firstOrgId,
+            "workspace_invite",
+            `Welcome to ${orgName}`,
+            `You've joined the ${orgName} workspace.`,
+            "/workspace",
+          );
+        } catch (err) {
+          console.warn("consume welcome-notify failed:", err);
+        }
+      }
       await setSelectedOrgId(firstOrgId);
       if (firstSlug) await setSelectedOrgSlug(firstSlug);
       return { consumed: true, orgId: firstOrgId, slug: firstSlug };

@@ -45,6 +45,23 @@ export async function resolveWorkspaceOrg(): Promise<ResolvedWorkspaceOrg> {
 
   if (user?.org_id) {
     const admin = createAdminClient();
+
+    // Lazy auto-revoke for time-limited workspace members: deactivate anyone in
+    // this org whose access_expires_at has passed. Cheap (partial index) and
+    // workspace-scoped — keeps the expiry enforcement out of the shared
+    // getCurrentUser path. Best-effort; never block the page load.
+    try {
+      await admin
+        .from("people")
+        .update({ is_active: false })
+        .eq("org_id", user.org_id)
+        .eq("is_active", true)
+        .not("access_expires_at", "is", null)
+        .lt("access_expires_at", new Date().toISOString());
+    } catch {
+      // ignore — sweep is best-effort
+    }
+
     const { data } = await admin
       .from("organizations")
       .select(ORG_SELECT)
