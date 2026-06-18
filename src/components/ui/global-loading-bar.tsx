@@ -16,16 +16,43 @@ interface LoadingApi {
   start: () => void;
   done: () => void;
   withLoading: <T>(p: Promise<T>) => Promise<T>;
+  // Exposed so the visual bar can be rendered separately (inside the themed
+  // workspace wrapper) from the provider, which lives at the app root.
+  visible: boolean;
 }
 
 const GlobalLoadingContext = createContext<LoadingApi>({
   start: () => {},
   done: () => {},
   withLoading: (p) => p,
+  visible: false,
 });
 
 export function useGlobalLoading(): LoadingApi {
   return useContext(GlobalLoadingContext);
+}
+
+/**
+ * The visual top progress bar. Rendered SEPARATELY from the provider so it can
+ * live inside the themed workspace wrapper and inherit the active theme's
+ * --primary (e.g. green) — at the app root it would only ever see the base
+ * palette. Uses the semantic `bg-primary` token so it tracks whatever theme is
+ * active instead of a hardcoded colour that vanished on dark backgrounds.
+ */
+export function GlobalLoadingBar() {
+  const { visible } = useGlobalLoading();
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        "fixed top-0 left-0 right-0 h-1.5 z-[9999] pointer-events-none overflow-hidden",
+        visible ? "opacity-100" : "opacity-0",
+        "transition-opacity duration-200",
+      )}
+    >
+      <div className="h-full w-2/5 bg-primary shadow-[0_0_10px_2px_hsl(var(--primary)/0.6)] animate-[loading-bar_1.2s_ease-in-out_infinite]" />
+    </div>
+  );
 }
 
 export function GlobalLoadingProvider({ children }: { children: ReactNode }) {
@@ -81,20 +108,9 @@ export function GlobalLoadingProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <GlobalLoadingContext.Provider value={{ start, done, withLoading }}>
-      <div
-        aria-hidden
-        className={cn(
-          "fixed top-0 left-0 right-0 h-1.5 z-[9999] pointer-events-none overflow-hidden",
-          visible ? "opacity-100" : "opacity-0",
-          "transition-opacity duration-200",
-        )}
-      >
-        {/* High-contrast sweep that stays visible on either theme: near-black
-            on a light background, vivid orange on a dark one — with a matching
-            glow so it never blends into the header. */}
-        <div className="h-full w-2/5 bg-neutral-900 dark:bg-orange-500 shadow-[0_0_8px_2px_rgba(0,0,0,0.5)] dark:shadow-[0_0_10px_2px_rgba(249,115,22,0.65)] animate-[loading-bar_1.2s_ease-in-out_infinite]" />
-      </div>
+    <GlobalLoadingContext.Provider value={{ start, done, withLoading, visible }}>
+      {/* The visual bar is rendered via <GlobalLoadingBar /> inside the themed
+          workspace wrapper so it picks up the active theme's --primary. */}
       {children}
     </GlobalLoadingContext.Provider>
   );
