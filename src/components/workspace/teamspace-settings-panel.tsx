@@ -33,9 +33,11 @@ import {
   addTeamspaceMember,
   removeTeamspaceMember,
   setTeamspaceMemberRole,
+  setTeamspaceMemberExpiry,
   updateTeamspace,
   listOrgTeamspaces,
 } from "@/lib/actions/workspace";
+import { AccessExpiryMenu } from "./access-expiry-menu";
 
 interface Member {
   person_id: string;
@@ -44,6 +46,7 @@ interface Member {
   avatar_url: string | null;
   role: "owner" | "member";
   org_role: string;
+  expires_at: string | null;
 }
 interface OrgPerson {
   id: string;
@@ -178,6 +181,21 @@ export function TeamspaceSettingsPanel({
       }
     });
   };
+  const handleExpiry = (personId: string, iso: string | null) => {
+    startTransition(async () => {
+      const ok = await setTeamspaceMemberExpiry(teamspaceId, personId, iso);
+      if (ok) {
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.person_id === personId ? { ...m, expires_at: iso } : m,
+          ),
+        );
+        toast.success(iso ? "Access expiry set" : "Set to permanent");
+      } else {
+        toast.error("Couldn't update access.");
+      }
+    });
+  };
 
   return (
     <Tabs defaultValue="members" className="w-full">
@@ -292,6 +310,12 @@ export function TeamspaceSettingsPanel({
                   </div>
                 )}
               </div>
+              {/* Time-limited access */}
+              <AccessExpiryMenu
+                expiresAt={m.expires_at}
+                disabled={pending}
+                onChange={(iso) => handleExpiry(m.person_id, iso)}
+              />
               {/* Role dropdown: owner / member / remove */}
               <DropdownMenu>
                 <DropdownMenuTrigger

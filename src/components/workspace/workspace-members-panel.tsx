@@ -14,7 +14,9 @@ import {
   getWorkspacePendingInvites,
   cancelWorkspaceInvite,
   removeWorkspaceMember,
+  setWorkspaceMemberExpiry,
 } from "@/lib/actions/workspace";
+import { AccessExpiryMenu } from "./access-expiry-menu";
 
 // Split a free-text blob of emails on commas / whitespace / newlines.
 function parseEmails(raw: string): string[] {
@@ -29,6 +31,7 @@ interface OrgPerson {
   name: string;
   email: string | null;
   avatar_url: string | null;
+  access_expires_at?: string | null;
 }
 
 interface PendingInvite {
@@ -132,6 +135,22 @@ export function WorkspaceMembersPanel({
     startTransition(async () => {
       const ok = await cancelWorkspaceInvite(inviteId);
       if (ok) setInvites((prev) => prev.filter((i) => i.id !== inviteId));
+    });
+  };
+
+  const handleMemberExpiry = (personId: string, iso: string | null) => {
+    startTransition(async () => {
+      const ok = await setWorkspaceMemberExpiry(personId, iso);
+      if (ok) {
+        setPeople((prev) =>
+          prev.map((p) =>
+            p.id === personId ? { ...p, access_expires_at: iso } : p,
+          ),
+        );
+        toast.success(iso ? "Access expiry set" : "Set to permanent");
+      } else {
+        toast.error("Couldn't update access.");
+      }
     });
   };
 
@@ -359,6 +378,13 @@ export function WorkspaceMembersPanel({
                     </div>
                   )}
                 </div>
+                {canManage && (
+                  <AccessExpiryMenu
+                    expiresAt={p.access_expires_at ?? null}
+                    disabled={pending}
+                    onChange={(iso) => handleMemberExpiry(p.id, iso)}
+                  />
+                )}
                 {canManage && (
                   <button
                     onClick={() => handleRemoveMember(p.id, p.name)}

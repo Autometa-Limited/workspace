@@ -43,6 +43,8 @@ import {
   removeWorkspaceMember,
   addTeamspaceMember,
   setTeamspaceMemberRole,
+  setTeamspaceMemberExpiry,
+  setWorkspaceMemberExpiry,
 } from "../workspace";
 
 // ---------------------------------------------------------------------------
@@ -355,5 +357,106 @@ describe("setTeamspaceMemberRole", () => {
     h.getCurrentUser.mockResolvedValue(null);
     const ok = await setTeamspaceMemberRole("ts-1", "person-2", "member");
     expect(ok).toBe(false);
+  });
+});
+
+// ===========================================================================
+// setTeamspaceMemberExpiry
+// ===========================================================================
+describe("setTeamspaceMemberExpiry", () => {
+  it("updates expires_at when the teamspace is in the caller's org", async () => {
+    const rec = { ops: [] as Op[] };
+    const supabase = makeSupabase(
+      {
+        workspace_teamspaces: [{ data: { org_id: "org-1" } }],
+        workspace_teamspace_members: [{ error: null }],
+      },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+
+    const iso = "2099-01-01T00:00:00.000Z";
+    const ok = await setTeamspaceMemberExpiry("ts-1", "person-2", iso);
+    expect(ok).toBe(true);
+    const upd = rec.ops.find(
+      (o) => o.table === "workspace_teamspace_members" && o.op === "update",
+    );
+    expect(upd?.payload).toMatchObject({ expires_at: iso });
+  });
+
+  it("accepts null (permanent)", async () => {
+    const rec = { ops: [] as Op[] };
+    const supabase = makeSupabase(
+      {
+        workspace_teamspaces: [{ data: { org_id: "org-1" } }],
+        workspace_teamspace_members: [{ error: null }],
+      },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+    const ok = await setTeamspaceMemberExpiry("ts-1", "person-2", null);
+    expect(ok).toBe(true);
+    const upd = rec.ops.find((o) => o.op === "update");
+    expect((upd?.payload as { expires_at?: unknown }).expires_at).toBeNull();
+  });
+
+  it("rejects a teamspace in another org", async () => {
+    const rec = { ops: [] as Op[] };
+    const supabase = makeSupabase(
+      { workspace_teamspaces: [{ data: { org_id: "org-OTHER" } }] },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+    const ok = await setTeamspaceMemberExpiry("ts-1", "person-2", null);
+    expect(ok).toBe(false);
+    expect(rec.ops.find((o) => o.op === "update")).toBeUndefined();
+  });
+});
+
+// ===========================================================================
+// setWorkspaceMemberExpiry — owner-only
+// ===========================================================================
+describe("setWorkspaceMemberExpiry", () => {
+  it("owner sets expiry on a member in their org", async () => {
+    const rec = { ops: [] as Op[] };
+    const supabase = makeSupabase(
+      { people: [{ data: { id: "person-2", org_id: "org-1" } }, { error: null }] },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+    const iso = "2099-01-01T00:00:00.000Z";
+    const ok = await setWorkspaceMemberExpiry("person-2", iso);
+    expect(ok).toBe(true);
+    const upd = rec.ops.find((o) => o.table === "people" && o.op === "update");
+    expect(upd?.payload).toMatchObject({ access_expires_at: iso });
+  });
+
+  it("rejects setting your own expiry", async () => {
+    const rec = { ops: [] as Op[] };
+    h.createAdminClient.mockResolvedValue(makeSupabase({}, rec));
+    const ok = await setWorkspaceMemberExpiry("person-1", null); // OWNER.id
+    expect(ok).toBe(false);
+    expect(rec.ops).toHaveLength(0);
+  });
+
+  it("non-owner is rejected", async () => {
+    h.getCurrentUser.mockResolvedValue({ ...OWNER, role: "member" });
+    const rec = { ops: [] as Op[] };
+    h.createAdminClient.mockResolvedValue(makeSupabase({}, rec));
+    const ok = await setWorkspaceMemberExpiry("person-2", null);
+    expect(ok).toBe(false);
+    expect(rec.ops).toHaveLength(0);
+  });
+
+  it("rejects a target in another org", async () => {
+    const rec = { ops: [] as Op[] };
+    const supabase = makeSupabase(
+      { people: [{ data: { id: "person-9", org_id: "org-OTHER" } }] },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+    const ok = await setWorkspaceMemberExpiry("person-9", null);
+    expect(ok).toBe(false);
+    expect(rec.ops.find((o) => o.op === "update")).toBeUndefined();
   });
 });
