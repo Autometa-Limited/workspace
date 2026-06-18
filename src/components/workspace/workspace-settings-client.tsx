@@ -12,6 +12,12 @@ import {
   AvatarImage,
 } from "@/components/ui/avatar";
 import { toast } from "sonner";
+import {
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  TabsContent,
+} from "@/components/ui/tabs";
 import { renameWorkspace, deleteWorkspace } from "@/lib/actions/organizations";
 import { WorkspaceMembersPanel } from "./workspace-members-panel";
 import { SettingsTeamspacesSection } from "./settings-teamspaces-section";
@@ -155,22 +161,25 @@ export function WorkspaceSettingsClient({
         </div>
       </section>
 
-      {/* Workspace members & invites — inline */}
+      {/* Members — two tabs: whole-workspace vs per-teamspace */}
       <section className="mb-10">
         <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
-          <Users className="h-4 w-4" /> Workspace members
+          <Users className="h-4 w-4" /> Members
         </h2>
-        <div className="rounded-lg border p-4">
-          <WorkspaceMembersPanel canManage={isOwner} />
-        </div>
-      </section>
-
-      {/* Teamspace members — full management per teamspace */}
-      <section className="mb-10">
-        <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
-          <Users className="h-4 w-4" /> Teamspace members
-        </h2>
-        <SettingsTeamspacesSection teamspaces={teamspaces} />
+        <Tabs defaultValue="workspace">
+          <TabsList>
+            <TabsTrigger value="workspace">Workspace members</TabsTrigger>
+            <TabsTrigger value="teamspace">Teamspace members</TabsTrigger>
+          </TabsList>
+          <TabsContent value="workspace" className="mt-3">
+            <div className="rounded-lg border p-4">
+              <WorkspaceMembersPanel canManage={isOwner} />
+            </div>
+          </TabsContent>
+          <TabsContent value="teamspace" className="mt-3">
+            <SettingsTeamspacesSection teamspaces={teamspaces} />
+          </TabsContent>
+        </Tabs>
       </section>
 
       {/* Danger zone — owner only */}
