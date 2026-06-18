@@ -88,6 +88,8 @@ import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
 import { WorkspaceSearchDialog } from "./workspace-search-dialog";
 import { ManageTeamspaceMembersDialog } from "./manage-teamspace-members-dialog";
+import { InviteWorkspaceMembersDialog } from "./invite-workspace-members-dialog";
+import { WorkspaceSwitcher } from "./workspace-switcher";
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { WorkspaceAccount } from "./workspace-account";
@@ -493,18 +495,27 @@ export function WorkspaceSidebar({
   favorites,
   orgId,
   orgSlug,
+  organizations = [],
+  currentOrgId = "",
+  canRenameCurrent = false,
 }: {
   pages: PageNode[];
   teamspaces: TeamspaceNode[];
   favorites: FavNode[];
   orgId: string;
   orgSlug: string;
+  organizations?: { id: string; name: string; slug: string }[];
+  currentOrgId?: string;
+  canRenameCurrent?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [importOpen, setImportOpen] = useState(false);
   const [teamspaceOpen, setTeamspaceOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Workspace (org-level) invite dialog — invite people to the whole workspace,
+  // distinct from teamspace member management below.
+  const [inviteWorkspaceOpen, setInviteWorkspaceOpen] = useState(false);
   // Which teamspace's members are being managed (null = dialog closed).
   const [manageMembersFor, setManageMembersFor] = useState<{
     id: string;
@@ -834,21 +845,33 @@ export function WorkspaceSidebar({
   return (
     <TreeContext.Provider value={treeCtx}>
       <aside className="flex h-screen w-64 shrink-0 flex-col overflow-hidden border-r bg-background text-sm">
-        <div className="flex items-center justify-between border-b px-3 py-3">
-          <Link
-            href="/workspace"
-            data-tour="home"
-            className="flex items-center gap-2 font-semibold"
-          >
-            <LayoutGrid className="h-4 w-4" />
-            Workspace
-          </Link>
+        <div className="flex items-center justify-between gap-1 border-b px-3 py-3">
+          <div className="flex min-w-0 items-center gap-1">
+            <Link
+              href="/workspace"
+              data-tour="home"
+              title="Workspace home"
+              aria-label="Workspace home"
+              className="shrink-0 rounded p-1 hover:bg-muted"
+            >
+              <LayoutGrid className="h-4 w-4" />
+            </Link>
+            {organizations.length > 0 && currentOrgId ? (
+              <WorkspaceSwitcher
+                organizations={organizations}
+                currentOrgId={currentOrgId}
+                canRenameCurrent={canRenameCurrent}
+              />
+            ) : (
+              <span className="font-semibold">Workspace</span>
+            )}
+          </div>
           <button
             type="button"
             onClick={toggleCollapsed}
             title="Collapse sidebar"
             aria-label="Collapse sidebar"
-            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <PanelLeftClose className="h-4 w-4" />
           </button>
@@ -1069,6 +1092,10 @@ export function WorkspaceSidebar({
               Settings
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" side="top" className="w-52">
+              <DropdownMenuItem onClick={() => setInviteWorkspaceOpen(true)}>
+                <Users className="mr-2 h-4 w-4" /> Invite members
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() =>
                   window.dispatchEvent(new Event(START_TOUR_EVENT))
@@ -1108,6 +1135,12 @@ export function WorkspaceSidebar({
           open={teamspaceOpen}
           onOpenChange={setTeamspaceOpen}
           onSubmit={submitTeamspace}
+        />
+        <InviteWorkspaceMembersDialog
+          open={inviteWorkspaceOpen}
+          onOpenChange={setInviteWorkspaceOpen}
+          workspaceName={orgSlug}
+          canManage={canRenameCurrent}
         />
         {manageMembersFor && (
           <ManageTeamspaceMembersDialog

@@ -575,6 +575,62 @@ describe("consumePendingTeamspaceInvites", () => {
     expect(setSelectedOrgSlugMock).toHaveBeenCalledWith("inviter-org");
   });
 
+  it("workspace (org-level) invite with NULL teamspace_id → creates member person + accepts, but does NOT upsert a teamspace membership", async () => {
+    createClientMock.mockResolvedValue(makeAuthClient(authUser));
+    const captured: Captured = emptyCaptured();
+    createAdminClientMock.mockResolvedValue(
+      makeAdmin(
+        {
+          workspace_teamspace_invites: [
+            {
+              data: [
+                {
+                  id: "invite-ws",
+                  org_id: "org-inviter",
+                  teamspace_id: null, // ← workspace-level invite
+                  invited_by: "person-inviter",
+                },
+              ],
+            },
+          ],
+          people: [
+            { data: null }, // byAuth → none
+            { data: null }, // byEmail → none
+            { data: { id: "person-new" } }, // insert member person
+          ],
+          organizations: [{ data: { slug: "inviter-org" } }],
+        },
+        captured,
+      ),
+    );
+
+    const res = await consumePendingTeamspaceInvites();
+
+    expect(res).toEqual({
+      consumed: true,
+      orgId: "org-inviter",
+      slug: "inviter-org",
+    });
+
+    // Member person created in the inviter's org…
+    const personInsert = captured.inserts.find((i) => i.table === "people");
+    expect(personInsert!.payload.org_id).toBe("org-inviter");
+    expect(personInsert!.payload.role).toBe("member");
+
+    // …but NO teamspace membership upsert (org-level grant only).
+    const memberUpsert = captured.upserts.find(
+      (u) => u.table === "workspace_teamspace_members",
+    );
+    expect(memberUpsert).toBeUndefined();
+
+    // Invite still marked accepted + org activated.
+    const inviteUpdate = captured.updates.find(
+      (u) => u.table === "workspace_teamspace_invites",
+    );
+    expect(inviteUpdate!.payload.status).toBe("accepted");
+    expect(setSelectedOrgIdMock).toHaveBeenCalledWith("org-inviter");
+  });
+
   it("invites query returns an error (table missing) → consumed:false, no throw, no writes", async () => {
     createClientMock.mockResolvedValue(makeAuthClient(authUser));
     const captured: Captured = emptyCaptured();

@@ -16,6 +16,7 @@ import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
 import { WorkspaceTour } from "@/components/workspace/workspace-tour";
 import { WorkspaceLiveblocksRoot } from "@/components/workspace/liveblocks-provider";
 import { ConfirmProvider } from "@/components/workspace/confirm-dialog";
+import { GlobalLoadingBar } from "@/components/ui/global-loading-bar";
 
 // Workspace shell: a clean workspace-only sidebar + the providers the editor
 // needs (incl. presence for live users). Org + identity are resolved from the
@@ -112,7 +113,18 @@ export default async function WorkspaceLayout({
                 client; the per-page RoomProvider still mounts inside children. */}
             <WorkspaceLiveblocksRoot>
              <ConfirmProvider>
-              <div className="flex h-screen overflow-hidden">
+              {/* Theme class on the OUTER wrapper so the sidebar is themed
+                  too (not just the main content). Sidebar/main both use
+                  bg-background / text-foreground, which resolve from the
+                  wsp-theme-* palette variables defined on this ancestor. */}
+              <div
+                className={`${themeClass} ${darkClass} flex h-screen overflow-hidden bg-background text-foreground`}
+                data-workspace-theme={theme.id}
+              >
+                {/* Themed top progress bar — inside the wsp-theme wrapper so it
+                    inherits the active theme's --primary (e.g. green) instead
+                    of the base palette. */}
+                <GlobalLoadingBar />
                 <div className="hidden md:block">
                   <WorkspaceSidebar
                     pages={sidebarPages}
@@ -120,11 +132,16 @@ export default async function WorkspaceLayout({
                     favorites={sidebarFavorites}
                     orgId={orgId}
                     orgSlug={orgSlug}
+                    organizations={(organizations.length > 0
+                      ? organizations
+                      : [org]
+                    ).map((o) => ({ id: o.id, name: o.name, slug: o.slug }))}
+                    currentOrgId={orgId}
+                    canRenameCurrent={user?.role === "org_owner"}
                   />
                 </div>
                 <main
-                  className={`${themeClass} ${darkClass} app-wash scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden bg-background text-foreground`}
-                  data-workspace-theme={theme.id}
+                  className="app-wash scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden bg-background text-foreground"
                 >
                   {children}
                 </main>

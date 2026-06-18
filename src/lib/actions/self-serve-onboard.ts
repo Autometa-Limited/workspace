@@ -115,7 +115,9 @@ export async function consumePendingTeamspaceInvites(): Promise<{
 
     for (const invite of invites) {
       const inviteOrgId = invite.org_id as string;
-      const teamspaceId = invite.teamspace_id as string;
+      // teamspace_id is NULL for workspace (org-level) invites — those join the
+      // org as a member only, with no teamspace-member row (migration 00004).
+      const teamspaceId = (invite.teamspace_id as string | null) ?? null;
       const invitedBy = (invite.invited_by as string | null) ?? null;
 
       // (a) Ensure a people row for this user in invite.org_id.
@@ -176,22 +178,26 @@ export async function consumePendingTeamspaceInvites(): Promise<{
         personId = createdPerson.id as string;
       }
 
-      // (b) Add to the teamspace (idempotent).
-      const { error: memberErr } = await admin
-        .from("workspace_teamspace_members")
-        .upsert(
-          {
-            teamspace_id: teamspaceId,
-            person_id: personId,
-            added_by: invitedBy,
-          },
-          { onConflict: "teamspace_id,person_id" },
-        );
-      if (memberErr) {
-        console.error(
-          "consumePendingTeamspaceInvites member upsert failed:",
-          memberErr,
-        );
+      // (b) Add to the teamspace (idempotent) — only for teamspace invites.
+      // Workspace (org-level) invites have a NULL teamspace_id: the person is
+      // now an org member (step a) and that is the whole grant, so skip this.
+      if (teamspaceId) {
+        const { error: memberErr } = await admin
+          .from("workspace_teamspace_members")
+          .upsert(
+            {
+              teamspace_id: teamspaceId,
+              person_id: personId,
+              added_by: invitedBy,
+            },
+            { onConflict: "teamspace_id,person_id" },
+          );
+        if (memberErr) {
+          console.error(
+            "consumePendingTeamspaceInvites member upsert failed:",
+            memberErr,
+          );
+        }
       }
 
       // (c) Mark the invite accepted.

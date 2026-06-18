@@ -344,6 +344,7 @@ export async function createTeamspace(
       teamspace_id: data.id,
       person_id: pid,
       added_by: user.id,
+      role: pid === user.id ? "owner" : "member",
     }));
     const { error: memberErr } = await supabase
       .from("workspace_teamspace_members")
@@ -365,6 +366,7 @@ export async function createTeamspace(
 export async function addTeamspaceMember(
   teamspaceId: string,
   personId: string,
+  role: "owner" | "member" = "member",
 ): Promise<boolean> {
   const user = await getCurrentUser();
   if (!user) return false;
@@ -375,11 +377,47 @@ export async function addTeamspaceMember(
       teamspace_id: teamspaceId,
       person_id: personId,
       added_by: user.id,
+      role,
     },
     { onConflict: "teamspace_id,person_id" },
   );
   if (error) {
     console.error("Error adding teamspace member:", error);
+    return false;
+  }
+
+  const { revalidatePath, updateTag } = await import("next/cache");
+  revalidatePath("/org/[orgSlug]/workspace", "layout");
+  updateTag("teamspaces");
+  return true;
+}
+
+// Change a member's teamspace role (owner / member). Signed-in + same-org
+// scoped (mirrors the permissive add/remove model). Returns false on failure.
+export async function setTeamspaceMemberRole(
+  teamspaceId: string,
+  personId: string,
+  role: "owner" | "member",
+): Promise<boolean> {
+  const user = await getCurrentUser();
+  if (!user) return false;
+
+  const supabase = await createAdminClient();
+  // Org-scope: the teamspace must belong to the caller's org.
+  const { data: ts } = await supabase
+    .from("workspace_teamspaces")
+    .select("org_id")
+    .eq("id", teamspaceId)
+    .maybeSingle();
+  if (!ts || (ts.org_id as string) !== user.org_id) return false;
+
+  const { error } = await supabase
+    .from("workspace_teamspace_members")
+    .update({ role })
+    .eq("teamspace_id", teamspaceId)
+    .eq("person_id", personId);
+  if (error) {
+    console.error("Error setting teamspace member role:", error);
     return false;
   }
 
@@ -425,13 +463,17 @@ export async function getTeamspaceMembers(teamspaceId: string): Promise<
     email: string;
     avatar_url: string | null;
     added_at: string;
+    // Teamspace role (owner/member) and the person's ORG role (org_owner/
+    // member) — the latter drives the "Workspace owner" badge.
+    role: "owner" | "member";
+    org_role: string;
   }>
 > {
   const supabase = await createAdminClient();
   const { data, error } = await supabase
     .from("workspace_teamspace_members")
     .select(
-      "person_id, added_at, person:people!workspace_teamspace_members_person_id_fkey(id, name, email, avatar_url)",
+      "person_id, added_at, role, person:people!workspace_teamspace_members_person_id_fkey(id, name, email, avatar_url, role)",
     )
     .eq("teamspace_id", teamspaceId);
   if (error) {
@@ -444,6 +486,7 @@ export async function getTeamspaceMembers(teamspaceId: string): Promise<
       name: string;
       email: string;
       avatar_url: string | null;
+      role: string;
     } | null;
     return {
       person_id: row.person_id as string,
@@ -451,6 +494,8 @@ export async function getTeamspaceMembers(teamspaceId: string): Promise<
       email: person?.email ?? "",
       avatar_url: person?.avatar_url ?? null,
       added_at: row.added_at as string,
+      role: ((row.role as string) ?? "member") as "owner" | "member",
+      org_role: person?.role ?? "member",
     };
   });
 }
@@ -766,6 +811,371 @@ export async function cancelTeamspaceInvite(
     return false;
   }
   return true;
+}
+
+// =====================================================================
+// Workspace (org-level) invites
+//
+// The teamspace functions above pin an invitee to one teamspace. These
+// invite someone to the WHOLE workspace (org) as a member, not tied to a
+// teamspace. They share the workspace_teamspace_invites table with a NULL
+// teamspace_id (migration 00004) and the same /invite + consume path; the
+// consumer just skips the teamspace-member step for NULL-teamspace rows.
+// =====================================================================
+
+// Invite an email to the current user's workspace (org). If the email already
+// belongs to an active person in the org we report "already_member"; otherwise
+// we record a NULL-teamspace pending invite and send a sign-in email.
+export async function inviteWorkspaceMemberByEmail(email: string): Promise<{
+  ok: boolean;
+  status: "invited" | "already_member" | "error";
+  message?: string;
+}> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, status: "error", message: "Not signed in" };
+
+  const cleanEmail = email.trim().toLowerCase();
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRe.test(cleanEmail)) {
+    return {
+      ok: false,
+      status: "error",
+      message: "Please enter a valid email address.",
+    };
+  }
+
+  const supabase = await createAdminClient();
+
+  // Already an active member of this org? Nothing to do.
+  const { data: existing } = await supabase
+    .from("people")
+    .select("id")
+    .eq("org_id", user.org_id)
+    .eq("is_active", true)
+    .ilike("email", cleanEmail)
+    .maybeSingle();
+  if (existing) {
+    return {
+      ok: true,
+      status: "already_member",
+      message: "This person is already a member of the workspace.",
+    };
+  }
+
+  // Record a pending org-level invite (teamspace_id NULL). No people row is
+  // created here — consumePendingTeamspaceInvites() does that on first sign-in.
+  const { error: inviteErr } = await supabase
+    .from("workspace_teamspace_invites")
+    .insert({
+      org_id: user.org_id,
+      teamspace_id: null,
+      email: cleanEmail,
+      invited_by: user.id,
+      status: "pending",
+    });
+  if (inviteErr) {
+    if (inviteErr.code === "42P01") {
+      console.warn(
+        "inviteWorkspaceMemberByEmail: invites table missing; sending invite without recording pending row.",
+      );
+    } else if (inviteErr.code === "23505") {
+      // Already a pending workspace invite for this email — harmless, re-send.
+    } else {
+      console.error(
+        "inviteWorkspaceMemberByEmail pending-invite insert failed:",
+        inviteErr,
+      );
+    }
+  }
+
+  const sent = await sendWorkspaceInviteEmail(
+    user.name,
+    user.org_name,
+    cleanEmail,
+  );
+  if (!sent) {
+    return {
+      ok: false,
+      status: "error",
+      message: "Couldn't send the invite email (email is not configured).",
+    };
+  }
+  return { ok: true, status: "invited" };
+}
+
+// Shared "join the workspace" invite email (sign-in link → /invite).
+async function sendWorkspaceInviteEmail(
+  inviterName: string,
+  orgName: string,
+  toEmail: string,
+): Promise<boolean> {
+  const base =
+    process.env.NEXT_PUBLIC_APP_URL || "https://autometa-workspace.vercel.app";
+  const signInUrl = `${base}/invite`;
+  const { sendEmail } = await import("@/lib/email");
+  const subject = `${inviterName} invited you to ${orgName} on Autometa Workspace`;
+  const text = `Hi,
+
+${inviterName} has invited you to join the ${orgName} workspace on Autometa Workspace.
+
+To accept, sign in with your Google account at the link below. Your account will be created automatically when you sign in.
+
+Sign in: ${signInUrl}
+
+— Autometa Workspace`;
+  const html = `<!doctype html>
+<html>
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#f5f5f5; padding:24px; margin:0;">
+    <div style="max-width:560px; margin:0 auto; background:#ffffff; border-radius:12px; padding:28px; border:1px solid #e5e5e5;">
+      <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">Autometa Workspace</p>
+      <h1 style="margin:0 0 16px; font-size:20px; color:#111;">You've been invited to a workspace</h1>
+      <p style="margin:0 0 20px; color:#333; font-size:15px; line-height:1.5;">
+        ${escapeHtmlInvite(inviterName)} has invited you to join the <strong>${escapeHtmlInvite(orgName)}</strong> workspace on Autometa Workspace.<br/><br/>
+        Sign in with your Google account to accept — your account is created automatically when you sign in.
+      </p>
+      <a href="${signInUrl}" style="display:inline-block; background:#111; color:#fff; padding:10px 20px; border-radius:8px; text-decoration:none; font-size:14px; font-weight:500;">Sign in to join</a>
+      <p style="margin:24px 0 0; color:#9ca3af; font-size:12px;">This is an automated invitation from Autometa Workspace.</p>
+    </div>
+  </body>
+</html>`;
+  return sendEmail({ to: toEmail, subject, text, html });
+}
+
+// List the caller's org teamspaces (for the invite-time access picker).
+export async function listOrgTeamspaces(): Promise<
+  { id: string; name: string; visibility: string }[]
+> {
+  const user = await getCurrentUser();
+  if (!user) return [];
+  const supabase = await createAdminClient();
+  const { data, error } = await supabase
+    .from("workspace_teamspaces")
+    .select("id, name, visibility")
+    .eq("org_id", user.org_id)
+    .order("position");
+  if (error) {
+    console.error("listOrgTeamspaces failed:", error);
+    return [];
+  }
+  return (data ?? []).map((t) => ({
+    id: t.id as string,
+    name: t.name as string,
+    visibility: (t.visibility as string) ?? "public",
+  }));
+}
+
+// Bulk workspace invite, with optional teamspace access grants. For each email:
+//   • already an active member → add them to the selected teamspaces ("added").
+//   • new → a pending org-level invite (NULL teamspace) + one pending invite per
+//     selected teamspace; consumePendingTeamspaceInvites() turns those into org
+//     membership + teamspace memberships on first sign-in. One email per
+//     address. Public teamspaces need no grant (every member sees them).
+export async function inviteWorkspaceMembers(
+  emails: string[],
+  teamspaceIds: string[] = [],
+): Promise<{
+  ok: boolean;
+  invited: number;
+  added: number;
+  errors: string[];
+}> {
+  const user = await getCurrentUser();
+  if (!user)
+    return { ok: false, invited: 0, added: 0, errors: ["Not signed in"] };
+
+  const supabase = await createAdminClient();
+
+  // Keep only teamspace ids that belong to the caller's org.
+  let validTs: string[] = [];
+  if (teamspaceIds.length > 0) {
+    const { data } = await supabase
+      .from("workspace_teamspaces")
+      .select("id")
+      .eq("org_id", user.org_id)
+      .in("id", teamspaceIds);
+    validTs = (data ?? []).map((t) => t.id as string);
+  }
+
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const clean = Array.from(
+    new Set(
+      emails.map((e) => e.trim().toLowerCase()).filter((e) => emailRe.test(e)),
+    ),
+  );
+  if (clean.length === 0) {
+    return {
+      ok: false,
+      invited: 0,
+      added: 0,
+      errors: ["No valid email addresses."],
+    };
+  }
+
+  let invited = 0;
+  let added = 0;
+  const errors: string[] = [];
+
+  for (const email of clean) {
+    const { data: existing } = await supabase
+      .from("people")
+      .select("id")
+      .eq("org_id", user.org_id)
+      .eq("is_active", true)
+      .ilike("email", email)
+      .maybeSingle();
+    if (existing) {
+      // Existing member → grant the selected teamspaces directly.
+      for (const tsId of validTs) {
+        await supabase
+          .from("workspace_teamspace_members")
+          .upsert(
+            { teamspace_id: tsId, person_id: existing.id as string, added_by: user.id },
+            { onConflict: "teamspace_id,person_id" },
+          );
+      }
+      added++;
+      continue;
+    }
+
+    // New person → base org-level invite + one row per selected teamspace.
+    const rows: {
+      org_id: string;
+      teamspace_id: string | null;
+      email: string;
+      invited_by: string | null;
+      status: string;
+    }[] = [
+      { org_id: user.org_id, teamspace_id: null, email, invited_by: user.id, status: "pending" },
+      ...validTs.map((tsId) => ({
+        org_id: user.org_id,
+        teamspace_id: tsId,
+        email,
+        invited_by: user.id,
+        status: "pending",
+      })),
+    ];
+    for (const row of rows) {
+      const { error } = await supabase
+        .from("workspace_teamspace_invites")
+        .insert(row);
+      if (error && error.code !== "23505" && error.code !== "42P01") {
+        console.error("inviteWorkspaceMembers insert failed:", error);
+      }
+    }
+
+    const sent = await sendWorkspaceInviteEmail(user.name, user.org_name, email);
+    if (sent) invited++;
+    else errors.push(`${email}: email not sent (email not configured)`);
+  }
+
+  return { ok: invited + added > 0, invited, added, errors };
+}
+
+// List the still-pending workspace (org-level) invites for the caller's org —
+// the NULL-teamspace rows. Returns [] if the table doesn't exist yet.
+export async function getWorkspacePendingInvites(): Promise<
+  Array<{ id: string; email: string; created_at: string }>
+> {
+  const user = await getCurrentUser();
+  if (!user) return [];
+
+  const supabase = await createAdminClient();
+  const { data, error } = await supabase
+    .from("workspace_teamspace_invites")
+    .select("id, email, created_at")
+    .eq("org_id", user.org_id)
+    .is("teamspace_id", null)
+    .eq("status", "pending")
+    .order("created_at", { ascending: true });
+  if (error) {
+    if (error.code !== "42P01") {
+      console.error("Error fetching workspace pending invites:", error);
+    }
+    return [];
+  }
+  return (data ?? []).map((row) => ({
+    id: row.id as string,
+    email: row.email as string,
+    created_at: row.created_at as string,
+  }));
+}
+
+// Cancel a pending workspace (org-level) invite. Org-scoped via the invite's
+// own org_id column (the teamspace-join scoping in cancelTeamspaceInvite can't
+// apply to a NULL-teamspace row).
+export async function cancelWorkspaceInvite(inviteId: string): Promise<boolean> {
+  const user = await getCurrentUser();
+  if (!user) return false;
+
+  const supabase = await createAdminClient();
+  const { error } = await supabase
+    .from("workspace_teamspace_invites")
+    .delete()
+    .eq("id", inviteId)
+    .eq("org_id", user.org_id)
+    .is("teamspace_id", null);
+  if (error) {
+    if (error.code !== "42P01") {
+      console.error("Error cancelling workspace invite:", error);
+    }
+    return false;
+  }
+  return true;
+}
+
+// Remove a member from the WHOLE workspace (org). Owner-only. Soft-deactivates
+// their people row (is_active=false — the codebase's people soft-delete) and
+// strips every teamspace membership they hold in this org, so they lose all
+// access. getWorkspaceOrgPeople already excludes the caller, so a member can
+// never remove themselves through the UI; we re-check org scope server-side.
+export async function removeWorkspaceMember(
+  personId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, error: "Not signed in" };
+  if (user.role !== "org_owner") {
+    return { ok: false, error: "Only org owners can remove members." };
+  }
+  if (personId === user.id) {
+    return { ok: false, error: "You can't remove yourself." };
+  }
+
+  const supabase = await createAdminClient();
+
+  // The target must belong to the caller's org.
+  const { data: target } = await supabase
+    .from("people")
+    .select("id, org_id")
+    .eq("id", personId)
+    .maybeSingle();
+  if (!target || (target.org_id as string) !== user.org_id) {
+    return { ok: false, error: "Member not found in this workspace." };
+  }
+
+  // Drop their teamspace memberships in this org first.
+  const { data: orgTeamspaces } = await supabase
+    .from("workspace_teamspaces")
+    .select("id")
+    .eq("org_id", user.org_id);
+  const tsIds = (orgTeamspaces ?? []).map((t) => t.id as string);
+  if (tsIds.length > 0) {
+    await supabase
+      .from("workspace_teamspace_members")
+      .delete()
+      .eq("person_id", personId)
+      .in("teamspace_id", tsIds);
+  }
+
+  // Soft-delete the org membership.
+  const { error } = await supabase
+    .from("people")
+    .update({ is_active: false })
+    .eq("id", personId);
+  if (error) {
+    console.error("removeWorkspaceMember failed:", error);
+    return { ok: false, error: "Couldn't remove the member." };
+  }
+  return { ok: true };
 }
 
 function escapeHtmlInvite(s: string): string {
