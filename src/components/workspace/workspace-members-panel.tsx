@@ -4,6 +4,8 @@ import { useEffect, useState, useTransition } from "react";
 import { Clock, X } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
   getWorkspaceOrgPeople,
@@ -47,6 +49,8 @@ export function WorkspaceMembersPanel({
   const [invites, setInvites] = useState<PendingInvite[]>([]);
   const [loading, setLoading] = useState(true);
   const [pending, startTransition] = useTransition();
+  const [mode, setMode] = useState<"single" | "bulk">("single");
+  const [singleEmail, setSingleEmail] = useState("");
   const [emailsText, setEmailsText] = useState("");
   const [inviting, setInviting] = useState(false);
 
@@ -72,8 +76,10 @@ export function WorkspaceMembersPanel({
     };
   }, []);
 
+  const list =
+    mode === "single" ? parseEmails(singleEmail) : parseEmails(emailsText);
+
   const handleInvite = async () => {
-    const list = parseEmails(emailsText);
     if (list.length === 0 || inviting) return;
     setInviting(true);
     try {
@@ -83,6 +89,7 @@ export function WorkspaceMembersPanel({
         if (res.invited) parts.push(`${res.invited} invited`);
         if (res.added) parts.push(`${res.added} added`);
         toast.success(parts.join(" · ") || "Done");
+        setSingleEmail("");
         setEmailsText("");
         try {
           setInvites(await getWorkspacePendingInvites());
@@ -125,29 +132,83 @@ export function WorkspaceMembersPanel({
 
   return (
     <div className="space-y-4">
-      {/* Invite by email (bulk) + optional teamspace grants */}
+      {/* Invite by email — Single / Bulk modes */}
       <div className="space-y-2">
-        <div className="text-xs text-muted-foreground">Invite by email</div>
-        <textarea
-          placeholder={"name@example.com, another@example.com\nor one per line"}
-          value={emailsText}
-          onChange={(e) => setEmailsText(e.target.value)}
-          disabled={inviting}
-          rows={3}
-          className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring"
-        />
+        <div className="flex items-center justify-between">
+          <div className="text-xs text-muted-foreground">Invite by email</div>
+          {/* Single | Bulk segmented toggle */}
+          <div className="flex items-center rounded-md border p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setMode("single")}
+              disabled={inviting}
+              className={cn(
+                "rounded px-2 py-0.5 transition-colors",
+                mode === "single"
+                  ? "bg-muted font-medium text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Single
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("bulk")}
+              disabled={inviting}
+              className={cn(
+                "rounded px-2 py-0.5 transition-colors",
+                mode === "bulk"
+                  ? "bg-muted font-medium text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Bulk
+            </button>
+          </div>
+        </div>
+
+        {mode === "single" ? (
+          <Input
+            type="email"
+            placeholder="name@example.com"
+            value={singleEmail}
+            onChange={(e) => setSingleEmail(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleInvite();
+              }
+            }}
+            disabled={inviting}
+            className="h-9 text-sm"
+          />
+        ) : (
+          <textarea
+            placeholder={
+              "name@example.com, another@example.com\nor one per line"
+            }
+            value={emailsText}
+            onChange={(e) => setEmailsText(e.target.value)}
+            disabled={inviting}
+            rows={3}
+            className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring"
+          />
+        )}
 
         <div className="flex items-center justify-between gap-2">
           <div className="text-xs text-muted-foreground">
-            New people get a Google sign-in email; their account is created
-            automatically and they join this workspace.
+            {mode === "bulk"
+              ? "Separate emails with commas, spaces, or new lines."
+              : "New people get a Google sign-in email and join this workspace."}
           </div>
           <Button
             size="sm"
             onClick={handleInvite}
-            disabled={inviting || parseEmails(emailsText).length === 0}
+            disabled={inviting || list.length === 0}
           >
-            Invite
+            {mode === "bulk" && list.length > 1
+              ? `Invite ${list.length}`
+              : "Invite"}
           </Button>
         </div>
       </div>

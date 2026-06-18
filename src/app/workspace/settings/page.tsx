@@ -26,6 +26,8 @@ export default async function WorkspaceSettingsPage() {
       teamspaces={teamspaces.map((t) => ({
         id: t.id as string,
         name: t.name as string,
+        visibility: ((t as { visibility?: string }).visibility ??
+          "public") as string,
       }))}
     />
   );

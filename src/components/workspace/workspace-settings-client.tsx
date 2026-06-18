@@ -30,7 +30,7 @@ interface Props {
   avatarUrl: string | null;
   isOwner: boolean;
   workspaceCount: number;
-  teamspaces: { id: string; name: string }[];
+  teamspaces: { id: string; name: string; visibility: string }[];
 }
 
 export function WorkspaceSettingsClient({

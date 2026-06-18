@@ -1092,11 +1092,6 @@ export function WorkspaceSidebar({
               Settings
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" side="top" className="w-52">
-              <DropdownMenuItem asChild>
-                <Link href="/workspace/settings">
-                  <Settings className="mr-2 h-4 w-4" /> Workspace settings
-                </Link>
-              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setInviteWorkspaceOpen(true)}>
                 <Users className="mr-2 h-4 w-4" /> Invite members
               </DropdownMenuItem>
