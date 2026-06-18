@@ -10,7 +10,7 @@ interface TeamspaceLite {
   name: string;
 }
 
-// Settings → Teamspaces: one collapsible row per teamspace. The member-
+// Settings → Teamspace members: one collapsible row per teamspace. The member-
 // management panel mounts (and loads) only when a row is expanded, so opening
 // settings doesn't fan out a query per teamspace.
 export function SettingsTeamspacesSection({

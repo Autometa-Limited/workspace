@@ -843,16 +843,35 @@ export async function inviteWorkspaceMemberByEmail(email: string): Promise<{
     }
   }
 
+  const sent = await sendWorkspaceInviteEmail(
+    user.name,
+    user.org_name,
+    cleanEmail,
+  );
+  if (!sent) {
+    return {
+      ok: false,
+      status: "error",
+      message: "Couldn't send the invite email (email is not configured).",
+    };
+  }
+  return { ok: true, status: "invited" };
+}
+
+// Shared "join the workspace" invite email (sign-in link → /invite).
+async function sendWorkspaceInviteEmail(
+  inviterName: string,
+  orgName: string,
+  toEmail: string,
+): Promise<boolean> {
   const base =
     process.env.NEXT_PUBLIC_APP_URL || "https://autometa-workspace.vercel.app";
   const signInUrl = `${base}/invite`;
-  const orgName = user.org_name;
-
   const { sendEmail } = await import("@/lib/email");
-  const subject = `${user.name} invited you to ${orgName} on Autometa Workspace`;
+  const subject = `${inviterName} invited you to ${orgName} on Autometa Workspace`;
   const text = `Hi,
 
-${user.name} has invited you to join the ${orgName} workspace on Autometa Workspace.
+${inviterName} has invited you to join the ${orgName} workspace on Autometa Workspace.
 
 To accept, sign in with your Google account at the link below. Your account will be created automatically when you sign in.
 
@@ -866,7 +885,7 @@ Sign in: ${signInUrl}
       <p style="margin:0 0 8px; color:#6b7280; font-size:13px;">Autometa Workspace</p>
       <h1 style="margin:0 0 16px; font-size:20px; color:#111;">You've been invited to a workspace</h1>
       <p style="margin:0 0 20px; color:#333; font-size:15px; line-height:1.5;">
-        ${escapeHtmlInvite(user.name)} has invited you to join the <strong>${escapeHtmlInvite(orgName)}</strong> workspace on Autometa Workspace.<br/><br/>
+        ${escapeHtmlInvite(inviterName)} has invited you to join the <strong>${escapeHtmlInvite(orgName)}</strong> workspace on Autometa Workspace.<br/><br/>
         Sign in with your Google account to accept — your account is created automatically when you sign in.
       </p>
       <a href="${signInUrl}" style="display:inline-block; background:#111; color:#fff; padding:10px 20px; border-radius:8px; text-decoration:none; font-size:14px; font-weight:500;">Sign in to join</a>
@@ -874,16 +893,76 @@ Sign in: ${signInUrl}
     </div>
   </body>
 </html>`;
+  return sendEmail({ to: toEmail, subject, text, html });
+}
 
-  const sent = await sendEmail({ to: cleanEmail, subject, text, html });
-  if (!sent) {
+// Bulk workspace invite. For each email:
+//   • already an active member → counted as "added" (nothing to do).
+//   • new → a pending org-level invite (NULL teamspace) +
+//     consumePendingTeamspaceInvites() turns it into org membership on first
+//     sign-in. One email per address.
+export async function inviteWorkspaceMembers(emails: string[]): Promise<{
+  ok: boolean;
+  invited: number;
+  added: number;
+  errors: string[];
+}> {
+  const user = await getCurrentUser();
+  if (!user)
+    return { ok: false, invited: 0, added: 0, errors: ["Not signed in"] };
+
+  const supabase = await createAdminClient();
+
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const clean = Array.from(
+    new Set(
+      emails.map((e) => e.trim().toLowerCase()).filter((e) => emailRe.test(e)),
+    ),
+  );
+  if (clean.length === 0) {
     return {
       ok: false,
-      status: "error",
-      message: "Couldn't send the invite email (email is not configured).",
+      invited: 0,
+      added: 0,
+      errors: ["No valid email addresses."],
     };
   }
-  return { ok: true, status: "invited" };
+
+  let invited = 0;
+  let added = 0;
+  const errors: string[] = [];
+
+  for (const email of clean) {
+    const { data: existing } = await supabase
+      .from("people")
+      .select("id")
+      .eq("org_id", user.org_id)
+      .eq("is_active", true)
+      .ilike("email", email)
+      .maybeSingle();
+    if (existing) {
+      added++;
+      continue;
+    }
+
+    const { error } = await supabase.from("workspace_teamspace_invites").insert({
+      org_id: user.org_id,
+      teamspace_id: null,
+      email,
+      invited_by: user.id,
+      status: "pending",
+    });
+    // 23505 (already pending) / 42P01 (table missing) are non-fatal.
+    if (error && error.code !== "23505" && error.code !== "42P01") {
+      console.error("inviteWorkspaceMembers insert failed:", error);
+    }
+
+    const sent = await sendWorkspaceInviteEmail(user.name, user.org_name, email);
+    if (sent) invited++;
+    else errors.push(`${email}: email not sent (email not configured)`);
+  }
+
+  return { ok: invited + added > 0, invited, added, errors };
 }
 
 // List the still-pending workspace (org-level) invites for the caller's org —

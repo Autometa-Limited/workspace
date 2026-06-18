@@ -4,15 +4,22 @@ import { useEffect, useState, useTransition } from "react";
 import { Clock, X } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import {
   getWorkspaceOrgPeople,
-  inviteWorkspaceMemberByEmail,
+  inviteWorkspaceMembers,
   getWorkspacePendingInvites,
   cancelWorkspaceInvite,
   removeWorkspaceMember,
 } from "@/lib/actions/workspace";
+
+// Split a free-text blob of emails on commas / whitespace / newlines.
+function parseEmails(raw: string): string[] {
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 interface OrgPerson {
   id: string;
@@ -40,7 +47,7 @@ export function WorkspaceMembersPanel({
   const [invites, setInvites] = useState<PendingInvite[]>([]);
   const [loading, setLoading] = useState(true);
   const [pending, startTransition] = useTransition();
-  const [email, setEmail] = useState("");
+  const [emailsText, setEmailsText] = useState("");
   const [inviting, setInviting] = useState(false);
 
   useEffect(() => {
@@ -65,25 +72,29 @@ export function WorkspaceMembersPanel({
     };
   }, []);
 
-  const handleInviteByEmail = async () => {
-    const value = email.trim();
-    if (!value || inviting) return;
+  const handleInvite = async () => {
+    const list = parseEmails(emailsText);
+    if (list.length === 0 || inviting) return;
     setInviting(true);
     try {
-      const res = await inviteWorkspaceMemberByEmail(value);
-      if (res.status === "invited") {
-        toast.success(`Invite sent to ${value}`);
-        setEmail("");
+      const res = await inviteWorkspaceMembers(list);
+      if (res.ok) {
+        const parts: string[] = [];
+        if (res.invited) parts.push(`${res.invited} invited`);
+        if (res.added) parts.push(`${res.added} added`);
+        toast.success(parts.join(" · ") || "Done");
+        setEmailsText("");
         try {
           setInvites(await getWorkspacePendingInvites());
+          setPeople(await getWorkspaceOrgPeople());
         } catch (err) {
-          console.error("[WorkspaceMembersPanel] invite refresh failed", err);
+          console.error("[WorkspaceMembersPanel] refresh failed", err);
         }
-      } else if (res.status === "already_member") {
-        toast.info(res.message ?? "Already a member of the workspace.");
-        setEmail("");
       } else {
-        toast.error(res.message ?? "Couldn't send the invite.");
+        toast.error(res.errors[0] ?? "Couldn't send invites.");
+      }
+      if (res.errors.length > 0 && res.ok) {
+        toast.warning(`${res.errors.length} couldn't be emailed`);
       }
     } finally {
       setInviting(false);
@@ -114,35 +125,30 @@ export function WorkspaceMembersPanel({
 
   return (
     <div className="space-y-4">
-      {/* Invite by email */}
-      <div className="space-y-1">
-        <div className="mb-1 text-xs text-muted-foreground">Invite by email</div>
-        <div className="flex items-center gap-2">
-          <Input
-            type="email"
-            placeholder="name@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                handleInviteByEmail();
-              }
-            }}
-            disabled={inviting}
-            className="h-9 text-sm"
-          />
+      {/* Invite by email (bulk) + optional teamspace grants */}
+      <div className="space-y-2">
+        <div className="text-xs text-muted-foreground">Invite by email</div>
+        <textarea
+          placeholder={"name@example.com, another@example.com\nor one per line"}
+          value={emailsText}
+          onChange={(e) => setEmailsText(e.target.value)}
+          disabled={inviting}
+          rows={3}
+          className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring"
+        />
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs text-muted-foreground">
+            New people get a Google sign-in email; their account is created
+            automatically and they join this workspace.
+          </div>
           <Button
             size="sm"
-            onClick={handleInviteByEmail}
-            disabled={inviting || email.trim().length === 0}
+            onClick={handleInvite}
+            disabled={inviting || parseEmails(emailsText).length === 0}
           >
             Invite
           </Button>
-        </div>
-        <div className="mt-1 text-xs text-muted-foreground">
-          New people get an email to sign in with Google; their account is
-          created automatically and they join this workspace.
         </div>
       </div>
 
