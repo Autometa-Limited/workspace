@@ -89,7 +89,11 @@ export function WorkspaceSettingsClient({
     }
   };
 
-  const initial = (userName || userEmail || "?").trim().charAt(0).toUpperCase();
+  const wsInitial = (orgName || "W").trim().charAt(0).toUpperCase();
+  const userInitial = (userName || userEmail || "?")
+    .trim()
+    .charAt(0)
+    .toUpperCase();
 
   return (
     <div className="mx-auto max-w-2xl px-6 py-8">
@@ -100,37 +104,52 @@ export function WorkspaceSettingsClient({
         <ArrowLeft className="h-4 w-4" /> Back to workspace
       </Link>
 
-      <h1 className="mb-8 text-2xl font-semibold">Settings</h1>
+      {/* Header — workspace icon + name (matches teamspace settings header). */}
+      <div className="mb-6 flex items-center gap-3">
+        <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary/10 text-lg font-semibold text-primary">
+          {wsInitial}
+        </span>
+        <div className="min-w-0">
+          <h1 className="truncate text-xl font-semibold">{orgName}</h1>
+          <p className="text-xs text-muted-foreground">Workspace settings</p>
+        </div>
+      </div>
 
-      {/* Account / profile */}
-      <section className="mb-10">
-        <h2 className="mb-3 text-sm font-semibold text-muted-foreground">
-          Account
-        </h2>
-        <div className="flex items-center gap-3 rounded-lg border p-4">
-          <Avatar className="h-11 w-11">
-            {avatarUrl && <AvatarImage src={avatarUrl} />}
-            <AvatarFallback className="text-base">{initial}</AvatarFallback>
-          </Avatar>
-          <div className="min-w-0">
-            <div className="truncate text-sm font-medium">
-              {userName || "—"}
-            </div>
-            <div className="truncate text-sm text-muted-foreground">
-              {userEmail || "Not signed in"}
+      <Tabs defaultValue="members">
+        <TabsList>
+          <TabsTrigger value="general">General</TabsTrigger>
+          <TabsTrigger value="members">Members</TabsTrigger>
+          <TabsTrigger value="security">Security</TabsTrigger>
+        </TabsList>
+
+        {/* ── General: account + workspace name ── */}
+        <TabsContent value="general" className="mt-4 space-y-6">
+          <div>
+            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Account
+            </h2>
+            <div className="flex items-center gap-3 rounded-lg border p-4">
+              <Avatar className="h-11 w-11">
+                {avatarUrl && <AvatarImage src={avatarUrl} />}
+                <AvatarFallback className="text-base">
+                  {userInitial}
+                </AvatarFallback>
+              </Avatar>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium">
+                  {userName || "—"}
+                </div>
+                <div className="truncate text-sm text-muted-foreground">
+                  {userEmail || "Not signed in"}
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
 
-      {/* Workspace */}
-      <section className="mb-10">
-        <h2 className="mb-3 text-sm font-semibold text-muted-foreground">
-          Workspace
-        </h2>
-        <div className="space-y-4 rounded-lg border p-4">
           <div>
-            <label className="mb-1.5 block text-sm font-medium">Name</label>
+            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Workspace name
+            </h2>
             {isOwner ? (
               <div className="flex items-center gap-2">
                 <Input
@@ -157,70 +176,68 @@ export function WorkspaceSettingsClient({
               <div className="text-sm">{orgName}</div>
             )}
           </div>
+        </TabsContent>
 
-        </div>
-      </section>
-
-      {/* Members — two tabs: whole-workspace vs per-teamspace */}
-      <section className="mb-10">
-        <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
-          <Users className="h-4 w-4" /> Members
-        </h2>
-        <Tabs defaultValue="workspace">
-          <TabsList>
-            <TabsTrigger value="workspace">Workspace members</TabsTrigger>
-            <TabsTrigger value="teamspace">Teamspace members</TabsTrigger>
-          </TabsList>
-          <TabsContent value="workspace" className="mt-3">
+        {/* ── Members: workspace members + teamspaces ── */}
+        <TabsContent value="members" className="mt-4 space-y-6">
+          <div>
+            <h2 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <Users className="h-3.5 w-3.5" /> Workspace members
+            </h2>
             <div className="rounded-lg border p-4">
               <WorkspaceMembersPanel canManage={isOwner} />
             </div>
-          </TabsContent>
-          <TabsContent value="teamspace" className="mt-3">
-            <SettingsTeamspacesSection teamspaces={teamspaces} />
-          </TabsContent>
-        </Tabs>
-      </section>
-
-      {/* Danger zone — owner only */}
-      {isOwner && (
-        <section>
-          <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-destructive">
-            <AlertTriangle className="h-4 w-4" /> Danger zone
-          </h2>
-          <div className="space-y-3 rounded-lg border border-destructive/40 p-4">
-            <div className="text-sm font-medium">Delete this workspace</div>
-            <p className="text-sm text-muted-foreground">
-              Permanently deletes <strong>{orgName}</strong> and all its pages,
-              databases, and members. This cannot be undone.
-              {workspaceCount <= 1 &&
-                " A fresh personal workspace will be created for you afterwards."}
-            </p>
-            <div>
-              <label className="mb-1.5 block text-xs text-muted-foreground">
-                Type <strong>{orgName}</strong> to confirm
-              </label>
-              <Input
-                value={confirmText}
-                onChange={(e) => setConfirmText(e.target.value)}
-                placeholder={orgName}
-                className="h-9 max-w-xs"
-                disabled={deleting}
-              />
-            </div>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={handleDelete}
-              disabled={!canDelete || deleting}
-            >
-              <Trash2 className="mr-1.5 h-4 w-4" />
-              {deleting ? "Deleting…" : "Delete workspace"}
-            </Button>
           </div>
-        </section>
-      )}
+          <div>
+            <h2 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <Users className="h-3.5 w-3.5" /> Teamspaces
+            </h2>
+            <SettingsTeamspacesSection teamspaces={teamspaces} />
+          </div>
+        </TabsContent>
 
+        {/* ── Security: danger zone ── */}
+        <TabsContent value="security" className="mt-4">
+          {isOwner ? (
+            <div className="space-y-3 rounded-lg border border-destructive/40 p-4">
+              <div className="flex items-center gap-1.5 text-sm font-medium text-destructive">
+                <AlertTriangle className="h-4 w-4" /> Delete this workspace
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Permanently deletes <strong>{orgName}</strong> and all its
+                pages, databases, and members. This cannot be undone.
+                {workspaceCount <= 1 &&
+                  " A fresh personal workspace will be created for you afterwards."}
+              </p>
+              <div>
+                <label className="mb-1.5 block text-xs text-muted-foreground">
+                  Type <strong>{orgName}</strong> to confirm
+                </label>
+                <Input
+                  value={confirmText}
+                  onChange={(e) => setConfirmText(e.target.value)}
+                  placeholder={orgName}
+                  className="h-9 max-w-xs"
+                  disabled={deleting}
+                />
+              </div>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={handleDelete}
+                disabled={!canDelete || deleting}
+              >
+                <Trash2 className="mr-1.5 h-4 w-4" />
+                {deleting ? "Deleting…" : "Delete workspace"}
+              </Button>
+            </div>
+          ) : (
+            <div className="rounded-lg border p-4 text-sm text-muted-foreground">
+              Only the workspace owner can change security settings.
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
