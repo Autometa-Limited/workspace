@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -40,9 +41,13 @@ function isSilentFetch(input: RequestInfo | URL, init?: RequestInit): boolean {
 
   if (url.includes("/_next/") || url.includes("/__nextjs_")) return true;
 
-  const headers = new Headers(
-    init?.headers ?? (input instanceof Request ? input.headers : undefined),
-  );
+  // Avoid allocating a Headers object on every fetch — most calls pass no
+  // headers at all, and the silent-fetch check is on a hot path.
+  const rawHeaders =
+    init?.headers ?? (input instanceof Request ? input.headers : undefined);
+  if (!rawHeaders) return false;
+  const headers =
+    rawHeaders instanceof Headers ? rawHeaders : new Headers(rawHeaders);
   if (headers.get("next-router-prefetch") === "1") return true;
   if (headers.get("purpose") === "prefetch") return true;
   return false;
@@ -125,6 +130,14 @@ export function GlobalLoadingProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  // Stable context value so we don't re-render every useGlobalLoading()
+  // consumer on every count change. start/done/withLoading are useCallback'd
+  // with empty deps, so this memo never recomputes.
+  const api = useMemo<LoadingApi>(
+    () => ({ start, done, withLoading }),
+    [start, done, withLoading],
+  );
+
   // ---------------------------------------------------------------------------
   // Automatic triggers — make the bar light up for ANY user-initiated network
   // activity, not just call sites that opted in via withLoading().
@@ -180,7 +193,11 @@ export function GlobalLoadingProvider({ children }: { children: ReactNode }) {
       ) {
         return;
       }
-      const anchor = (e.target as HTMLElement | null)?.closest?.("a");
+      // Click fires for non-Element targets (e.g. text nodes inside SVGs in
+      // some browsers); guard before calling closest() on the hot path.
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const anchor = target.closest("a");
       if (!anchor) return;
       const href = anchor.getAttribute("href");
       if (!href || href.startsWith("#") || href.startsWith("mailto:")) return;
@@ -233,7 +250,7 @@ export function GlobalLoadingProvider({ children }: { children: ReactNode }) {
   }, [start, done]);
 
   return (
-    <GlobalLoadingContext.Provider value={{ start, done, withLoading }}>
+    <GlobalLoadingContext.Provider value={api}>
       <div
         aria-hidden
         className={cn(
