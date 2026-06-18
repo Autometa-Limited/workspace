@@ -938,6 +938,61 @@ export async function cancelWorkspaceInvite(inviteId: string): Promise<boolean> 
   return true;
 }
 
+// Remove a member from the WHOLE workspace (org). Owner-only. Soft-deactivates
+// their people row (is_active=false — the codebase's people soft-delete) and
+// strips every teamspace membership they hold in this org, so they lose all
+// access. getWorkspaceOrgPeople already excludes the caller, so a member can
+// never remove themselves through the UI; we re-check org scope server-side.
+export async function removeWorkspaceMember(
+  personId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, error: "Not signed in" };
+  if (user.role !== "org_owner") {
+    return { ok: false, error: "Only org owners can remove members." };
+  }
+  if (personId === user.id) {
+    return { ok: false, error: "You can't remove yourself." };
+  }
+
+  const supabase = await createAdminClient();
+
+  // The target must belong to the caller's org.
+  const { data: target } = await supabase
+    .from("people")
+    .select("id, org_id")
+    .eq("id", personId)
+    .maybeSingle();
+  if (!target || (target.org_id as string) !== user.org_id) {
+    return { ok: false, error: "Member not found in this workspace." };
+  }
+
+  // Drop their teamspace memberships in this org first.
+  const { data: orgTeamspaces } = await supabase
+    .from("workspace_teamspaces")
+    .select("id")
+    .eq("org_id", user.org_id);
+  const tsIds = (orgTeamspaces ?? []).map((t) => t.id as string);
+  if (tsIds.length > 0) {
+    await supabase
+      .from("workspace_teamspace_members")
+      .delete()
+      .eq("person_id", personId)
+      .in("teamspace_id", tsIds);
+  }
+
+  // Soft-delete the org membership.
+  const { error } = await supabase
+    .from("people")
+    .update({ is_active: false })
+    .eq("id", personId);
+  if (error) {
+    console.error("removeWorkspaceMember failed:", error);
+    return { ok: false, error: "Couldn't remove the member." };
+  }
+  return { ok: true };
+}
+
 function escapeHtmlInvite(s: string): string {
   return s
     .replace(/&/g, "&amp;")

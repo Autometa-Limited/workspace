@@ -6,7 +6,9 @@ import {
   getSelectedOrgId,
   setSelectedOrgId,
   setSelectedOrgSlug,
+  clearSelectedOrgId,
 } from "@/lib/stores/org-store";
+import { ensureSelfServeWorkspace } from "@/lib/actions/self-serve-onboard";
 import { getCurrentUser } from "@/lib/data/common";
 import { getCurrentUserForOrg } from "@/lib/actions/user";
 
@@ -381,6 +383,179 @@ export async function getDefaultOrgSlug(): Promise<string | null> {
   // Fall back to first available org
   const orgs = await getOrganizations();
   return orgs[0]?.slug || null;
+}
+
+// Turn a name into a slug-safe base (lowercase kebab, [a-z0-9-] only).
+function slugifyWorkspace(input: string): string {
+  const slug = input
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "workspace";
+}
+
+// Find a slug not already taken: base, then base-2, base-3, …
+async function findFreeOrgSlug(
+  admin: Awaited<ReturnType<typeof createAdminClient>>,
+  base: string,
+): Promise<string> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const candidate = attempt === 0 ? base : `${base}-${attempt + 1}`;
+    const { data } = await admin
+      .from("organizations")
+      .select("id")
+      .eq("slug", candidate)
+      .maybeSingle();
+    if (!data) return candidate;
+  }
+  return `${base}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// Create a brand-new workspace (org) on demand for the signed-in user, make
+// them its org_owner, and switch to it. Mirrors ensureSelfServeWorkspace's
+// provisioning but with a caller-supplied name (that flow only runs on first
+// sign-in). Returns the new slug so the client can navigate/refresh.
+export async function createWorkspace(
+  name: string,
+): Promise<{ ok: boolean; slug?: string; orgId?: string; error?: string }> {
+  const authClient = await createClient();
+  const {
+    data: { user },
+  } = await authClient.auth.getUser();
+  if (!user || !user.email) return { ok: false, error: "Not signed in" };
+
+  const cleanName = name.trim();
+  if (!cleanName) return { ok: false, error: "Workspace name is required." };
+
+  const admin = await createAdminClient();
+
+  const metadata = user.user_metadata as Record<string, unknown> | null;
+  const metaFullName =
+    typeof metadata?.full_name === "string" ? metadata.full_name.trim() : "";
+  const metaName =
+    typeof metadata?.name === "string" ? metadata.name.trim() : "";
+  const emailLocalPart = user.email.split("@")[0] ?? "";
+  const displayName = metaFullName || metaName || emailLocalPart || "New User";
+
+  const base = slugifyWorkspace(cleanName);
+
+  // Provision the org, retrying once on a slug-unique race.
+  let orgId: string | null = null;
+  let orgSlug: string | null = null;
+  for (let attempt = 0; attempt < 2 && !orgId; attempt++) {
+    const candidate = await findFreeOrgSlug(admin, base);
+    const { data: org, error: orgErr } = await admin
+      .from("organizations")
+      .insert({ name: cleanName, slug: candidate, is_active: true, plan: "free" })
+      .select("id, slug")
+      .single();
+    if (org) {
+      orgId = org.id as string;
+      orgSlug = org.slug as string;
+      break;
+    }
+    if (orgErr?.code !== "23505") {
+      console.error("createWorkspace org insert failed:", orgErr);
+      return { ok: false, error: "Couldn't create the workspace." };
+    }
+  }
+  if (!orgId || !orgSlug) {
+    return { ok: false, error: "Couldn't allocate a workspace name." };
+  }
+
+  // Owner person row binding this auth user to the new org.
+  const { error: personErr } = await admin.from("people").insert({
+    org_id: orgId,
+    auth_user_id: user.id,
+    email: user.email,
+    name: displayName,
+    role: "org_owner",
+    is_on_leave: false,
+    include_in_standup: false,
+    is_active: true,
+  });
+  if (personErr) {
+    console.error("createWorkspace person insert failed:", personErr);
+    // Roll back the org so a retry starts clean.
+    await admin.from("organizations").delete().eq("id", orgId);
+    return { ok: false, error: "Couldn't set you up as the owner." };
+  }
+
+  // Switch into the new workspace.
+  await setSelectedOrgId(orgId);
+  await setSelectedOrgSlug(orgSlug);
+  revalidatePath("/workspace", "layout");
+  return { ok: true, slug: orgSlug, orgId };
+}
+
+// Rename a workspace (org display name). Owner-only. The slug stays stable so
+// existing cookies / links keep working — only the human-facing name changes.
+export async function renameWorkspace(
+  orgId: string,
+  name: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const u = await getCurrentUserForOrg(orgId);
+  if (!u) return { ok: false, error: "Not signed in" };
+  if (u.role !== "org_owner") {
+    return { ok: false, error: "Only org owners can rename the workspace." };
+  }
+  const cleanName = name.trim();
+  if (!cleanName) return { ok: false, error: "Workspace name is required." };
+
+  const admin = await createAdminClient();
+  const { error } = await admin
+    .from("organizations")
+    .update({ name: cleanName })
+    .eq("id", orgId);
+  if (error) {
+    console.error("renameWorkspace failed:", error);
+    return { ok: false, error: "Couldn't rename the workspace." };
+  }
+  revalidatePath("/workspace", "layout");
+  return { ok: true };
+}
+
+// Permanently delete a workspace (org) and all its data. Owner-only. Runs the
+// atomic delete_workspace_org() DB function (migration 00005), then re-points
+// the user: to another workspace they belong to, or — if none remain — a fresh
+// personal workspace, so they're never left without one. Does NOT delete the
+// user's account.
+export async function deleteWorkspace(
+  orgId: string,
+): Promise<{ ok: boolean; nextSlug?: string; error?: string }> {
+  const u = await getCurrentUserForOrg(orgId);
+  if (!u) return { ok: false, error: "Not signed in" };
+  if (u.role !== "org_owner") {
+    return { ok: false, error: "Only org owners can delete the workspace." };
+  }
+
+  const admin = await createAdminClient();
+  const { error } = await admin.rpc("delete_workspace_org", {
+    p_org_id: orgId,
+  });
+  if (error) {
+    console.error("deleteWorkspace failed:", error);
+    return { ok: false, error: "Couldn't delete the workspace." };
+  }
+
+  // Re-point the active org. getOrganizations() reads the auth user's remaining
+  // people rows (the deleted org's are gone now), so this excludes the deleted
+  // org automatically.
+  await clearSelectedOrgId();
+  const remaining = await getOrganizations();
+  if (remaining.length > 0) {
+    await setSelectedOrgId(remaining[0].id);
+    await setSelectedOrgSlug(remaining[0].slug);
+    revalidatePath("/workspace", "layout");
+    return { ok: true, nextSlug: remaining[0].slug };
+  }
+
+  // No workspaces left → provision a fresh personal one so the user lands
+  // somewhere usable instead of an empty shell.
+  const fresh = await ensureSelfServeWorkspace();
+  revalidatePath("/workspace", "layout");
+  return { ok: true, nextSlug: fresh.slug };
 }
 
 // Switch to a different organization

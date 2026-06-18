@@ -120,6 +120,12 @@ export default async function WorkspaceLayout({
                     favorites={sidebarFavorites}
                     orgId={orgId}
                     orgSlug={orgSlug}
+                    organizations={(organizations.length > 0
+                      ? organizations
+                      : [org]
+                    ).map((o) => ({ id: o.id, name: o.name, slug: o.slug }))}
+                    currentOrgId={orgId}
+                    canRenameCurrent={user?.role === "org_owner"}
                   />
                 </div>
                 <main
