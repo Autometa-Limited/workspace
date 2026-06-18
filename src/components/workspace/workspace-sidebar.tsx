@@ -37,7 +37,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { getUnreadCount } from "@/lib/actions/notifications";
+import { getUnreadCount } from "@/lib/workspace/notify";
 import { useUserSafe } from "@/contexts/user-context";
 import { WorkspaceInboxPanel } from "./workspace-inbox";
 import { WorkspaceSearchPanel } from "./workspace-search-panel";

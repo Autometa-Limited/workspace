@@ -14,7 +14,7 @@ import {
   getNotifications,
   markAsRead,
   markAllAsRead,
-} from "@/lib/actions/notifications";
+} from "@/lib/workspace/notify";
 import type { Notification } from "@/lib/types/notifications";
 import { formatDistanceToNow } from "@/lib/utils";
 import { CautionTapeEmpty } from "./caution-tape-empty";
