@@ -17,6 +17,7 @@ import {
 } from "@/lib/actions/notifications";
 import type { Notification } from "@/lib/types/notifications";
 import { formatDistanceToNow } from "@/lib/utils";
+import { CautionTapeEmpty } from "./caution-tape-empty";
 
 const TYPE_ICON: Record<string, React.ReactNode> = {
   workspace_invite: <UserPlus className="h-4 w-4 text-emerald-500" />,
@@ -135,39 +136,10 @@ export function WorkspaceInboxPanel({
             Loading…
           </div>
         ) : items.length === 0 ? (
-          // "Cordoned-off / nothing to see here" — two crossed caution-tape
-          // bands to represent the emptiness. Theme-aware: the diagonal hazard
-          // stripes are built from --muted-foreground so it works on any theme
-          // (no hardcoded yellow that breaks in dark mode).
-          <div className="flex flex-col items-center px-4 py-12">
-            <div className="relative flex h-24 w-full max-w-[230px] items-center justify-center">
-              {[
-                { rot: 18, text: "", z: 1 }, // back strip — stripes only
-                { rot: -18, text: "Nothing here", z: 2 }, // front strip — labelled
-              ].map((band, i) => (
-                <div
-                  key={i}
-                  className="absolute left-0 right-0 top-1/2 flex items-center justify-center py-2 text-[11px] font-bold uppercase tracking-[0.2em] text-foreground/80 shadow-sm"
-                  style={{
-                    transform: `translateY(-50%) rotate(${band.rot}deg)`,
-                    zIndex: band.z,
-                    backgroundColor: "hsl(var(--muted))",
-                    backgroundImage:
-                      "repeating-linear-gradient(45deg, hsl(var(--muted-foreground) / 0.22) 0 8px, transparent 8px 16px)",
-                    border: "1px solid hsl(var(--border))",
-                  }}
-                >
-                  {band.text}
-                </div>
-              ))}
-            </div>
-            <div className="mt-2 text-sm font-medium text-foreground">
-              Inbox zero
-            </div>
-            <div className="mt-1 text-xs text-muted-foreground">
-              No notifications — it's quiet in here.
-            </div>
-          </div>
+          <CautionTapeEmpty
+            title="Inbox zero"
+            caption="No notifications — it's quiet in here."
+          />
         ) : (
           <>
             {thisWeek.length > 0 && (
