@@ -194,6 +194,15 @@ export const workspaceTools: ToolDefinition[] = [
     description:
       "Create a new top-level teamspace grouping (name required, optional: icon). Use to set up a new section in the sidebar — pages can then be created with this teamspace_id.",
   },
+  {
+    name: "update_teamspace",
+    category: "Workspace",
+    description:
+      "Update a teamspace's display fields only (teamspace_id required, optional: name, icon). " +
+      "icon is the stored icon string: an emoji ('📦'), an uploaded image ('image:<url>'), or " +
+      "a built-in icon as 'icon:Name[:color[:weight]]' where color ∈ default|gray|brown|orange|yellow|green|blue|purple|pink|red and weight ∈ fill (solid, default) | regular (outline). " +
+      "Pass icon:null to clear it. Does NOT change visibility, members, or access — those are managed by humans in the UI only.",
+  },
 
   // Pages
   {
@@ -600,6 +609,43 @@ export async function createTeamspace(
     .select()
     .single();
   if (error) return { error: error.message };
+  return { data };
+}
+
+export async function updateTeamspace(
+  args: Record<string, unknown>,
+  ctx: UserContext,
+  supabase: SupabaseClient,
+): Promise<ToolResult> {
+  const teamspaceId = (args.teamspace_id ?? args.id) as string | undefined;
+  if (!teamspaceId) return { error: "Missing teamspace_id" };
+
+  // Display fields ONLY. visibility / team_id / membership are deliberately
+  // not accepted here — access control is a human-only surface (UI), never an
+  // MCP mutation, so an injected agent can't widen who can see a teamspace.
+  const patch: Record<string, unknown> = {};
+  if (typeof args.name === "string" && args.name.trim()) {
+    patch.name = args.name.trim();
+  }
+  // icon is a scalar string ('📦' | 'image:<url>' | 'icon:Name:color:weight')
+  // — never JSON — so it bypasses the normalize-args converter untouched and
+  // is stored verbatim. `null` explicitly clears it.
+  if ("icon" in args) {
+    patch.icon = args.icon === null ? null : (args.icon as string) || null;
+  }
+  if (Object.keys(patch).length === 0) {
+    return { error: "Nothing to update (provide name and/or icon)" };
+  }
+
+  const { data, error } = await supabase
+    .from("workspace_teamspaces")
+    .update(patch)
+    .eq("id", teamspaceId)
+    .eq("org_id", ctx.orgId) // workspace isolation: can't touch another org's
+    .select()
+    .single();
+  if (error) return { error: error.message };
+  if (!data) return { error: "Teamspace not found" };
   return { data };
 }
 
