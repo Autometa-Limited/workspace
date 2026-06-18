@@ -1165,23 +1165,22 @@ function validatePropertyOptions(
   }
 }
 
-// Coerce a property `options` value to a JSONB object before it is written.
+// Coerce a value destined for a JSONB *object* column to a real object.
 //
-// MCP callers are LLMs, and they frequently pass `options` as a JSON-encoded
-// STRING (e.g. '{"options":[{"label":"Bug"}]}') instead of an object. The
-// `options` column is JSONB, so a string gets stored as a JSON string rather
-// than an object — and every reader (parsePropertyOptions on the board / table
-// views) does `opts.options` on what is actually a string, gets undefined, and
-// renders the property as if it had no options at all. On a board grouped by
-// that property, EVERY row collapses into the "No Value" column.
+// MCP callers are LLMs, and they frequently pass structured args as a
+// JSON-encoded STRING (e.g. '{"options":[{"label":"Bug"}]}') instead of an
+// object. JSONB columns store a string verbatim as a JSON string, so every
+// reader that does `obj.someKey` on what is actually a string gets undefined.
+// This was the Atlas board "No Value 100" bug: database_properties.options
+// stored as a string → parsePropertyOptions returns [] → no columns → every
+// row collapses into "No Value". The same trap exists for any JSONB-object
+// arg: database_views.config (groupBy/sort/filters), template
+// default_properties, property_overrides, etc.
 //
 // Normalize at the write door: parse a string back into an object; pass real
-// objects through untouched; map null/undefined to null. A string that isn't
-// valid JSON (or doesn't parse to an object) falls through to null rather than
-// poisoning the column.
-function coerceOptionsObject(
-  raw: unknown,
-): Record<string, unknown> | null {
+// objects through untouched; map null/undefined/array/invalid-JSON to null so
+// the caller can fall back to {} rather than poisoning the column.
+function coerceJsonObject(raw: unknown): Record<string, unknown> | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === "string") {
     const trimmed = raw.trim();
@@ -1197,6 +1196,25 @@ function coerceOptionsObject(
   }
   if (typeof raw === "object" && !Array.isArray(raw)) {
     return raw as Record<string, unknown>;
+  }
+  return null;
+}
+
+// Array sibling of coerceJsonObject, for JSONB *array* columns/fields written
+// from LLM args (e.g. template child_pages). Parses a JSON-string array back
+// into an array; passes real arrays through; maps everything else to null.
+function coerceJsonArray(raw: unknown): unknown[] | null {
+  if (raw === null || raw === undefined) return null;
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      return Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
   }
   return null;
 }
@@ -1222,8 +1240,8 @@ export async function createDatabaseProperty(
 
   // Coerce options to a real object FIRST — LLM callers often pass a
   // JSON-encoded string, which would otherwise be stored as a JSON string and
-  // break every reader (see coerceOptionsObject).
-  const options = coerceOptionsObject(args.options);
+  // break every reader (see coerceJsonObject).
+  const options = coerceJsonObject(args.options);
   const optionsErr = validatePropertyOptions(type, options ?? undefined);
   if (optionsErr) return { error: optionsErr };
 
@@ -1279,7 +1297,7 @@ export async function updateDatabaseProperty(
 
   // Coerce options to a real object (LLM callers often pass a JSON string).
   const coercedOptions =
-    args.options !== undefined ? coerceOptionsObject(args.options) : undefined;
+    args.options !== undefined ? coerceJsonObject(args.options) : undefined;
 
   const updates: Record<string, unknown> = {};
   if (args.name !== undefined) updates.name = args.name;
@@ -1472,11 +1490,36 @@ async function normalizeRowValueForWrite(
     return hit ? hit.label : v;
   };
   if (type === "multi_select") {
-    const arr = Array.isArray(value)
-      ? value
-      : value == null || value === ""
-        ? []
-        : [value];
+    // multi_select wants an array of labels. LLM callers pass it three ways:
+    // a real array, a JSON-string array ('["A","B"]'), or a comma-separated
+    // string ("A, B"). The latter two stored verbatim become ONE bogus tag, so
+    // unwrap them to a real list before canonicalising each element.
+    let arr: unknown[];
+    if (Array.isArray(value)) {
+      arr = value;
+    } else if (value == null || value === "") {
+      arr = [];
+    } else if (typeof value === "string") {
+      const trimmed = value.trim();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        parsed = undefined;
+      }
+      if (Array.isArray(parsed)) {
+        arr = parsed;
+      } else if (trimmed.includes(",")) {
+        arr = trimmed
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      } else {
+        arr = [value];
+      }
+    } else {
+      arr = [value];
+    }
     return arr.map(toLabel);
   }
   return toLabel(value);
@@ -1752,7 +1795,11 @@ export async function createDatabaseView(
       workspace_database_id: wsdb.id,
       name: args.name as string,
       type: args.type as string,
-      config: (args.config as Record<string, unknown>) || {},
+      // Coerce config (groupBy / sort / filters / hiddenColumns) to a real
+      // object — an LLM-supplied JSON string would otherwise be stored as a
+      // string, so the board/table reads groupBy off a string, gets undefined,
+      // and the view silently loses its grouping (same class as the options bug).
+      config: coerceJsonObject(args.config) ?? {},
       position,
     })
     .select()
@@ -1774,7 +1821,7 @@ export async function updateDatabaseView(
   const updates: Record<string, unknown> = {};
   if (args.name !== undefined) updates.name = args.name;
   if (args.type !== undefined) updates.type = args.type;
-  if (args.config !== undefined) updates.config = args.config;
+  if (args.config !== undefined) updates.config = coerceJsonObject(args.config) ?? {};
 
   const { data, error } = await supabase
     .from("database_views")
@@ -2039,8 +2086,11 @@ export async function createTemplate(
       name: args.name as string,
       icon: (args.icon as string) || null,
       content: templateContent,
-      default_properties: args.default_properties || {},
-      child_pages: args.child_pages || [],
+      // Coerce LLM-supplied JSON-string args so the stored template stays
+      // well-formed JSONB — otherwise createPageFromTemplate later reads these
+      // as strings and rows come up with no default properties / no children.
+      default_properties: coerceJsonObject(args.default_properties) ?? {},
+      child_pages: coerceJsonArray(args.child_pages) ?? [],
       is_default: (args.is_default as boolean) || false,
     })
     .select()
@@ -2066,8 +2116,9 @@ export async function updateTemplate(
     updates.content = normalized.blocks;
   }
   if (args.default_properties !== undefined)
-    updates.default_properties = args.default_properties;
-  if (args.child_pages !== undefined) updates.child_pages = args.child_pages;
+    updates.default_properties = coerceJsonObject(args.default_properties) ?? {};
+  if (args.child_pages !== undefined)
+    updates.child_pages = coerceJsonArray(args.child_pages) ?? [];
   if (args.is_default !== undefined) updates.is_default = args.is_default;
 
   const { data, error } = await supabase
@@ -2118,12 +2169,15 @@ export async function createPageFromTemplate(
     return { error: tErr?.message || "Template not found" };
 
   const title = (args.title as string) || template.name || "Untitled";
-  const defaultProps =
-    (template.default_properties as Record<string, unknown>) || {};
-  const overrides = (args.property_overrides as Record<string, unknown>) || {};
+  // Coerce both the stored template fields (older templates may have been
+  // saved as JSON strings before the createTemplate fix) and the caller's
+  // overrides, so Object.entries below iterates real object keys rather than
+  // string character indices.
+  const defaultProps = coerceJsonObject(template.default_properties) ?? {};
+  const overrides = coerceJsonObject(args.property_overrides) ?? {};
 
   // Create the database row page
-  const templateContent = (template.content as unknown[]) || [];
+  const templateContent = coerceJsonArray(template.content) ?? [];
   const { data: page, error: pErr } = await supabase
     .from("workspace_pages")
     .insert({
@@ -2215,10 +2269,12 @@ export async function createPageFromTemplate(
     }
   }
 
-  // Create child pages from template — single batched insert.
-  const childPages =
-    (template.child_pages as Array<{ title: string; content?: unknown[] }>) ||
-    [];
+  // Create child pages from template — single batched insert. Coerce in case
+  // an older template stored child_pages as a JSON string.
+  const childPages = (coerceJsonArray(template.child_pages) ?? []) as Array<{
+    title: string;
+    content?: unknown[];
+  }>;
   // Normalize each child's content. A child.content stored as a JSON-string
   // array would otherwise be inserted verbatim and skip the Array-gated
   // re-write below, re-seeding the child as an empty page — the exact bug the

@@ -26,7 +26,12 @@ vi.mock("@/lib/realtime/broadcast", () => ({
   broadcastWorkspaceChange: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { createDatabaseProperty, createDatabaseRow } from "../workspace";
+import {
+  createDatabaseProperty,
+  createDatabaseRow,
+  createDatabaseView,
+  createTemplate,
+} from "../workspace";
 import type { UserContext } from "../types";
 
 // ---------------------------------------------------------------------------
@@ -550,5 +555,92 @@ describe("create_database_property — options coercion", () => {
     expect(res.error).toBeUndefined();
     const insert = captured.find((c) => c.op === "insert");
     expect((insert?.payload as Record<string, unknown>).options).toBeNull();
+  });
+});
+
+// ===========================================================================
+// create_database_view — config coercion (same JSON-string trap as options).
+// A board/table view whose config (groupBy/sort/filters) is stored as a string
+// silently loses its grouping. Query order:
+//   1. isDatabaseInOrg -> workspace_pages.maybeSingle()
+//   2. workspace_databases mirror lookup -> maybeSingle()
+//   3. database_views position probe (awaited array)
+//   4. database_views.insert().select().single()
+// ===========================================================================
+describe("create_database_view — config coercion", () => {
+  function viewSupabase(captured: Captured[]) {
+    return makeSeqSupabase(
+      {
+        workspace_pages: [{ data: { org_id: "org-1" } }],
+        workspace_databases: [{ data: { id: "wsdb-1" } }],
+        database_views: [{ data: [] }, { data: { id: "view-new" } }],
+      },
+      { captured },
+    );
+  }
+
+  it("parses a JSON-string config into an object before insert", async () => {
+    const captured: Captured[] = [];
+    const res = await createDatabaseView(
+      {
+        database_id: "db-1",
+        name: "Board",
+        type: "board",
+        config: '{"groupBy":"Type"}',
+      },
+      ctx,
+      viewSupabase(captured) as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    const cfg = (insert?.payload as Record<string, unknown>).config;
+    expect(typeof cfg).toBe("object");
+    expect((cfg as Record<string, unknown>).groupBy).toBe("Type");
+  });
+
+  it("defaults to {} when config is an unparseable string", async () => {
+    const captured: Captured[] = [];
+    const res = await createDatabaseView(
+      { database_id: "db-1", name: "Table", type: "table", config: "oops{" },
+      ctx,
+      viewSupabase(captured) as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    expect((insert?.payload as Record<string, unknown>).config).toEqual({});
+  });
+});
+
+// ===========================================================================
+// create_template — default_properties (object) + child_pages (array) coercion.
+// createTemplate inserts straight into workspace_templates.
+// ===========================================================================
+describe("create_template — JSONB field coercion", () => {
+  it("parses JSON-string default_properties and child_pages before insert", async () => {
+    const captured: Captured[] = [];
+    const supabase = makeSeqSupabase(
+      { workspace_templates: [{ data: { id: "tpl-new" } }] },
+      { captured },
+    );
+    const res = await createTemplate(
+      {
+        database_id: "db-1",
+        name: "Bug",
+        default_properties: '{"Status":"Backlog"}',
+        child_pages: '[{"title":"Repro steps"}]',
+      },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    const insert = captured.find((c) => c.op === "insert");
+    const payload = insert?.payload as Record<string, unknown>;
+    expect(typeof payload.default_properties).toBe("object");
+    expect(Array.isArray(payload.default_properties)).toBe(false);
+    expect(
+      (payload.default_properties as Record<string, unknown>).Status,
+    ).toBe("Backlog");
+    expect(Array.isArray(payload.child_pages)).toBe(true);
+    expect((payload.child_pages as unknown[]).length).toBe(1);
   });
 });
