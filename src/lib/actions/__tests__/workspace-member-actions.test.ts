@@ -34,7 +34,12 @@ vi.mock("@/lib/migration-flags", () => ({
   ),
 }));
 
-import { inviteWorkspaceMembers, removeWorkspaceMember } from "../workspace";
+import {
+  inviteWorkspaceMembers,
+  removeWorkspaceMember,
+  addTeamspaceMember,
+  setTeamspaceMemberRole,
+} from "../workspace";
 
 // ---------------------------------------------------------------------------
 // Sequenced supabase stub: each table has a queue of responses consumed by the
@@ -265,5 +270,86 @@ describe("removeWorkspaceMember", () => {
     h.getCurrentUser.mockResolvedValue(null);
     const res = await removeWorkspaceMember("person-2");
     expect(res.ok).toBe(false);
+  });
+});
+
+// ===========================================================================
+// addTeamspaceMember — role param
+// ===========================================================================
+describe("addTeamspaceMember", () => {
+  it("upserts with the default 'member' role", async () => {
+    const rec = { ops: [] as Op[] };
+    const supabase = makeSupabase(
+      { workspace_teamspace_members: [{ error: null }] },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+
+    const ok = await addTeamspaceMember("ts-1", "person-2");
+    expect(ok).toBe(true);
+    const up = rec.ops.find(
+      (o) => o.table === "workspace_teamspace_members" && o.op === "upsert",
+    );
+    expect(up?.payload).toMatchObject({
+      teamspace_id: "ts-1",
+      person_id: "person-2",
+      role: "member",
+    });
+  });
+
+  it("upserts with an explicit 'owner' role", async () => {
+    const rec = { ops: [] as Op[] };
+    const supabase = makeSupabase(
+      { workspace_teamspace_members: [{ error: null }] },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+
+    await addTeamspaceMember("ts-1", "person-2", "owner");
+    const up = rec.ops.find((o) => o.op === "upsert");
+    expect((up?.payload as { role?: string }).role).toBe("owner");
+  });
+});
+
+// ===========================================================================
+// setTeamspaceMemberRole
+// ===========================================================================
+describe("setTeamspaceMemberRole", () => {
+  it("updates the role when the teamspace is in the caller's org", async () => {
+    const rec = { ops: [] as Op[] };
+    const supabase = makeSupabase(
+      {
+        workspace_teamspaces: [{ data: { org_id: "org-1" } }],
+        workspace_teamspace_members: [{ error: null }],
+      },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+
+    const ok = await setTeamspaceMemberRole("ts-1", "person-2", "owner");
+    expect(ok).toBe(true);
+    const upd = rec.ops.find(
+      (o) => o.table === "workspace_teamspace_members" && o.op === "update",
+    );
+    expect(upd?.payload).toMatchObject({ role: "owner" });
+  });
+
+  it("rejects when the teamspace belongs to another org (no update)", async () => {
+    const rec = { ops: [] as Op[] };
+    const supabase = makeSupabase(
+      { workspace_teamspaces: [{ data: { org_id: "org-OTHER" } }] },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+
+    const ok = await setTeamspaceMemberRole("ts-1", "person-2", "owner");
+    expect(ok).toBe(false);
+    expect(rec.ops.find((o) => o.op === "update")).toBeUndefined();
+  });
+
+  it("not signed in → false", async () => {
+    h.getCurrentUser.mockResolvedValue(null);
+    const ok = await setTeamspaceMemberRole("ts-1", "person-2", "member");
+    expect(ok).toBe(false);
   });
 });
