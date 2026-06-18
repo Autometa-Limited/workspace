@@ -4,6 +4,11 @@ import { isFlagEnabled, trackMigrationCall } from "@/lib/migration-flags";
 import { deleteLiveblocksRoomsForPage } from "@/lib/workspace/liveblocks-rooms";
 import { broadcastPageUpdate } from "@/lib/realtime/broadcast";
 import { getViewerAccessForPage } from "@/lib/actions/workspace";
+// Shared with the central normalize-args boundary layer (see normalize-args.ts).
+// Kept in use here as defense-in-depth and to also normalize values READ BACK
+// from the DB (e.g. createPageFromTemplate reading a stored template), which
+// the boundary layer — which only sees inbound tool args — cannot reach.
+import { coerceJsonObject, coerceJsonArray } from "./normalize-args";
 
 // ── Teamspace ACL for the MCP surface ───────────────────────────────────────
 // MCP keys can be created by ANY active member (not just org_owners), so the
@@ -1163,60 +1168,6 @@ function validatePropertyOptions(
     default:
       return null;
   }
-}
-
-// Coerce a value destined for a JSONB *object* column to a real object.
-//
-// MCP callers are LLMs, and they frequently pass structured args as a
-// JSON-encoded STRING (e.g. '{"options":[{"label":"Bug"}]}') instead of an
-// object. JSONB columns store a string verbatim as a JSON string, so every
-// reader that does `obj.someKey` on what is actually a string gets undefined.
-// This was the Atlas board "No Value 100" bug: database_properties.options
-// stored as a string → parsePropertyOptions returns [] → no columns → every
-// row collapses into "No Value". The same trap exists for any JSONB-object
-// arg: database_views.config (groupBy/sort/filters), template
-// default_properties, property_overrides, etc.
-//
-// Normalize at the write door: parse a string back into an object; pass real
-// objects through untouched; map null/undefined/array/invalid-JSON to null so
-// the caller can fall back to {} rather than poisoning the column.
-function coerceJsonObject(raw: unknown): Record<string, unknown> | null {
-  if (raw === null || raw === undefined) return null;
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    try {
-      const parsed = JSON.parse(trimmed);
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : null;
-    } catch {
-      return null;
-    }
-  }
-  if (typeof raw === "object" && !Array.isArray(raw)) {
-    return raw as Record<string, unknown>;
-  }
-  return null;
-}
-
-// Array sibling of coerceJsonObject, for JSONB *array* columns/fields written
-// from LLM args (e.g. template child_pages). Parses a JSON-string array back
-// into an array; passes real arrays through; maps everything else to null.
-function coerceJsonArray(raw: unknown): unknown[] | null {
-  if (raw === null || raw === undefined) return null;
-  if (Array.isArray(raw)) return raw;
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    try {
-      const parsed = JSON.parse(trimmed);
-      return Array.isArray(parsed) ? parsed : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
 }
 
 export async function createDatabaseProperty(
