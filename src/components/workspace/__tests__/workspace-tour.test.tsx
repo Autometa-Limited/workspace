@@ -84,7 +84,7 @@ describe("WorkspaceTour", () => {
     fireEvent.click(screen.getByRole("button", { name: /Show me/i }));
 
     // The running step card should appear instead of the tour ending instantly.
-    expect(await screen.findByText(/Step 1 of 4/i)).toBeTruthy();
+    expect(await screen.findByText(/Step 1 of 5/i)).toBeTruthy();
     expect(screen.getByText(/This is your workspace/i)).toBeTruthy();
     expect(screen.queryByText(WELCOME_TEXT)).toBeNull();
   });
@@ -93,11 +93,11 @@ describe("WorkspaceTour", () => {
     render(<WorkspaceTour />);
 
     fireEvent.click(screen.getByRole("button", { name: /Show me/i }));
-    expect(await screen.findByText(/Step 1 of 4/i)).toBeTruthy();
+    expect(await screen.findByText(/Step 1 of 5/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Next/i }));
 
-    expect(await screen.findByText(/Step 2 of 4/i)).toBeTruthy();
+    expect(await screen.findByText(/Step 2 of 5/i)).toBeTruthy();
     expect(screen.getByText(/Create a page/i)).toBeTruthy();
   });
 
@@ -105,16 +105,19 @@ describe("WorkspaceTour", () => {
     render(<WorkspaceTour />);
 
     fireEvent.click(screen.getByRole("button", { name: /Show me/i }));
-    expect(await screen.findByText(/Step 1 of 4/i)).toBeTruthy();
+    expect(await screen.findByText(/Step 1 of 5/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Next/i }));
-    expect(await screen.findByText(/Step 2 of 4/i)).toBeTruthy();
+    expect(await screen.findByText(/Step 2 of 5/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Next/i }));
-    expect(await screen.findByText(/Step 3 of 4/i)).toBeTruthy();
+    expect(await screen.findByText(/Step 3 of 5/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Next/i }));
-    expect(await screen.findByText(/Step 4 of 4/i)).toBeTruthy();
+    expect(await screen.findByText(/Step 4 of 5/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(await screen.findByText(/Step 5 of 5/i)).toBeTruthy();
 
     // On the last step the primary button is "Done", not "Next".
     expect(screen.queryByRole("button", { name: /^Next$/i })).toBeNull();
@@ -124,7 +127,7 @@ describe("WorkspaceTour", () => {
     fireEvent.click(doneBtn);
 
     await waitFor(() => {
-      expect(screen.queryByText(/Step 4 of 4/i)).toBeNull();
+      expect(screen.queryByText(/Step 5 of 5/i)).toBeNull();
       expect(screen.queryByText(WELCOME_TEXT)).toBeNull();
     });
     expect(localStorage.getItem(SEEN_KEY)).toBe("1");
@@ -134,12 +137,12 @@ describe("WorkspaceTour", () => {
     render(<WorkspaceTour />);
 
     fireEvent.click(screen.getByRole("button", { name: /Show me/i }));
-    expect(await screen.findByText(/Step 1 of 4/i)).toBeTruthy();
+    expect(await screen.findByText(/Step 1 of 5/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Skip/i }));
 
     await waitFor(() => {
-      expect(screen.queryByText(/Step 1 of 4/i)).toBeNull();
+      expect(screen.queryByText(/Step 1 of 5/i)).toBeNull();
       expect(screen.queryByText(WELCOME_TEXT)).toBeNull();
     });
     expect(localStorage.getItem(SEEN_KEY)).toBe("1");

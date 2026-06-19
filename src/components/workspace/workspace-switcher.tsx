@@ -114,7 +114,10 @@ export function WorkspaceSwitcher({
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger className="flex min-w-0 items-center gap-2 rounded px-1 py-0.5 font-semibold hover:bg-muted">
+        <DropdownMenuTrigger
+          data-tour="workspace-menu"
+          className="flex min-w-0 items-center gap-2 rounded px-1 py-0.5 font-semibold hover:bg-muted"
+        >
           <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-foreground text-[11px] font-medium text-background">
             {initial}
           </span>

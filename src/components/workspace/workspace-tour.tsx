@@ -44,6 +44,11 @@ const STEPS: Step[] = [
     title: "Templates, import & more",
     body: "Templates, Import, Integrations and Trash live tucked under Settings so the sidebar stays clean.",
   },
+  {
+    selector: '[data-tour="workspace-menu"]',
+    title: "Invite your team",
+    body: "Click your workspace name up here → Settings → Invite to add people by email. Everyone you invite gets access to this workspace.",
+  },
 ];
 
 type Phase = "off" | "welcome" | "running";

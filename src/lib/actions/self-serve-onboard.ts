@@ -113,6 +113,7 @@ export async function consumePendingTeamspaceInvites(): Promise<{
 
     let firstOrgId: string | null = null;
     let firstPersonId: string | null = null;
+    let firstInvitedBy: string | null = null;
 
     for (const invite of invites) {
       const inviteOrgId = invite.org_id as string;
@@ -210,6 +211,7 @@ export async function consumePendingTeamspaceInvites(): Promise<{
       if (!firstOrgId) {
         firstOrgId = inviteOrgId;
         firstPersonId = personId;
+        firstInvitedBy = invitedBy;
       }
     }
 
@@ -226,13 +228,29 @@ export async function consumePendingTeamspaceInvites(): Promise<{
         try {
           const orgName =
             (firstOrg?.name as string | undefined) ?? "the workspace";
+          // Resolve the inviter's display name so the notification reads
+          // "<Inviter> invited you to <workspace>" instead of a generic
+          // welcome — answers "who added me here?".
+          let inviterName: string | null = null;
+          if (firstInvitedBy) {
+            const { data: inviter } = await admin
+              .from("people")
+              .select("name")
+              .eq("id", firstInvitedBy)
+              .maybeSingle();
+            inviterName = (inviter?.name as string | null) ?? null;
+          }
           const { createNotification } = await import("@/lib/workspace/notify");
           await createNotification(
             firstPersonId,
             firstOrgId,
             "workspace_invite",
-            `Welcome to ${orgName}`,
-            `You've joined the ${orgName} workspace.`,
+            inviterName
+              ? `${inviterName} invited you to ${orgName}`
+              : `You've been invited to ${orgName}`,
+            inviterName
+              ? `${inviterName} added you to the ${orgName} workspace.`
+              : `You've joined the ${orgName} workspace.`,
             "/workspace",
           );
         } catch (err) {

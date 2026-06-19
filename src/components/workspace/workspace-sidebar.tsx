@@ -92,8 +92,6 @@ import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
 import { WorkspaceSearchDialog } from "./workspace-search-dialog";
-import { ManageTeamspaceMembersDialog } from "./manage-teamspace-members-dialog";
-import { InviteWorkspaceMembersDialog } from "./invite-workspace-members-dialog";
 import { WorkspaceSwitcher } from "./workspace-switcher";
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
@@ -561,14 +559,6 @@ export function WorkspaceSidebar({
       supabase.removeChannel(channel);
     };
   }, [sidebarUserId]);
-  // Workspace (org-level) invite dialog — invite people to the whole workspace,
-  // distinct from teamspace member management below.
-  const [inviteWorkspaceOpen, setInviteWorkspaceOpen] = useState(false);
-  // Which teamspace's members are being managed (null = dialog closed).
-  const [manageMembersFor, setManageMembersFor] = useState<{
-    id: string;
-    name: string;
-  } | null>(null);
   // Which create action is mid-flight, so its trigger can show a spinner during
   // the ~2s create+navigate round trip instead of looking frozen.
   const [creating, setCreating] = useState<null | "page" | "db">(null);
@@ -924,7 +914,14 @@ export function WorkspaceSidebar({
           <div className="mx-2 mb-2 mt-1.5 flex items-center gap-0.5 rounded-xl border border-dashed border-border/70 p-1">
             <button
               type="button"
-              onClick={() => setView("pages")}
+              onClick={() => {
+                // Home should both show the pages tree in the sidebar AND take
+                // the main view back to the workspace home — clicking it from a
+                // sub-page used to only switch the sidebar panel, leaving the
+                // open page on screen (read as "Home isn't clickable").
+                setView("pages");
+                router.push("/workspace");
+              }}
               title="Home"
               className={cn(
                 "group flex items-center rounded-lg border-2 border-dashed px-1.5 py-1 text-sm transition-colors hover:bg-muted",
@@ -1115,26 +1112,11 @@ export function WorkspaceSidebar({
                   )
                 }
                 action={
-                  <div className="flex items-center gap-0.5">
-                    {/* Always-visible Members button — adding/removing people
-                        shouldn't be buried in a hover-only menu. */}
-                    <button
-                      type="button"
-                      aria-label={`Members of ${ts.name}`}
-                      title="Members"
-                      onClick={() =>
-                        setManageMembersFor({ id: ts.id, name: ts.name })
-                      }
-                      className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    >
-                      <Users className="h-3.5 w-3.5" />
-                    </button>
-                    <CreateMenu
-                      ariaLabel={`Add to ${ts.name}`}
-                      onNewPage={() => newPageInTeamspace(ts.id)}
-                      onNewDatabase={() => newDatabaseInTeamspace(ts.id)}
-                    />
-                  </div>
+                  <CreateMenu
+                    ariaLabel={`Add to ${ts.name}`}
+                    onNewPage={() => newPageInTeamspace(ts.id)}
+                    onNewDatabase={() => newDatabaseInTeamspace(ts.id)}
+                  />
                 }
               >
                 {items.length > 0 ? (
@@ -1201,10 +1183,6 @@ export function WorkspaceSidebar({
               Settings
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" side="top" className="w-52">
-              <DropdownMenuItem onClick={() => setInviteWorkspaceOpen(true)}>
-                <Users className="mr-2 h-4 w-4" /> Invite members
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() =>
                   window.dispatchEvent(new Event(START_TOUR_EVENT))
@@ -1245,22 +1223,6 @@ export function WorkspaceSidebar({
           onOpenChange={setTeamspaceOpen}
           onSubmit={submitTeamspace}
         />
-        <InviteWorkspaceMembersDialog
-          open={inviteWorkspaceOpen}
-          onOpenChange={setInviteWorkspaceOpen}
-          workspaceName={orgSlug}
-          canManage={canRenameCurrent}
-        />
-        {manageMembersFor && (
-          <ManageTeamspaceMembersDialog
-            open={!!manageMembersFor}
-            onOpenChange={(o) => {
-              if (!o) setManageMembersFor(null);
-            }}
-            teamspaceId={manageMembersFor.id}
-            teamspaceName={manageMembersFor.name}
-          />
-        )}
       </aside>
     </TreeContext.Provider>
   );

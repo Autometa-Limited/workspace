@@ -32,11 +32,13 @@ import {
 } from "@/lib/actions/workspace";
 import { broadcastWorkspaceTreeChanged } from "@/lib/workspace/tree-broadcast";
 import { cn } from "@/lib/utils";
+import { useUserSafe } from "@/contexts/user-context";
 import { StitchedBorder } from "@/components/ui/stitched-border";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { useRoomPrefetch } from "./use-room-prefetch";
+import { toastDeleteDenied } from "./delete-denied-toast";
 import { Display, SectionLabel } from "./typography";
 import { WorkspaceIllustration } from "./workspace-illustration";
 import { useConfirm } from "./confirm-dialog";
@@ -251,6 +253,12 @@ export function WorkspaceHome({
   // confirms, before the server round trip + router.refresh lands.
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const hasTeam = teamspaces.length > 0;
+  // Only the workspace owner gets the owner-level bulk-delete affordances
+  // ("Delete all", teamspace delete). Members keep individual delete, but the
+  // server rejects deleting anything they didn't create — surfaced as a
+  // friendly toast below.
+  const userCtx = useUserSafe();
+  const isOwner = userCtx?.user?.role === "org_owner";
 
   const isGone = (id: string) => removed.has(id);
   const hide = (ids: string[]) =>
@@ -286,7 +294,7 @@ export function WorkspaceHome({
         router.refresh();
       } else {
         unhide([id]);
-        toast.error(`Couldn't delete ${kind.toLowerCase()}`);
+        toastDeleteDenied();
       }
     });
   };
@@ -379,21 +387,38 @@ export function WorkspaceHome({
   // lands where the user asked instead of always defaulting to Private.
   const newPage = (teamspaceId: string | null = null) => {
     setCreating("page");
-    startTransition(async () => {
-      const p = await createPage(null, "", "page", teamspaceId);
-      if (p) router.push(workspacePageHref("staging", p));
-      broadcastWorkspaceTreeChanged();
-      router.refresh();
-      setCreating(null);
+    // Optimistic: allocate the id client-side and navigate immediately; the
+    // single-insert create runs in the background with the same id, so the
+    // detail page finds the row when it mounts. Mirrors handleAddRowBlank in
+    // database-table-view — avoids blocking on the cross-region round-trip
+    // (Vercel hnd1 ↔ Supabase ap-south-1) the user used to stare through.
+    const newId = crypto.randomUUID();
+    router.push(workspacePageHref("staging", { id: newId, title: "" }));
+    void createPage(null, "", "page", teamspaceId, newId).then((p) => {
+      if (p) {
+        broadcastWorkspaceTreeChanged();
+      } else {
+        // The optimistic push already moved us to the new URL but the row
+        // never landed — surface it instead of leaving a blank 404-on-reload.
+        toast.error("Couldn't create the page", {
+          id: "page-create-failed",
+          description: "It didn't save. Please try again.",
+        });
+      }
     });
+    setCreating(null);
   };
   const newDatabase = (teamspaceId: string | null = null) => {
     setCreating("db");
+    // A database create does extra setup (default view + properties), so
+    // optimistic navigation could abort it mid-insert — await first, then
+    // navigate (same split as createDatabaseRowFromTemplate). The redundant
+    // router.refresh() is dropped: we're leaving the home, and the sidebar
+    // updates via the broadcast below without another server round-trip.
     startTransition(async () => {
       const d = await createDatabase(null, "Untitled", undefined, teamspaceId);
       if (d) router.push(workspacePageHref("staging", d));
       broadcastWorkspaceTreeChanged();
-      router.refresh();
       setCreating(null);
     });
   };
@@ -463,7 +488,11 @@ export function WorkspaceHome({
         <Section
           title="Pages"
           count={{ shown: Math.min(HOME_SECTION_CAP, docs.length), total: docs.length }}
-          action={<DeleteAllButton onClick={() => deleteAll(docs, "pages")} />}
+          action={
+            isOwner ? (
+              <DeleteAllButton onClick={() => deleteAll(docs, "pages")} />
+            ) : undefined
+          }
         >
           {docs.slice(0, HOME_SECTION_CAP).map((p) => (
             <Card key={p.id} page={p} onDelete={() => deletePageCard(p.id, "Page")} />
@@ -480,7 +509,9 @@ export function WorkspaceHome({
             total: databases.length,
           }}
           action={
-            <DeleteAllButton onClick={() => deleteAll(databases, "databases")} />
+            isOwner ? (
+              <DeleteAllButton onClick={() => deleteAll(databases, "databases")} />
+            ) : undefined
           }
         >
           {databases.slice(0, HOME_SECTION_CAP).map((p) => (
@@ -498,7 +529,7 @@ export function WorkspaceHome({
         <div className="mt-12">
           <div className="mb-4 flex items-center justify-between gap-2">
             <SectionLabel>Teamspaces</SectionLabel>
-            <DeleteAllButton onClick={deleteAllTeamspaces} />
+            {isOwner && <DeleteAllButton onClick={deleteAllTeamspaces} />}
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {teams.map((ts) => (
@@ -516,24 +547,26 @@ export function WorkspaceHome({
                 <span className="min-w-0 flex-1 truncate pr-6 font-medium">
                   {ts.name}
                 </span>
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      className="rounded-md border border-border bg-background/80 p-1 text-muted-foreground backdrop-blur hover:bg-muted hover:text-foreground"
-                      title="Options"
-                    >
-                      <MoreHorizontal className="h-4 w-4" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-40">
-                      <DropdownMenuItem
-                        onClick={() => deleteTeamspaceCard(ts.id)}
-                        className="text-destructive focus:text-destructive"
+                {isOwner && (
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        className="rounded-md border border-border bg-background/80 p-1 text-muted-foreground backdrop-blur hover:bg-muted hover:text-foreground"
+                        title="Options"
                       >
-                        <Trash2 className="mr-2 h-4 w-4" /> Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
+                        <MoreHorizontal className="h-4 w-4" />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-40">
+                        <DropdownMenuItem
+                          onClick={() => deleteTeamspaceCard(ts.id)}
+                          className="text-destructive focus:text-destructive"
+                        >
+                          <Trash2 className="mr-2 h-4 w-4" /> Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                )}
               </div>
             ))}
           </div>

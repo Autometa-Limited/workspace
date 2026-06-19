@@ -11,7 +11,8 @@ import type {
 } from "@/lib/actions/workspace";
 import {
   getDatabaseProperties,
-  getDatabaseRows,
+  getDatabaseRowsFirstPage,
+  getDatabaseRowsPage,
   getDatabaseTemplates,
   getDatabaseViews,
   getWorkspacePage,
@@ -235,13 +236,15 @@ export const DatabaseEmbedRenderer = memo(function DatabaseEmbedRenderer({
         setLoading(true);
       }
 
-      const [pageData, props, rowsResult, viewsData, templatesData] =
+      const [pageData, props, firstPage, viewsData, templatesData] =
         await Promise.all([
           // Pass orgId from context so the cold path skips the extra
           // org-resolution round-trip (getEffectiveOrgId).
           getWorkspacePage(databaseId, orgId),
           getDatabaseProperties(databaseId),
-          getDatabaseRows(databaseId),
+          // Bounded first paint — pull the rest in chunks below instead of one
+          // unbounded select-all (matches the main database page).
+          getDatabaseRowsFirstPage(databaseId, 100),
           getDatabaseViews(databaseId),
           // Templates fetched alongside so the "+ New ▼" dropdown in
           // DatabaseViewWithFilters has the workspace_templates list to
@@ -262,22 +265,47 @@ export const DatabaseEmbedRenderer = memo(function DatabaseEmbedRenderer({
 
       setPage(pageData);
       setProperties(props);
-      setRows(rowsResult.rows);
-      setValues(rowsResult.values);
+      setRows(firstPage.rows);
+      setValues(firstPage.values);
       setViews(viewsData || []);
       setActiveViewId((prev) => prev || viewsData?.[0]?.id || "");
       setTemplates(templatesData ?? []);
       setViewsLoaded(true);
       setLoading(false);
 
-      // Write-through: persist fresh server response so the next mount
-      // hits the cache. Page metadata is keyed off page id (also written
-      // by workspace-page-client for non-database pages); both writers
-      // converge to the same key.
+      // Large embedded database: pull the remaining rows in bounded chunks and
+      // append, so a big embed never blocks on one unbounded fetch. Accumulate
+      // the full set for the write-through cache so revisits stay complete.
+      let allRows = firstPage.rows;
+      let allValues = firstPage.values;
+      if (firstPage.complete === false) {
+        let offset = 0;
+        for (let i = 0; i < 5000 && !cancelled; i++) {
+          const next = await getDatabaseRowsPage(databaseId, offset, 200);
+          if (cancelled) return;
+          if (next.rows.length > 0) {
+            const seen = new Set(allRows.map((r) => r.id));
+            const fresh = next.rows.filter((r) => !seen.has(r.id));
+            if (fresh.length) {
+              allRows = [...allRows, ...fresh];
+              allValues = { ...allValues, ...next.values };
+              setRows(allRows);
+              setValues(allValues);
+            }
+            offset += next.rows.length;
+          }
+          if (!next.hasMore) break;
+        }
+      }
+
+      // Write-through the FULL set so the next mount's cache is complete.
       void Promise.all([
         cacheSet(cacheKeys.pageMeta(databaseId), pageData),
         cacheSet(cacheKeys.dbProperties(databaseId), props),
-        cacheSet(cacheKeys.dbRows(databaseId), rowsResult),
+        cacheSet(cacheKeys.dbRows(databaseId), {
+          rows: allRows,
+          values: allValues,
+        }),
         cacheSet(cacheKeys.dbViews(databaseId), viewsData || []),
       ]);
     }
