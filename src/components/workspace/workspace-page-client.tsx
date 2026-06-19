@@ -1830,15 +1830,35 @@ export function WorkspacePageClient({
     setLiveRows(rows);
     setLiveValues(values);
   }, [rows, values]);
+  // Large database (rowsComplete === false): the SSR delivered only the first
+  // page. Pull the remainder in bounded chunks and append, instead of one
+  // unbounded select-all — so neither the query nor the payload is ever
+  // unbounded and rows stream in progressively. Sort / filter / search keep
+  // operating on the accumulated set. We start the offset at 0 and dedupe by id
+  // against what's already loaded (cheap), which avoids depending on the SSR
+  // page's exact size.
   useEffect(() => {
     if (rowsComplete !== false || !page.id) return;
     let cancelled = false;
     (async () => {
-      const { getDatabaseRows } = await import("@/lib/actions/workspace");
-      const full = await getDatabaseRows(page.id);
-      if (!cancelled) {
-        setLiveRows(full.rows);
-        setLiveValues(full.values);
+      const { getDatabaseRowsPage } = await import("@/lib/actions/workspace");
+      const CHUNK = 200;
+      let offset = 0;
+      // Bounded loop (defensive cap); exits as soon as a chunk reports no more.
+      for (let i = 0; i < 5000 && !cancelled; i++) {
+        const next = await getDatabaseRowsPage(page.id, offset, CHUNK);
+        if (cancelled) return;
+        if (next.rows.length > 0) {
+          setLiveRows((prev) => {
+            const base = prev ?? [];
+            const seen = new Set(base.map((r) => r.id));
+            const fresh = next.rows.filter((r) => !seen.has(r.id));
+            return fresh.length ? [...base, ...fresh] : base;
+          });
+          setLiveValues((prev) => ({ ...(prev ?? {}), ...next.values }));
+          offset += next.rows.length;
+        }
+        if (!next.hasMore) break;
       }
     })();
     return () => {

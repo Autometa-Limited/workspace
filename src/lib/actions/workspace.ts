@@ -2446,11 +2446,55 @@ export async function getDatabaseRowsFirstPage(
   return { rows: trimmed, values: trimmedValues, complete: false };
 }
 
+// Progressive chunk loader for large databases. The page SSRs the first page
+// of rows (getDatabaseRowsFirstPage); the client then pulls the remainder in
+// bounded windows via this action instead of one unbounded select-all — so
+// neither the server query nor the response payload is ever unbounded, and
+// rows stream in progressively. Fetches limit+1 to detect `hasMore` without a
+// separate COUNT round trip. Offset is by row order (position), so the client
+// just advances by however many rows it has already accumulated.
+//
+// UI-internal pagination helper (not an MCP-exposed business action) — the MCP
+// row reads have their own paths, so no MCP tool mirror is needed.
+export async function getDatabaseRowsPage(
+  databaseId: string,
+  offset: number,
+  limit = 200,
+): Promise<{
+  rows: WorkspacePage[];
+  values: Record<string, Record<string, unknown>>;
+  hasMore: boolean;
+}> {
+  const supabase = await createAdminClient();
+  const useDatabaseRows = await isFlagEnabled("WORKSPACE_READ_DATABASE_ROWS");
+  const { rows, values } = await getDatabaseRowsImpl(
+    databaseId,
+    supabase,
+    useDatabaseRows,
+    limit + 1,
+    offset,
+  );
+  if (rows.length <= limit) {
+    return { rows, values, hasMore: false };
+  }
+  const trimmed = rows.slice(0, limit);
+  const trimmedValues: Record<string, Record<string, unknown>> = {};
+  for (const r of trimmed) {
+    if (values[r.id]) trimmedValues[r.id] = values[r.id];
+  }
+  return { rows: trimmed, values: trimmedValues, hasMore: true };
+}
+
 async function getDatabaseRowsImpl(
   databaseId: string,
   supabase: Awaited<ReturnType<typeof createAdminClient>>,
   useDatabaseRows: boolean,
   limit?: number,
+  // When offset is supplied alongside limit, fetch that window via .range()
+  // (offset..offset+limit-1) instead of a leading .limit() — powers the
+  // chunked progressive loader (getDatabaseRowsPage). Existing callers pass
+  // no offset and keep their exact behaviour.
+  offset?: number,
 ): Promise<{
   rows: WorkspacePage[];
   values: Record<string, Record<string, unknown>>;
@@ -2468,7 +2512,11 @@ async function getDatabaseRowsImpl(
         .eq("is_archived", false)
         .order("position");
       const [rowsResult, propsResult] = await Promise.all([
-        limit ? mirrorRowsQuery.limit(limit) : mirrorRowsQuery,
+        offset != null && limit != null
+          ? mirrorRowsQuery.range(offset, offset + limit - 1)
+          : limit
+            ? mirrorRowsQuery.limit(limit)
+            : mirrorRowsQuery,
         supabase
           .from("database_properties")
           .select("*")
@@ -2537,9 +2585,12 @@ async function getDatabaseRowsImpl(
     .eq("page_type", "database_row")
     .eq("is_archived", false)
     .order("position");
-  const { data: rows, error: rowsError } = await (limit
-    ? legacyRowsQuery.limit(limit)
-    : legacyRowsQuery);
+  const { data: rows, error: rowsError } = await (offset != null &&
+  limit != null
+    ? legacyRowsQuery.range(offset, offset + limit - 1)
+    : limit
+      ? legacyRowsQuery.limit(limit)
+      : legacyRowsQuery);
 
   if (rowsError) {
     console.error("Error fetching database rows:", rowsError);
