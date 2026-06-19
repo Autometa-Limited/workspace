@@ -65,6 +65,11 @@ const BAR_COLORS = [
   "bg-indigo-500",
 ];
 
+// Cap how many row lanes render at once — a timeline with thousands of rows
+// would otherwise put thousands of lanes in the DOM. Matches the table/list
+// PAGE_SIZE pagination.
+const PAGE_SIZE = 50;
+
 export function DatabaseTimelineView({
   properties,
   rows,
@@ -99,6 +104,7 @@ export function DatabaseTimelineView({
   const today = new Date();
   const [baseYear, setBaseYear]   = useState(today.getFullYear());
   const [baseMonth, setBaseMonth] = useState(today.getMonth());
+  const [page, setPage] = useState(0);
 
   // 3-month window: baseMonth-1 → baseMonth+1
   const months = useMemo(() => {
@@ -159,6 +165,16 @@ export function DatabaseTimelineView({
       };
     });
   }, [rows, values, startProp, endProp, titleProp, windowStart, totalDays]);
+
+  // Lane pagination — bounds the DOM for large databases (the label column and
+  // the bar lanes both render one node per row, so a big DB would otherwise
+  // mount thousands of lanes).
+  const totalPages = Math.max(1, Math.ceil(rowData.length / PAGE_SIZE));
+  const curPage = Math.min(page, totalPages - 1);
+  const pagedRowData = useMemo(
+    () => rowData.slice(curPage * PAGE_SIZE, curPage * PAGE_SIZE + PAGE_SIZE),
+    [rowData, curPage],
+  );
 
   const navigate = (dir: -1 | 1) => {
     let m = baseMonth + dir;
@@ -221,7 +237,7 @@ export function DatabaseTimelineView({
         >
           {/* Header spacer */}
           <div className="h-10 border-b border-border/40" />
-          {rowData.map(({ row, title }) => (
+          {pagedRowData.map(({ row, title }) => (
             <div
               key={row.id}
               className="flex items-center gap-2 px-3 border-b border-border/30 hover:bg-muted/30 cursor-pointer transition-colors"
@@ -314,7 +330,7 @@ export function DatabaseTimelineView({
           )}
 
           {/* Row bars */}
-          {rowData.map(({ row, title, start, end, idx }) => {
+          {pagedRowData.map(({ row, title, start, end, idx }) => {
             if (start === null || end === null) {
               // Row exists but no date — render empty row line
               return (
@@ -357,6 +373,30 @@ export function DatabaseTimelineView({
           })}
         </div>
       </div>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-end gap-3 px-4 py-2 border-t border-border/40 text-xs text-muted-foreground">
+          <span>
+            {curPage * PAGE_SIZE + 1}–
+            {Math.min((curPage + 1) * PAGE_SIZE, rowData.length)} of{" "}
+            {rowData.length}
+          </span>
+          <button
+            onClick={() => setPage((p) => Math.max(0, p - 1))}
+            disabled={curPage === 0}
+            className="h-6 w-6 flex items-center justify-center rounded hover:bg-muted disabled:opacity-40 transition-colors"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+            disabled={curPage >= totalPages - 1}
+            className="h-6 w-6 flex items-center justify-center rounded hover:bg-muted disabled:opacity-40 transition-colors"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
