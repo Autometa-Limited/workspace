@@ -1,9 +1,9 @@
-# Cold-start mitigation — 2026-06-19
+# Workspace perf investigation — 2026-06-19
 
-## Why this exists
+## Lighthouse baseline (warm)
 
-Live Lighthouse (desktop) on `https://autometa-workspace.vercel.app/workspace`,
-2026-06-19 — **performance 97/100**, warm path:
+Live desktop audit on `https://autometa-workspace.vercel.app/workspace`,
+2026-06-19 — **performance 97/100**:
 
 | Metric | Value |
 |---|---|
@@ -16,55 +16,46 @@ Live Lighthouse (desktop) on `https://autometa-workspace.vercel.app/workspace`,
 
 Report: `audit/lighthouse/2026-06-19/workspace.report.html`.
 
-So **warm loads are already excellent** — region is co-located (Vercel `hnd1`
-Tokyo), server fetches are parallel + cached, the client bundle is aggressively
-code-split. The only remaining "slow" users feel is the **first hit after the
-function has been idle**: a cold start. The function boots *and* re-opens its
-first DB connection across the Tokyo ↔ Supabase link (TLS + pool warm-up). That
-path was measured at ~3.9 s cold (vs 0.59 s warm) in the 2026-06-16 scalability
-analysis.
+So the framework, bundle, and hydration are already excellent. The home is fast
+because **its fetches are cached** (`unstable_cache` on `getWorkspaceTree` /
+`getTeamspaces` / `getFavoritePages`) — they never touch the DB on a warm hit.
 
-## Fix 1 (preferred) — Fluid Compute
+## The real bottleneck — cross-region DB latency
 
-Fluid Compute reuses warm instances across invocations natively, which is the
-real cure for cold starts on Vercel. It is a **project setting**, not code:
+The slowness users actually feel is on **page create** and **fresh page load** —
+both **uncached** paths that hit Postgres directly. Root cause (proven from the
+Supabase project list + vercel.json):
 
-> Vercel dashboard → project `autometa-workspace` → **Settings → Functions →
-> Fluid Compute → Enable** → redeploy.
+- Vercel functions run in **`hnd1` (Tokyo)**.
+- Supabase project `xujqivodvrjvdcodhshg` is in **`ap-south-1` (Mumbai)**.
 
-New Vercel projects default it on; older ones may not. If it's already on, the
-cron below is largely redundant — keep it only as belt-and-suspenders or remove
-it.
+→ Every uncached query crosses ~6,000 km (~80–120 ms RTT). Co-location was only
+half done: Vercel moved to Tokyo, but the DB stayed in Mumbai. Cached reads
+(home) dodge it; mutations and uncached reads (create, `getWorkspacePage`,
+`getPageAncestors`) pay it on every round-trip, stacked.
 
-## Fix 2 (shipped, plan-independent fallback) — warmer cron
+**The fix is co-location** — move the DB to Tokyo (`ap-northeast-1`). See
+`audit/DB-REGION-MOVE-PLAN-2026-06-19.md`.
 
-- Route: `src/app/api/warm/route.ts` — pinned to `hnd1`, does the cheapest
-  possible real DB round-trip (`select id from workspace_teamspaces limit 1`) so
-  it warms **both** the function boot and the DB connection pool. Optional
-  `CRON_SECRET` guard (open when unset, zero-config).
-- Cron: `vercel.json` → `{ "path": "/api/warm", "schedule": "*/5 * * * *" }`
-  (every 5 min keeps one instance + its pool warm; Vercel retires idle instances
-  after a few minutes).
+## Cron warmer — removed
 
-**Plan caveat:** sub-daily cron needs Vercel **Pro+**. On Hobby (cron is
-daily-only) the warmer can't fire often enough — use Fluid Compute (Fix 1)
-instead. Cost on Pro is trivial: ~288 tiny invocations/day.
+A `/api/warm` cron (every 5 min) was briefly added (commit c4c4475) to mitigate
+**idle cold starts**. It was removed: cold start is not the felt problem — the
+felt problem is the steady-state cross-region tax on create/load, which a warmer
+does nothing for. For cold starts specifically, **Fluid Compute** (Vercel
+project → Settings → Functions → Fluid Compute) is the right, zero-overhead fix.
 
-**Optional hardening:** set `CRON_SECRET` in Vercel env; Vercel cron sends it as
-`Authorization: Bearer <CRON_SECRET>`, blocking anyone else from hitting the
-endpoint.
+## Code mitigations shipped alongside
 
-## Not the bottleneck (confirmed, don't chase)
+- Optimistic create on the workspace home / dialog flows (navigate on a
+  client-allocated UUID, create in the background) so "+ New page" no longer
+  blocks on the full cross-region round-trip. Matches the proven blank-row
+  pattern in `database-table-view.tsx`.
 
-- Home/sidebar render — 97 Lighthouse, parallel + cached fetches.
-- Bundle / hydration — TBT 20 ms; editor, DB views, comments, pickers all
-  `dynamic({ ssr: false })`.
-- Tree query — bounded to top-level pages, index-backed, no `content` JSONB.
+## Still open
 
-## Still open (separate, data-driven)
-
-- **Big databases:** first 100 rows SSR (`getDatabaseRowsFirstPage`), but the
-  remainder is pulled in full client-side — not virtualized. Only bites a DB
-  with thousands of rows. Real fix = windowed fetch + `react-virtual`.
-- Measure a heavy *content/database* page with Lighthouse too (this run only
-  covered the light home route).
+- Big databases: first 100 rows SSR, remainder pulled in full client-side (not
+  virtualized). Real fix = windowed fetch + `react-virtual`.
+- Caching `getWorkspacePage` is deliberately NOT done — it returns live editor
+  content; a stale cache would surface as lost/old edits. Co-location is the
+  right lever for that path, not caching.
