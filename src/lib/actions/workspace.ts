@@ -2872,16 +2872,18 @@ async function resolvePageOrgId(
 }
 
 /**
- * Authorship gate: members cannot archive or delete a page whose author
- * is an org_owner. Owners always pass. If the page has no recorded
- * author (legacy NULL `created_by`) we allow the action so historic
- * imports don't become un-deletable. Checked only at the top-level
- * page being mutated — recursive children still cascade.
+ * Delete/archive gate: a non-owner may remove ONLY content they created
+ * themselves (`created_by` === their id). The org_owner can remove anything.
+ * Content the owner created — OR with no recorded author (legacy/seeded NULL
+ * `created_by`, which belongs to the workspace) — is protected from members,
+ * since `null === user.id` is false. Members keep full create/read/update;
+ * this gate only governs delete + archive. Checked at the top-level page being
+ * mutated — recursive children still cascade.
  */
 async function canMutatePageByAuthor(
   supabase: Awaited<ReturnType<typeof createAdminClient>>,
   pageId: string,
-  user: { role: string },
+  user: { id: string; role: string },
 ): Promise<boolean> {
   if (user.role === "org_owner") return true;
   const { data: page } = await supabase
@@ -2889,14 +2891,7 @@ async function canMutatePageByAuthor(
     .select("created_by")
     .eq("id", pageId)
     .maybeSingle();
-  const authorId = (page?.created_by as string | null | undefined) ?? null;
-  if (!authorId) return true;
-  const { data: author } = await supabase
-    .from("people")
-    .select("role")
-    .eq("id", authorId)
-    .maybeSingle();
-  return (author?.role as string | undefined) !== "org_owner";
+  return (page?.created_by as string | null | undefined) === user.id;
 }
 
 // ============================================================
