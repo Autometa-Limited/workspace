@@ -32,6 +32,7 @@ import {
 } from "@/lib/actions/workspace";
 import { broadcastWorkspaceTreeChanged } from "@/lib/workspace/tree-broadcast";
 import { cn } from "@/lib/utils";
+import { useUserSafe } from "@/contexts/user-context";
 import { StitchedBorder } from "@/components/ui/stitched-border";
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
@@ -251,6 +252,14 @@ export function WorkspaceHome({
   // confirms, before the server round trip + router.refresh lands.
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const hasTeam = teamspaces.length > 0;
+  // Only the workspace owner gets the owner-level bulk-delete affordances
+  // ("Delete all", teamspace delete). Members keep individual delete, but the
+  // server rejects deleting anything they didn't create — surfaced as a
+  // friendly toast below.
+  const userCtx = useUserSafe();
+  const isOwner = userCtx?.user?.role === "org_owner";
+  const CANT_DELETE_MSG =
+    "Nice try 😄 — you can only delete pages you created. Ask the workspace owner to remove this one.";
 
   const isGone = (id: string) => removed.has(id);
   const hide = (ids: string[]) =>
@@ -286,7 +295,7 @@ export function WorkspaceHome({
         router.refresh();
       } else {
         unhide([id]);
-        toast.error(`Couldn't delete ${kind.toLowerCase()}`);
+        toast.error(CANT_DELETE_MSG);
       }
     });
   };
@@ -480,7 +489,11 @@ export function WorkspaceHome({
         <Section
           title="Pages"
           count={{ shown: Math.min(HOME_SECTION_CAP, docs.length), total: docs.length }}
-          action={<DeleteAllButton onClick={() => deleteAll(docs, "pages")} />}
+          action={
+            isOwner ? (
+              <DeleteAllButton onClick={() => deleteAll(docs, "pages")} />
+            ) : undefined
+          }
         >
           {docs.slice(0, HOME_SECTION_CAP).map((p) => (
             <Card key={p.id} page={p} onDelete={() => deletePageCard(p.id, "Page")} />
@@ -497,7 +510,9 @@ export function WorkspaceHome({
             total: databases.length,
           }}
           action={
-            <DeleteAllButton onClick={() => deleteAll(databases, "databases")} />
+            isOwner ? (
+              <DeleteAllButton onClick={() => deleteAll(databases, "databases")} />
+            ) : undefined
           }
         >
           {databases.slice(0, HOME_SECTION_CAP).map((p) => (
@@ -515,7 +530,7 @@ export function WorkspaceHome({
         <div className="mt-12">
           <div className="mb-4 flex items-center justify-between gap-2">
             <SectionLabel>Teamspaces</SectionLabel>
-            <DeleteAllButton onClick={deleteAllTeamspaces} />
+            {isOwner && <DeleteAllButton onClick={deleteAllTeamspaces} />}
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {teams.map((ts) => (
@@ -533,24 +548,26 @@ export function WorkspaceHome({
                 <span className="min-w-0 flex-1 truncate pr-6 font-medium">
                   {ts.name}
                 </span>
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      className="rounded-md border border-border bg-background/80 p-1 text-muted-foreground backdrop-blur hover:bg-muted hover:text-foreground"
-                      title="Options"
-                    >
-                      <MoreHorizontal className="h-4 w-4" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-40">
-                      <DropdownMenuItem
-                        onClick={() => deleteTeamspaceCard(ts.id)}
-                        className="text-destructive focus:text-destructive"
+                {isOwner && (
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        className="rounded-md border border-border bg-background/80 p-1 text-muted-foreground backdrop-blur hover:bg-muted hover:text-foreground"
+                        title="Options"
                       >
-                        <Trash2 className="mr-2 h-4 w-4" /> Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
+                        <MoreHorizontal className="h-4 w-4" />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-40">
+                        <DropdownMenuItem
+                          onClick={() => deleteTeamspaceCard(ts.id)}
+                          className="text-destructive focus:text-destructive"
+                        >
+                          <Trash2 className="mr-2 h-4 w-4" /> Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                )}
               </div>
             ))}
           </div>
