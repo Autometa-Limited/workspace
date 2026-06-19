@@ -379,21 +379,38 @@ export function WorkspaceHome({
   // lands where the user asked instead of always defaulting to Private.
   const newPage = (teamspaceId: string | null = null) => {
     setCreating("page");
-    startTransition(async () => {
-      const p = await createPage(null, "", "page", teamspaceId);
-      if (p) router.push(workspacePageHref("staging", p));
-      broadcastWorkspaceTreeChanged();
-      router.refresh();
-      setCreating(null);
+    // Optimistic: allocate the id client-side and navigate immediately; the
+    // single-insert create runs in the background with the same id, so the
+    // detail page finds the row when it mounts. Mirrors handleAddRowBlank in
+    // database-table-view — avoids blocking on the cross-region round-trip
+    // (Vercel hnd1 ↔ Supabase ap-south-1) the user used to stare through.
+    const newId = crypto.randomUUID();
+    router.push(workspacePageHref("staging", { id: newId, title: "" }));
+    void createPage(null, "", "page", teamspaceId, newId).then((p) => {
+      if (p) {
+        broadcastWorkspaceTreeChanged();
+      } else {
+        // The optimistic push already moved us to the new URL but the row
+        // never landed — surface it instead of leaving a blank 404-on-reload.
+        toast.error("Couldn't create the page", {
+          id: "page-create-failed",
+          description: "It didn't save. Please try again.",
+        });
+      }
     });
+    setCreating(null);
   };
   const newDatabase = (teamspaceId: string | null = null) => {
     setCreating("db");
+    // A database create does extra setup (default view + properties), so
+    // optimistic navigation could abort it mid-insert — await first, then
+    // navigate (same split as createDatabaseRowFromTemplate). The redundant
+    // router.refresh() is dropped: we're leaving the home, and the sidebar
+    // updates via the broadcast below without another server round-trip.
     startTransition(async () => {
       const d = await createDatabase(null, "Untitled", undefined, teamspaceId);
       if (d) router.push(workspacePageHref("staging", d));
       broadcastWorkspaceTreeChanged();
-      router.refresh();
       setCreating(null);
     });
   };
