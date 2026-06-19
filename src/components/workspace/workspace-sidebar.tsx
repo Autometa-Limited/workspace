@@ -92,7 +92,6 @@ import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
 import { WorkspaceSearchDialog } from "./workspace-search-dialog";
-import { ManageTeamspaceMembersDialog } from "./manage-teamspace-members-dialog";
 import { InviteWorkspaceMembersDialog } from "./invite-workspace-members-dialog";
 import { WorkspaceSwitcher } from "./workspace-switcher";
 import { START_TOUR_EVENT } from "./workspace-tour";
@@ -564,11 +563,6 @@ export function WorkspaceSidebar({
   // Workspace (org-level) invite dialog — invite people to the whole workspace,
   // distinct from teamspace member management below.
   const [inviteWorkspaceOpen, setInviteWorkspaceOpen] = useState(false);
-  // Which teamspace's members are being managed (null = dialog closed).
-  const [manageMembersFor, setManageMembersFor] = useState<{
-    id: string;
-    name: string;
-  } | null>(null);
   // Which create action is mid-flight, so its trigger can show a spinner during
   // the ~2s create+navigate round trip instead of looking frozen.
   const [creating, setCreating] = useState<null | "page" | "db">(null);
@@ -1115,26 +1109,11 @@ export function WorkspaceSidebar({
                   )
                 }
                 action={
-                  <div className="flex items-center gap-0.5">
-                    {/* Always-visible Members button — adding/removing people
-                        shouldn't be buried in a hover-only menu. */}
-                    <button
-                      type="button"
-                      aria-label={`Members of ${ts.name}`}
-                      title="Members"
-                      onClick={() =>
-                        setManageMembersFor({ id: ts.id, name: ts.name })
-                      }
-                      className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    >
-                      <Users className="h-3.5 w-3.5" />
-                    </button>
-                    <CreateMenu
-                      ariaLabel={`Add to ${ts.name}`}
-                      onNewPage={() => newPageInTeamspace(ts.id)}
-                      onNewDatabase={() => newDatabaseInTeamspace(ts.id)}
-                    />
-                  </div>
+                  <CreateMenu
+                    ariaLabel={`Add to ${ts.name}`}
+                    onNewPage={() => newPageInTeamspace(ts.id)}
+                    onNewDatabase={() => newDatabaseInTeamspace(ts.id)}
+                  />
                 }
               >
                 {items.length > 0 ? (
@@ -1251,16 +1230,6 @@ export function WorkspaceSidebar({
           workspaceName={orgSlug}
           canManage={canRenameCurrent}
         />
-        {manageMembersFor && (
-          <ManageTeamspaceMembersDialog
-            open={!!manageMembersFor}
-            onOpenChange={(o) => {
-              if (!o) setManageMembersFor(null);
-            }}
-            teamspaceId={manageMembersFor.id}
-            teamspaceName={manageMembersFor.name}
-          />
-        )}
       </aside>
     </TreeContext.Provider>
   );
