@@ -14,14 +14,19 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 const never = (..._a: unknown[]) => new Promise<never>(() => {});
 const getWorkspacePage = vi.fn(never);
 const getDatabaseProperties = vi.fn(never);
-const getDatabaseRows = vi.fn(never);
+// Embed now bounds its first paint via getDatabaseRowsFirstPage and streams
+// the rest via getDatabaseRowsPage; hang the first-page fetch so the embed
+// stays in its loading state for the slow-notice assertion.
+const getDatabaseRowsFirstPage = vi.fn(never);
+const getDatabaseRowsPage = vi.fn(never);
 const getDatabaseViews = vi.fn(never);
 const getDatabaseTemplates = vi.fn(never);
 
 vi.mock("@/lib/actions/workspace", () => ({
   getWorkspacePage: (...a: unknown[]) => getWorkspacePage(...a),
   getDatabaseProperties: (...a: unknown[]) => getDatabaseProperties(...a),
-  getDatabaseRows: (...a: unknown[]) => getDatabaseRows(...a),
+  getDatabaseRowsFirstPage: (...a: unknown[]) => getDatabaseRowsFirstPage(...a),
+  getDatabaseRowsPage: (...a: unknown[]) => getDatabaseRowsPage(...a),
   getDatabaseViews: (...a: unknown[]) => getDatabaseViews(...a),
   getDatabaseTemplates: (...a: unknown[]) => getDatabaseTemplates(...a),
 }));

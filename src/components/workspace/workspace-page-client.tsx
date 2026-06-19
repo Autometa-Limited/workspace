@@ -1782,34 +1782,63 @@ export function WorkspacePageClient({
     (async () => {
       const {
         getDatabaseProperties,
-        getDatabaseRows,
+        getDatabaseRowsFirstPage,
+        getDatabaseRowsPage,
         getDatabaseViews,
         getDatabaseTemplates,
       } = await import("@/lib/actions/workspace");
       for (const stub of childDatabaseStubs) {
         void (async () => {
-          const [propsData, rowsData, viewsData, templatesData] =
+          const [propsData, firstPage, viewsData, templatesData] =
             await Promise.all([
               getDatabaseProperties(stub.id),
-              getDatabaseRows(stub.id),
+              // Bounded first paint; remaining rows stream in via chunks below
+              // (matches the main database page / embed) instead of one
+              // unbounded select-all.
+              getDatabaseRowsFirstPage(stub.id, 100),
               getDatabaseViews(stub.id),
               getDatabaseTemplates(stub.id, stub.org_id),
             ]);
           if (cancelled) return;
-          setInlineDatabases((prev) => {
-            const without = prev.filter((d) => d.page.id !== stub.id);
-            return [
-              ...without,
-              {
-                page: stub,
-                properties: propsData,
-                rows: rowsData.rows,
-                values: rowsData.values,
-                views: viewsData,
-                templates: templatesData,
-              },
-            ];
-          });
+          const upsert = (
+            rows: WorkspacePage[],
+            values: Record<string, Record<string, unknown>>,
+          ) =>
+            setInlineDatabases((prev) => {
+              const without = prev.filter((d) => d.page.id !== stub.id);
+              return [
+                ...without,
+                {
+                  page: stub,
+                  properties: propsData,
+                  rows,
+                  values,
+                  views: viewsData,
+                  templates: templatesData,
+                },
+              ];
+            });
+          upsert(firstPage.rows, firstPage.values);
+          if (firstPage.complete === false) {
+            let allRows = firstPage.rows;
+            let allValues = firstPage.values;
+            let offset = 0;
+            for (let i = 0; i < 5000 && !cancelled; i++) {
+              const next = await getDatabaseRowsPage(stub.id, offset, 200);
+              if (cancelled) return;
+              if (next.rows.length > 0) {
+                const seen = new Set(allRows.map((r) => r.id));
+                const fresh = next.rows.filter((r) => !seen.has(r.id));
+                if (fresh.length) {
+                  allRows = [...allRows, ...fresh];
+                  allValues = { ...allValues, ...next.values };
+                  upsert(allRows, allValues);
+                }
+                offset += next.rows.length;
+              }
+              if (!next.hasMore) break;
+            }
+          }
         })();
       }
     })();
