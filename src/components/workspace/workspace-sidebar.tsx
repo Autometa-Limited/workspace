@@ -92,7 +92,6 @@ import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
 import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
 import { WorkspaceSearchDialog } from "./workspace-search-dialog";
-import { InviteWorkspaceMembersDialog } from "./invite-workspace-members-dialog";
 import { WorkspaceSwitcher } from "./workspace-switcher";
 import { START_TOUR_EVENT } from "./workspace-tour";
 import { RenderStoredIcon } from "./render-stored-icon";
@@ -560,9 +559,6 @@ export function WorkspaceSidebar({
       supabase.removeChannel(channel);
     };
   }, [sidebarUserId]);
-  // Workspace (org-level) invite dialog — invite people to the whole workspace,
-  // distinct from teamspace member management below.
-  const [inviteWorkspaceOpen, setInviteWorkspaceOpen] = useState(false);
   // Which create action is mid-flight, so its trigger can show a spinner during
   // the ~2s create+navigate round trip instead of looking frozen.
   const [creating, setCreating] = useState<null | "page" | "db">(null);
@@ -1180,10 +1176,6 @@ export function WorkspaceSidebar({
               Settings
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" side="top" className="w-52">
-              <DropdownMenuItem onClick={() => setInviteWorkspaceOpen(true)}>
-                <Users className="mr-2 h-4 w-4" /> Invite members
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() =>
                   window.dispatchEvent(new Event(START_TOUR_EVENT))
@@ -1223,12 +1215,6 @@ export function WorkspaceSidebar({
           open={teamspaceOpen}
           onOpenChange={setTeamspaceOpen}
           onSubmit={submitTeamspace}
-        />
-        <InviteWorkspaceMembersDialog
-          open={inviteWorkspaceOpen}
-          onOpenChange={setInviteWorkspaceOpen}
-          workspaceName={orgSlug}
-          canManage={canRenameCurrent}
         />
       </aside>
     </TreeContext.Provider>
