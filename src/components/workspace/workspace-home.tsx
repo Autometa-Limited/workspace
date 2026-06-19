@@ -38,6 +38,7 @@ import { workspacePageHref } from "@/lib/utils/page-slug";
 import { WorkspaceThemePicker } from "./workspace-theme-picker";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { useRoomPrefetch } from "./use-room-prefetch";
+import { toastDeleteDenied } from "./delete-denied-toast";
 import { Display, SectionLabel } from "./typography";
 import { WorkspaceIllustration } from "./workspace-illustration";
 import { useConfirm } from "./confirm-dialog";
@@ -258,8 +259,6 @@ export function WorkspaceHome({
   // friendly toast below.
   const userCtx = useUserSafe();
   const isOwner = userCtx?.user?.role === "org_owner";
-  const CANT_DELETE_MSG =
-    "Nice try 😄 — you can only delete pages you created. Ask the workspace owner to remove this one.";
 
   const isGone = (id: string) => removed.has(id);
   const hide = (ids: string[]) =>
@@ -295,7 +294,7 @@ export function WorkspaceHome({
         router.refresh();
       } else {
         unhide([id]);
-        toast.error(CANT_DELETE_MSG);
+        toastDeleteDenied();
       }
     });
   };
