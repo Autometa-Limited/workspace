@@ -914,7 +914,14 @@ export function WorkspaceSidebar({
           <div className="mx-2 mb-2 mt-1.5 flex items-center gap-0.5 rounded-xl border border-dashed border-border/70 p-1">
             <button
               type="button"
-              onClick={() => setView("pages")}
+              onClick={() => {
+                // Home should both show the pages tree in the sidebar AND take
+                // the main view back to the workspace home — clicking it from a
+                // sub-page used to only switch the sidebar panel, leaving the
+                // open page on screen (read as "Home isn't clickable").
+                setView("pages");
+                router.push("/workspace");
+              }}
               title="Home"
               className={cn(
                 "group flex items-center rounded-lg border-2 border-dashed px-1.5 py-1 text-sm transition-colors hover:bg-muted",
