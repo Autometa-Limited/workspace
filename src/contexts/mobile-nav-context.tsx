@@ -3,7 +3,6 @@
 import { createContext, useContext, useMemo, ReactNode } from "react";
 import type { CurrentUser } from "@/lib/actions/user";
 import type { Organization } from "@/lib/actions/organizations";
-import type { Team } from "@/lib/types/teams";
 import type {
   WorkspacePage,
   WorkspaceTeamspace,
@@ -14,7 +13,6 @@ export interface MobileNavContextType {
   organizations?: Organization[];
   currentOrg?: Organization | null;
   orgSlug?: string;
-  teams?: Team[];
   workspacePages?: WorkspacePage[];
   teamspaces?: WorkspaceTeamspace[];
   favoritePages?: WorkspacePage[];
@@ -29,7 +27,6 @@ export function MobileNavProvider({
   organizations,
   currentOrg,
   orgSlug,
-  teams,
   workspacePages,
   teamspaces,
   favoritePages,
@@ -44,7 +41,6 @@ export function MobileNavProvider({
       organizations,
       currentOrg,
       orgSlug,
-      teams,
       workspacePages,
       teamspaces,
       favoritePages,
@@ -55,7 +51,6 @@ export function MobileNavProvider({
       organizations,
       currentOrg,
       orgSlug,
-      teams,
       workspacePages,
       teamspaces,
       favoritePages,

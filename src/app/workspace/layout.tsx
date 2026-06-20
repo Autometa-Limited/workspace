@@ -5,7 +5,6 @@ import {
   getTeamspaces,
   getFavoritePages,
 } from "@/lib/data/workspace";
-import { getUserVisibleTeamsForUser } from "@/lib/actions/teams";
 import { getMyWorkspacePreferences } from "@/lib/actions/workspace-preferences";
 import { getWorkspaceTheme } from "@/lib/workspace/themes";
 import { UserProvider } from "@/contexts/user-context";
@@ -29,10 +28,9 @@ export default async function WorkspaceLayout({
 }) {
   const { id: orgId, slug: orgSlug, org, user } = await resolveWorkspaceOrg();
 
-  const [organizations, teams, pages, teamspaces, favorites, prefs] =
+  const [organizations, pages, teamspaces, favorites, prefs] =
     await Promise.all([
       getOrganizations(),
-      user ? getUserVisibleTeamsForUser(user) : Promise.resolve([]),
       getWorkspaceTree(orgId),
       getTeamspaces(orgId),
       getFavoritePages(orgId),
@@ -51,7 +49,6 @@ export default async function WorkspaceLayout({
     organizations,
     currentOrg: org,
     orgSlug,
-    teams,
     workspacePages: undefined,
     teamspaces: undefined,
     favoritePages: undefined,

@@ -1,8 +1,7 @@
 "use server";
 
 import { createAdminClient } from "@/lib/supabase/server";
-import { getServerContext } from "@/lib/core/context";
-import { isOwner } from "@/lib/core/context";
+import { getServerContext, isOwner } from "@/lib/workspace/server-context";
 import { getCurrentUser } from "@/lib/data/common";
 import { type ActionResult, success, error } from "@/lib/types/actions";
 import {
