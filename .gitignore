@@ -47,3 +47,12 @@ yarn-error.log*
 /playwright-report
 /blob-report
 /playwright/.cache
+
+# Local diagnostic/screenshot scratch (not for the repo)
+audit/diag/
+audit/pr-shots/
+scripts/diag-*.mjs
+scripts/shot*.mjs
+scripts/pr-shots.mjs
+scripts/prof.mjs
+scripts/view-img.mjs
