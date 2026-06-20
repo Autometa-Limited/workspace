@@ -79,3 +79,43 @@ Deployed to https://autometa-workspace.vercel.app from `main` (build clean,
 - PR #16 merged → `main` synced → built → deployed.
 - Migrations: all 7 applied (00001 `home_illustration` applied via MCP this
   session; 00002–00007 already present).
+
+---
+
+## D. Pending after the 2026-06-19 (evening) session
+
+That session shipped PR #17 (row virtualization, member delete permissions,
+invite/sidebar UX, invite notification) → merged to `main` → deployed. These
+items were NOT done and are parked here:
+
+### Blocked
+- [ ] **DB region move → Tokyo (`ap-northeast-1`)** — the real fix for the
+  create/load slowness (currently Vercel Tokyo ↔ Supabase Mumbai cross-region).
+  BLOCKED on Autometa Supabase org create-permission (owner = Maryam). Plan:
+  `audit/DB-REGION-MOVE-PLAN-2026-06-19.md`.
+
+### Bugs / investigations
+- [ ] **Page typing lag** (reported on all pages). `content-visibility: auto` is
+  present + saves are debounced. Next: try `.bn-block-outer:focus-within {
+  content-visibility: visible }` and profile to find the real cause.
+- [ ] **Invited-member deactivation root-cause** — invited member `c9dfe88d` went
+  `is_active=false` (invite creates active; `access_expires_at` was null). What
+  deactivated it? Still unexplained.
+- [ ] **Re-test invite flow clean** — maryams91101 was fully wiped (auth + people
+  + own empty org + invites). Re-invite → Google sign-in → confirm single org
+  (no duplicate), correct inbox, and the "X invited you" notification.
+
+### Architecture / UX improvements (not bugs)
+- [ ] **Default-org resolution** for multi-membership users — prefer last-selected
+  / most-recent / invited org, not the user's oldest own org (so invitees land
+  in the invited workspace, not their empty self-serve one). Idempotency itself
+  is sound; this is about which org you default into.
+- [ ] **Disambiguate same-named orgs** in the workspace switcher (show owner /
+  email) — two orgs can auto-derive the same name from the display name.
+
+### Consistency / cleanup
+- [ ] **Extend delete-denied UX** — the dashed cheeky `toastDeleteDenied()` +
+  owner-only delete hiding currently only apply on the home. Plug into the
+  sidebar per-page delete, page-header delete, and table/board row delete.
+- [ ] **Virtualize the share-page row fetch** (`/share/[token]`) — last unbounded
+  `database_rows` read (server-rendered public view; adapt the chunked approach).

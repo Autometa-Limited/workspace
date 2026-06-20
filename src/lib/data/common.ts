@@ -17,12 +17,10 @@ import {
   getEffectiveOrgId as _getEffectiveOrgId,
   getOrganizations as _getOrganizations,
 } from "@/lib/actions/organizations";
-import { getUserVisibleTeams as _getUserVisibleTeams } from "@/lib/actions/teams";
 
 export const getCurrentUser = cache(_getCurrentUser);
 export const getCurrentUserForOrg = cache(_getCurrentUserForOrg);
 export const getOrgIdBySlug = cache(_getOrgIdBySlug);
 export const getOrganizationBySlug = cache(_getOrganizationBySlug);
 export const getEffectiveOrgId = cache(_getEffectiveOrgId);
-export const getUserVisibleTeams = cache(_getUserVisibleTeams);
 export const getOrganizations = cache(_getOrganizations);

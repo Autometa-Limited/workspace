@@ -14,20 +14,14 @@ vi.mock("@/lib/actions/organizations", () => ({
   getEffectiveOrgId: vi.fn(),
   getOrganizations: vi.fn(),
 }));
-vi.mock("@/lib/actions/teams", () => ({
-  getUserVisibleTeams: vi.fn(),
-}));
-
 import * as user from "@/lib/actions/user";
 import * as orgs from "@/lib/actions/organizations";
-import * as teams from "@/lib/actions/teams";
 import {
   getCurrentUser,
   getCurrentUserForOrg,
   getOrgIdBySlug,
   getOrganizationBySlug,
   getEffectiveOrgId,
-  getUserVisibleTeams,
   getOrganizations,
 } from "../common";
 
@@ -72,14 +66,6 @@ describe("data/common pass-through cache wrappers", () => {
     const out = await getEffectiveOrgId();
     expect(orgs.getEffectiveOrgId).toHaveBeenCalledWith();
     expect(out).toBe("o9");
-  });
-
-  it("getUserVisibleTeams delegates with no arguments", async () => {
-    const t = [{ id: "t1", name: "Eng" }];
-    vi.mocked(teams.getUserVisibleTeams).mockResolvedValue(t as never);
-    const out = await getUserVisibleTeams();
-    expect(teams.getUserVisibleTeams).toHaveBeenCalledWith();
-    expect(out).toBe(t);
   });
 
   it("getOrganizations delegates with no arguments", async () => {
