@@ -56,3 +56,4 @@ scripts/shot*.mjs
 scripts/pr-shots.mjs
 scripts/prof.mjs
 scripts/view-img.mjs
+scripts/diag-cov.cjs
