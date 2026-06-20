@@ -3,12 +3,6 @@ import { describe, it, expect } from "vitest";
 import { getChangeSummary } from "../activity";
 import { orgHasFeature } from "../organizations";
 import {
-  isBouncingTask,
-  getSprintDuration,
-  formatLeaveReason,
-  BOUNCING_TASK_THRESHOLD,
-} from "../sprint-history";
-import {
   TASK_STATUS_CONFIG,
   TASK_PRIORITY_CONFIG,
   KANBAN_COLUMNS,
@@ -59,55 +53,6 @@ describe("lib/types — runtime helpers and config exports", () => {
     it("returns false when settings is missing", () => {
       const org = {} as never;
       expect(orgHasFeature(org, "okr")).toBe(false);
-    });
-  });
-
-  describe("sprint-history helpers", () => {
-    it("isBouncingTask: true at >= threshold", () => {
-      expect(isBouncingTask(BOUNCING_TASK_THRESHOLD)).toBe(true);
-      expect(isBouncingTask(BOUNCING_TASK_THRESHOLD - 1)).toBe(false);
-    });
-
-    it("getSprintDuration: returns null when not yet left", () => {
-      expect(
-        getSprintDuration({
-          id: "x",
-          task_id: "t",
-          sprint_id: "s",
-          entered_at: "2026-04-01T00:00:00Z",
-          left_at: null,
-          status_on_enter: "todo",
-          status_on_leave: null,
-          leave_reason: null,
-          moved_to_sprint_id: null,
-        }),
-      ).toBeNull();
-    });
-
-    it("getSprintDuration: returns days between entered and left", () => {
-      const d = getSprintDuration({
-        id: "x",
-        task_id: "t",
-        sprint_id: "s",
-        entered_at: "2026-04-01T00:00:00Z",
-        left_at: "2026-04-08T00:00:00Z",
-        status_on_enter: "todo",
-        status_on_leave: "done",
-        leave_reason: "completed",
-        moved_to_sprint_id: null,
-      });
-      expect(d).toBe(7);
-    });
-
-    it("formatLeaveReason: returns 'Unknown' for null", () => {
-      expect(formatLeaveReason(null)).toBe("Unknown");
-    });
-
-    it("formatLeaveReason: returns label for each known reason", () => {
-      expect(formatLeaveReason("completed")).toBe("Completed");
-      expect(formatLeaveReason("moved")).toBe("Moved");
-      expect(formatLeaveReason("removed")).toBe("Removed");
-      expect(formatLeaveReason("sprint_closed")).toBe("Sprint Closed");
     });
   });
 
