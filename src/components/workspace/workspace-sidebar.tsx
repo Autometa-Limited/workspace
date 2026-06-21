@@ -144,6 +144,7 @@ function CollapsibleGroup({
   defaultOpen = false,
   action,
   icon,
+  href,
   children,
 }: {
   label: string;
@@ -152,24 +153,40 @@ function CollapsibleGroup({
   // When provided, the icon shows by default and swaps to the expand chevron
   // on hover (Notion-style). Without it, the chevron is always shown.
   icon?: React.ReactNode;
+  // When provided, the label becomes a link (navigates) while the icon still
+  // toggles the group — Notion-style "click name to open, chevron to expand".
+  href?: string;
   children: React.ReactNode;
 }) {
   return (
     <Collapsible defaultOpen={defaultOpen} className="group/cg">
       <div className="flex items-center justify-between pr-1">
-        <CollapsibleTrigger className="flex flex-1 items-center gap-1.5 rounded px-2 py-1 text-xs font-bold uppercase tracking-wide text-foreground hover:bg-muted">
-          {icon ? (
-            <span className="relative flex h-[18px] w-[18px] shrink-0 items-center justify-center">
-              <span className="flex items-center justify-center transition-opacity group-hover/cg:opacity-0">
-                {icon}
+        <div className="flex flex-1 items-center gap-1.5 rounded px-2 py-1 text-xs font-bold uppercase tracking-wide text-foreground hover:bg-muted">
+          <CollapsibleTrigger
+            className="flex shrink-0 items-center"
+            aria-label={`Toggle ${label}`}
+          >
+            {icon ? (
+              <span className="relative flex h-[18px] w-[18px] shrink-0 items-center justify-center">
+                <span className="flex items-center justify-center transition-opacity group-hover/cg:opacity-0">
+                  {icon}
+                </span>
+                <ChevronRight className="absolute inset-0 m-auto h-3.5 w-3.5 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/cg:opacity-100 group-data-[state=open]/cg:rotate-90" />
               </span>
-              <ChevronRight className="absolute inset-0 m-auto h-3.5 w-3.5 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/cg:opacity-100 group-data-[state=open]/cg:rotate-90" />
-            </span>
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/cg:rotate-90" />
+            )}
+          </CollapsibleTrigger>
+          {href ? (
+            <Link href={href} title={label} className="flex-1 truncate">
+              {label}
+            </Link>
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/cg:rotate-90" />
+            <CollapsibleTrigger className="flex-1 truncate text-left">
+              {label}
+            </CollapsibleTrigger>
           )}
-          <span className="truncate">{label}</span>
-        </CollapsibleTrigger>
+        </div>
         {action}
       </div>
       <CollapsibleContent className="mt-0.5 space-y-0.5">
@@ -1104,6 +1121,7 @@ export function WorkspaceSidebar({
               <CollapsibleGroup
                 key={ts.id}
                 label={ts.name}
+                href={`/workspace/teamspace/${ts.id}`}
                 icon={
                   ts.icon ? (
                     <RenderStoredIcon value={ts.icon} size={18} />
