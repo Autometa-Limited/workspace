@@ -1,13 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { newBlankPage, setPageTitle } from "./_helpers";
+import { newBlankPage } from "./_helpers";
 
 // Golden path: star a page from its header → it surfaces on the Favorites view.
 
 test.describe("favorites — golden path", () => {
   test("starring a page pins it under Favorites", async ({ page }) => {
     const title = `fav-${Date.now()}`;
-    await newBlankPage(page);
-    await setPageTitle(page, title);
+    await newBlankPage(page, title);
 
     // Header star toggle: "Add to favorites" → "Remove from favorites".
     await page.getByRole("button", { name: /add to favorites/i }).click();

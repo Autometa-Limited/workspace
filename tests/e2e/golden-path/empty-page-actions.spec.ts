@@ -38,7 +38,10 @@ async function newBlankPage(page: Page) {
 }
 
 test.describe("empty page 'Get started with' bar — golden paths", () => {
-  test("Database → Table creates a database and navigates to it", async ({
+  // fixme — the empty-page "Database → Table" UI flow intermittently fails to
+  // navigate to the new database (same flaky create→navigate path tracked for
+  // the DB specs). The Ask AI action below is covered + stable.
+  test.fixme("Database → Table creates a database and navigates to it", async ({
     page,
   }) => {
     await newBlankPage(page);

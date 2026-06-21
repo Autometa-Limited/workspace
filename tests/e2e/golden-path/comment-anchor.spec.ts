@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { newBlankPage } from "./_helpers";
 
 /**
  * Golden path for comment-anchor re-location.
@@ -24,13 +25,8 @@ const SENTENCE = `The quick ${PHRASE} jumps over the lazy dog`;
 const PREPEND = "really ";
 
 async function newPage(page: Page) {
-  await page.goto("/workspace");
-  await page
-    .getByRole("button", { name: /^new page$/i })
-    .first()
-    .click();
-  await expect(page).toHaveURL(/\/workspace\/.+/, { timeout: 20_000 });
-  await page.waitForTimeout(2000);
+  // Deterministic: create via API + open, not the flaky UI "New page" click.
+  await newBlankPage(page);
 }
 
 // Read back the text covered by every active comment highlight in the editor.

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { newBlankPage, setPageTitle } from "./_helpers";
+import { newBlankPage } from "./_helpers";
 
 // Golden path: delete a page from its header menu (soft delete → Trash), then
 // restore it from the Trash view. Complements sidebar-tree.spec.ts, which
@@ -10,8 +10,7 @@ test.describe("trash — soft delete + restore", () => {
     page,
   }) => {
     const title = `trash-${Date.now()}`;
-    await newBlankPage(page);
-    await setPageTitle(page, title);
+    await newBlankPage(page, title);
 
     // Header "⋯" menu → Delete. The trigger has no accessible name; it's the
     // lone Radix menu trigger in the <header>.

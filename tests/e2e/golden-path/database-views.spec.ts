@@ -1,42 +1,27 @@
 import { test, expect } from "@playwright/test";
-import { newBlankPage, insertInlineDatabase } from "./_helpers";
+import { createDatabaseViaApi } from "./_helpers";
 
-// Golden path: a database exposes switchable views. We add a Board view via the
-// Add-view dialog. The dialog is driven on the FULL database page (reached from
-// the inline embed's title link) rather than inside the inline embed, where a
-// known Radix-dialog-vs-ProseMirror focus conflict keeps the menu from opening.
+// Golden path: a database exposes switchable views. Create a functional database
+// via the API, open its full page (no inline-embed Radix-dialog conflict), add a
+// Board view via the Add-view dialog, and confirm a switchable Board view tab.
 
-// NOTE: marked fixme — the add-Board-view flow can't be driven reliably yet.
-// Inside the inline embed the Add-view dialog won't open (known Radix-dialog vs
-// ProseMirror focus conflict, project_embed_radix_focus_bug), and navigating to
-// the full DB page is itself flaky (the route intermittently redirects back to
-// /workspace home). The spec body is the intended coverage; unskip once either
-// the embed dialog focus bug or the DB-page route stability is fixed.
+// NOTE: fixme — same blocker as database-search: an API-provisioned database
+// page redirects to /workspace home instead of rendering its view toolbar, so
+// the Add-view flow can't be reached headlessly yet.
 test.describe("database views — add a Board view", () => {
   test.fixme("the Add-view dialog creates a switchable Board view", async ({
     page,
   }) => {
-    // Multi-step (create page → insert embed → navigate to the DB page, which
-    // cold-compiles its own route) — give it a generous budget.
-    test.slow();
+    const { id } = await createDatabaseViaApi();
+    await page.goto(`/workspace/${id}`, { waitUntil: "domcontentloaded" });
 
-    await newBlankPage(page);
-    await insertInlineDatabase(page);
+    // Default Table view tab renders.
+    await expect(
+      page.getByRole("tab", { name: /table/i }).first(),
+    ).toBeVisible({ timeout: 25_000 });
 
-    // Open the full database page. Clicking the embed's title link is swallowed
-    // by the BlockNote editor, so read its href and navigate directly.
-    const href = await page
-      .getByRole("link", { name: /untitled database/i })
-      .first()
-      .getAttribute("href");
-    expect(href).toBeTruthy();
-    await page.goto(href!, { waitUntil: "domcontentloaded" });
-
-    // Toolbar "+" Add view → the Add View dialog (works off the embed).
-    const addView = page.getByRole("button", { name: "Add view" });
-    await expect(addView).toBeVisible({ timeout: 20_000 });
-    await addView.click();
-
+    // Toolbar "+" Add view → the Add View dialog.
+    await page.getByRole("button", { name: "Add view" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
 

@@ -1,4 +1,10 @@
 import { defineConfig, devices } from "@playwright/test";
+import dotenv from "dotenv";
+
+// Load .env.local into the test-runner process so helpers can use the Supabase
+// service role for deterministic page setup (the dev server gets these via Next,
+// but the Playwright process otherwise wouldn't).
+dotenv.config({ path: ".env.local" });
 
 // E2E config for the standalone workspace. No auth/login — the app runs in the
 // no-login test mode (fixed staging identity), so specs hit /workspace directly.
