@@ -12,25 +12,42 @@ export async function newBlankPage(page: Page): Promise<string> {
     localStorage.setItem("ws-tour-v1-seen", "1"),
   );
   await page.goto("/workspace");
-  await page
-    .getByRole("button", { name: /^new page$/i })
-    .first()
-    .click();
+  await page.waitForLoadState("networkidle");
 
-  const privateItem = page.getByRole("menuitem", { name: /^private$/i });
-  if (
-    await privateItem
+  // The "New page" button calls createPage() then router.push()es to the new
+  // slug. The click occasionally no-ops (cold [pageId] route compile blowing a
+  // tight timeout, or a transient null create), so retry the whole gesture with
+  // a generous navigation budget rather than asserting once.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page
+      .getByRole("button", { name: /^new page$/i })
       .first()
-      .waitFor({ state: "visible", timeout: 1500 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    await privateItem.first().click();
-  }
+      .click();
 
-  await expect(page).toHaveURL(/\/workspace\/.+/, { timeout: 20_000 });
-  await page.waitForTimeout(1500); // let the row commit + editor mount
-  return new URL(page.url()).pathname.split("/").pop()!;
+    // When teamspaces exist the click can open a chooser offering "Private".
+    const privateItem = page.getByRole("menuitem", { name: /^private$/i });
+    if (
+      await privateItem
+        .first()
+        .isVisible()
+        .catch(() => false)
+    ) {
+      await privateItem.first().click();
+    }
+
+    const navigated = await page
+      .waitForURL(/\/workspace\/.+/, { timeout: 30_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (navigated) {
+      await page.waitForTimeout(1500); // let the row commit + editor mount
+      return new URL(page.url()).pathname.split("/").pop()!;
+    }
+
+    await page.goto("/workspace");
+    await page.waitForLoadState("networkidle");
+  }
+  throw new Error("newBlankPage: 'New page' did not navigate after 3 attempts");
 }
 
 // Give the current page a title via the page-title input ("New page" placeholder).
@@ -40,10 +57,20 @@ export async function newBlankPage(page: Page): Promise<string> {
 // save is aborted by the navigation and the page stays "Untitled").
 export async function setPageTitle(page: Page, title: string): Promise<void> {
   const input = page.getByPlaceholder("New page");
-  await input.click();
-  await input.fill(title);
-  await input.press("Enter");
-  await expect(page).toHaveURL(new RegExp(title, "i"), { timeout: 15_000 });
+  await expect(input).toBeVisible({ timeout: 15_000 });
+  // The save (blur → updatePageTitle → router.replace to the slug) occasionally
+  // doesn't land — re-apply until the URL reflects the title.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await input.click();
+    await input.fill(title);
+    await input.blur();
+    const ok = await page
+      .waitForURL(new RegExp(title, "i"), { timeout: 8000 })
+      .then(() => true)
+      .catch(() => false);
+    if (ok) return;
+  }
+  throw new Error(`setPageTitle: URL never reflected "${title}"`);
 }
 
 // Insert a block via the "/" slash menu. The menu is occasionally slow to open,

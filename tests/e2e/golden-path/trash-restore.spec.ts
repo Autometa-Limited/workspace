@@ -20,11 +20,13 @@ test.describe("trash — soft delete + restore", () => {
 
     // Soft delete navigates away; the archive commits async, and the Trash view
     // is a one-shot server fetch — re-navigate until our page shows up.
+    // The innermost div that holds BOTH the title and a Restore button is the
+    // row (.last() = deepest match; .first() would grab an outer container).
     const row = page
       .locator("div")
       .filter({ hasText: title })
       .filter({ has: page.getByRole("button", { name: /^restore$/i }) })
-      .first();
+      .last();
     await expect(async () => {
       await page.goto("/workspace/trash");
       await expect(

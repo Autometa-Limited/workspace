@@ -15,9 +15,12 @@ test.describe("favorites — golden path", () => {
       page.getByRole("button", { name: /remove from favorites/i }),
     ).toBeVisible();
 
+    // toggleFavoritePage is fire-and-forget; navigating immediately would abort
+    // the in-flight write. Give it a beat to commit before leaving the page.
+    await page.waitForTimeout(3000);
+
     // The Favorites route is a one-shot server fetch, so re-navigate until the
-    // toggleFavoritePage write has committed (the optimistic header flip above
-    // can land before the server round-trip finishes).
+    // write is visible (belt-and-suspenders with the settle wait above).
     await expect(async () => {
       await page.goto("/workspace/favorites");
       await expect(

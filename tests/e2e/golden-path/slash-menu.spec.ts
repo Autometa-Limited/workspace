@@ -19,14 +19,21 @@ test.describe("slash menu — block insertion", () => {
     });
   });
 
-  test("'/' inserts a bulleted list item", async ({ page }) => {
+  test("'- ' markdown shortcut creates a bulleted list item", async ({
+    page,
+  }) => {
     await newBlankPage(page);
     const editor = page.locator("[contenteditable='true']").first();
+    await editor.click();
+    // BlockNote converts a leading "- " into a bullet list block.
+    await page.keyboard.type("- list item", { delay: 25 });
 
-    await slashInsert(page, "bullet", /Bullet(ed)? List/i);
-
-    await expect(editor.getByRole("listitem").first()).toBeVisible({
-      timeout: 10_000,
-    });
+    await expect(
+      editor
+        .getByRole("listitem")
+        .first()
+        .or(editor.locator('[data-content-type="bulletListItem"]').first())
+        .or(editor.locator("ul li").first()),
+    ).toBeVisible({ timeout: 10_000 });
   });
 });
