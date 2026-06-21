@@ -1076,9 +1076,12 @@ export function WorkspaceSidebar({
           )}
 
           <div className="mb-1 flex items-center justify-between px-2 pt-2">
-            <span className="text-xs font-bold uppercase tracking-wide text-foreground">
+            <Link
+              href="/workspace/teamspaces"
+              className="rounded px-1 text-xs font-bold uppercase tracking-wide text-foreground hover:bg-muted hover:underline"
+            >
               Teamspaces
-            </span>
+            </Link>
             <DropdownMenu>
               <DropdownMenuTrigger
                 data-tour="add"
