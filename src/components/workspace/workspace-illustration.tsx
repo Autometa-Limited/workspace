@@ -40,7 +40,7 @@ import { cn } from "@/lib/utils";
  */
 
 // Shared responsive width so every mode sizes identically.
-const FIGURE_BOX = "w-44 shrink-0 sm:w-56 md:w-60 lg:w-64";
+export const FIGURE_BOX = "w-44 shrink-0 sm:w-56 md:w-60 lg:w-64";
 
 // Default illustrations (Notioly line-art) as vector masks, served from /public.
 // Traced to SVG (scripts/trace-illustrations.mjs) → crisp at any size; used as a
@@ -52,9 +52,9 @@ const TEAM_MASK = "/illustrations/team.svg"; // #176 "Gestures"
 // applied to, giving a brush-stroke / torn-paper silhouette (like the Canva
 // "brush frame"). Referenced from CSS via `filter: url(#wsp-brush)`. Rendered
 // once, hidden; pure SVG, no dependency.
-const BRUSH_FILTER: React.CSSProperties = { filter: "url(#wsp-brush)" };
+export const BRUSH_FILTER: React.CSSProperties = { filter: "url(#wsp-brush)" };
 
-function BrushDefs() {
+export function BrushDefs() {
   return (
     <svg aria-hidden width="0" height="0" className="absolute h-0 w-0">
       <defs>
@@ -85,7 +85,7 @@ function BrushDefs() {
  * the theme. The backdrop owns a constant aspect ratio and the art is centered,
  * so resizing only scales the frame — the art never distorts.
  */
-function Frame({ children }: { children: React.ReactNode }) {
+export function Frame({ children }: { children: React.ReactNode }) {
   return (
     <div className="relative aspect-[4/3] w-full">
       <div

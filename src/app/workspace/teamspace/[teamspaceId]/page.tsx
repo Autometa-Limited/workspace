@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
 import { getWorkspaceTree, getTeamspaces } from "@/lib/data/workspace";
-import { getMyWorkspacePreferences } from "@/lib/actions/workspace-preferences";
 import { resolveWorkspaceOrg } from "@/lib/workspace/active-org";
 import { TeamspaceHome } from "@/components/workspace/teamspace-home";
 
@@ -14,10 +13,9 @@ export default async function TeamspaceHomePage({
   const { teamspaceId } = await params;
   const { id: orgId } = await resolveWorkspaceOrg();
 
-  const [pages, teamspaces, prefs] = await Promise.all([
+  const [pages, teamspaces] = await Promise.all([
     getWorkspaceTree(orgId),
     getTeamspaces(orgId),
-    getMyWorkspacePreferences(),
   ]);
 
   // getTeamspaces is visibility-filtered, so a missing teamspace means it
@@ -47,7 +45,6 @@ export default async function TeamspaceHomePage({
         icon: teamspace.icon,
       }}
       pages={teamspacePages}
-      initialHomeIllustration={prefs.home_illustration}
     />
   );
 }
