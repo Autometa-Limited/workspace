@@ -61,7 +61,7 @@ function Card({ page }: { page: PageNode }) {
 // Hand-drawn hero accent (the "paper-plane + dashed trail" look): a faint
 // scatter of "+" marks plus an origami plane flying along a dashed loop. Pure
 // decoration — sits behind the hero text, never intercepts clicks.
-function HeroDoodle() {
+export function HeroDoodle() {
   // Deterministic + scatter (no Math.random so SSR/client match).
   const plus = Array.from({ length: 36 }, (_, i) => ({
     left: ((i * 37) % 100),
@@ -88,7 +88,7 @@ function HeroDoodle() {
 
 // Small origami plane + tiny dashed trail, shown inline beside the teamspace
 // name (the "jahaz with the name" look).
-function NamePlane() {
+export function NamePlane() {
   return (
     <svg
       aria-hidden
@@ -117,7 +117,7 @@ function NamePlane() {
 // art): three Polaroid photos pegged to a string, in the common "hanging
 // pictures" motif. currentColor so it tints to the theme; brush filter to match
 // the workspace illustration's hand-drawn frame.
-function HangingPicturesIllustration() {
+export function HangingPicturesIllustration() {
   const cards: { x: number; y: number; rot: number; icon: "scene" | "flower" | "leaf" }[] = [
     { x: 16, y: 44, rot: -8, icon: "scene" },
     { x: 78, y: 56, rot: 5, icon: "flower" },

@@ -3,30 +3,51 @@ import { FolderOpen } from "lucide-react";
 import { getTeamspaces } from "@/lib/data/workspace";
 import { resolveWorkspaceOrg } from "@/lib/workspace/active-org";
 import { RenderStoredIcon } from "@/components/workspace/render-stored-icon";
+import { cn } from "@/lib/utils";
+import { Frame, BrushDefs, FIGURE_BOX } from "@/components/workspace/workspace-illustration";
+import {
+  HeroDoodle,
+  NamePlane,
+  HangingPicturesIllustration,
+} from "@/components/workspace/teamspace-home";
 
-// Index of every teamspace in the workspace — reachable from the sidebar
-// "Teamspaces" header. Each card opens that teamspace's home.
+// Index of every teamspace — reachable from the sidebar "Teamspaces" header.
+// Decorated like the workspace/teamspace home (hero + framed illustration +
+// paper-plane + "+" doodle); each card opens that teamspace's home.
 export default async function TeamspacesIndexPage() {
   const { id: orgId } = await resolveWorkspaceOrg();
   const teamspaces = await getTeamspaces(orgId);
 
   return (
     <div className="mx-auto max-w-5xl px-6 py-10 sm:px-10">
-      <p className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground">
-        Workspace
-      </p>
-      <h1 className="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">
-        Teamspaces
-      </h1>
-      <p
-        className="mt-3 text-lg text-muted-foreground"
-        style={{ fontFamily: "var(--font-body)" }}
-      >
-        Every teamspace in your workspace — open one to see its pages and
-        databases.
-      </p>
+      {/* Hero — same shape as the workspace/teamspace home */}
+      <section className="relative flex flex-col items-start justify-between gap-8 overflow-hidden md:flex-row md:items-center">
+        <HeroDoodle />
+        <div className="relative z-10 max-w-xl">
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground">
+            Workspace
+          </p>
+          <h1 className="mt-4 flex items-center text-4xl font-bold tracking-tight sm:text-5xl">
+            Teamspaces
+            <NamePlane />
+          </h1>
+          <p
+            className="mt-4 text-lg text-muted-foreground"
+            style={{ fontFamily: "var(--font-body)" }}
+          >
+            Every teamspace in your workspace — open one to see its pages and
+            databases.
+          </p>
+        </div>
+        <div className={cn("relative z-10", FIGURE_BOX)}>
+          <BrushDefs />
+          <Frame>
+            <HangingPicturesIllustration />
+          </Frame>
+        </div>
+      </section>
 
-      <hr className="my-10 border-border" />
+      <hr className="my-12 border-border" />
 
       {teamspaces.length === 0 ? (
         <div className="rounded-2xl border-2 border-dashed border-border/70 p-10 text-center text-muted-foreground">
