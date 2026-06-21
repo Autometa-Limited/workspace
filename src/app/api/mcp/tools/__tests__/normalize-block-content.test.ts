@@ -1,29 +1,57 @@
 import { describe, it, expect } from "vitest";
 import { normalizeBlockContent } from "../workspace";
 
-// Guards the MCP content-write fix: page/template `content` is a JSONB array of
-// BlockNote blocks. Clients that send the array JSON-encoded as a string used to
-// have it stored verbatim, so the editor couldn't re-seed and fell back to an
-// empty paragraph. normalizeBlockContent() coerces a JSON string into the array
-// and rejects anything that isn't (or can't become) an array.
+// Guards the MCP content-write fix: page/template/row `content` is a JSONB array
+// of BlockNote blocks. Clients (e.g. a Notion import) send minimal blocks with
+// no id / props / children; stored verbatim, the editor can't load them and the
+// page renders blank. normalizeBlockContent() coerces a JSON string into the
+// array AND normalizes every block into a valid BlockNote block.
 
 describe("normalizeBlockContent", () => {
-  it("passes a real array through unchanged", () => {
-    const blocks = [{ type: "paragraph", content: "hi" }];
-    expect(normalizeBlockContent(blocks)).toEqual({ blocks });
+  it("normalizes a minimal block: adds id, full props, children, inline content", () => {
+    const result = normalizeBlockContent([{ type: "paragraph", content: "hi" }]);
+    expect("blocks" in result).toBe(true);
+    const [b] = (result as { blocks: Record<string, unknown>[] }).blocks;
+    expect(typeof b.id).toBe("string");
+    expect(b.props).toEqual({
+      textColor: "default",
+      backgroundColor: "default",
+      textAlignment: "left",
+    });
+    expect(b.content).toEqual([{ type: "text", text: "hi", styles: {} }]);
+    expect(b.children).toEqual([]);
+  });
+
+  it("fills type-specific props (heading level, checkListItem checked)", () => {
+    const result = normalizeBlockContent([
+      { type: "heading", props: { level: 2 }, content: "Title" },
+      { type: "checkListItem", content: "todo" },
+    ]);
+    const [h, c] = (result as { blocks: Record<string, unknown>[] }).blocks;
+    expect((h.props as Record<string, unknown>).level).toBe(2);
+    expect((c.props as Record<string, unknown>).checked).toBe(false);
+  });
+
+  it("preserves an existing block id instead of regenerating", () => {
+    const result = normalizeBlockContent([
+      { id: "keep-me", type: "paragraph", content: [] },
+    ]);
+    const [b] = (result as { blocks: Record<string, unknown>[] }).blocks;
+    expect(b.id).toBe("keep-me");
   });
 
   it("accepts an empty array", () => {
     expect(normalizeBlockContent([])).toEqual({ blocks: [] });
   });
 
-  it("parses a JSON string of an array (the reported bug)", () => {
-    const blocks = [
-      { type: "heading", content: "Title" },
-      { type: "paragraph", content: "body" },
-    ];
-    const result = normalizeBlockContent(JSON.stringify(blocks));
-    expect(result).toEqual({ blocks });
+  it("parses a JSON string of an array and normalizes it (the reported bug)", () => {
+    const result = normalizeBlockContent(
+      JSON.stringify([{ type: "heading", content: "Title" }]),
+    );
+    const [b] = (result as { blocks: Record<string, unknown>[] }).blocks;
+    expect(b.type).toBe("heading");
+    expect(typeof b.id).toBe("string");
+    expect((b.props as Record<string, unknown>).level).toBe(1);
   });
 
   it("treats an empty / whitespace string as an empty document", () => {
