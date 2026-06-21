@@ -136,10 +136,13 @@ describe("createPageFromTemplate child-content normalization", () => {
     );
     expect(childInsert).toBeDefined();
     const childRow = (childInsert!.payload as Array<{ content: unknown }>)[0];
-    // Normalized: the JSON-string array became a real array, not the raw string.
-    expect(Array.isArray(childRow.content)).toBe(true);
+    // Normalized: the JSON-string array became a real array of valid BlockNote
+    // blocks (type preserved, id added), not the raw string.
+    const content = childRow.content as Array<Record<string, unknown>>;
+    expect(Array.isArray(content)).toBe(true);
     expect(typeof childRow.content).not.toBe("string");
-    expect(childRow.content).toEqual([{ type: "paragraph" }]);
+    expect(content[0].type).toBe("paragraph");
+    expect(typeof content[0].id).toBe("string");
   });
 
   it("returns an error referencing the child title and inserts NO children for unparseable content", async () => {

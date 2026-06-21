@@ -135,13 +135,16 @@ describe("updateWorkspacePage — content normalisation", () => {
 
     const update = captured.find((c) => c.op === "update");
     expect(update?.table).toBe("workspace_pages");
-    // Stored as a real array, NOT the raw string.
-    expect((update?.payload as Record<string, unknown>).content).toEqual(
-      blocks,
+    // Stored as a real array of NORMALIZED blocks (not the raw string): the
+    // types/order are preserved and every block gets a BlockNote id.
+    const stored = (update?.payload as Record<string, unknown>)
+      .content as Array<Record<string, unknown>>;
+    expect(Array.isArray(stored)).toBe(true);
+    expect(stored.map((b) => b.type)).toEqual(["heading", "paragraph"]);
+    expect(stored.every((b) => typeof b.id === "string")).toBe(true);
+    expect(typeof (update?.payload as Record<string, unknown>).content).not.toBe(
+      "string",
     );
-    expect(
-      typeof (update?.payload as Record<string, unknown>).content,
-    ).not.toBe("string");
   });
 
   it("(2) rejects a plain non-JSON string and does NOT write", async () => {
@@ -202,7 +205,7 @@ describe("updateWorkspacePage — content normalisation", () => {
     expect(captured.length).toBe(0);
   });
 
-  it("(5) stores an UNKNOWN/garbage block type VERBATIM (potential editor-crash risk)", async () => {
+  it("(5) normalizes an unknown block type (preserves type, adds id/props/children)", async () => {
     const captured: Captured[] = [];
     const garbage = [{ type: "totally-fake", content: "x" }];
     const supabase = makeSeqSupabase(
@@ -215,14 +218,18 @@ describe("updateWorkspacePage — content normalisation", () => {
       ctx,
       supabase as never,
     );
-    // FINDING: normalizeBlockContent only validates array-ness, not block
-    // schema. An unknown block type is written through unchanged. The BlockNote
-    // editor may fail to re-seed / throw on an unrecognised block type.
+    // normalizeBlockContent keeps an unrecognised type but gives the block a
+    // valid BlockNote shape (id + props + children + inline content) so it can't
+    // crash the editor's load the way a bare {type, content:"x"} could.
     expect(res.error).toBeUndefined();
     const update = captured.find((c) => c.op === "update");
-    expect((update?.payload as Record<string, unknown>).content).toEqual(
-      garbage,
-    );
+    const stored = (update?.payload as Record<string, unknown>)
+      .content as Array<Record<string, unknown>>;
+    expect(stored[0].type).toBe("totally-fake");
+    expect(typeof stored[0].id).toBe("string");
+    expect(stored[0].props).toBeDefined();
+    expect(stored[0].children).toEqual([]);
+    expect(stored[0].content).toEqual([{ type: "text", text: "x", styles: {} }]);
   });
 });
 
