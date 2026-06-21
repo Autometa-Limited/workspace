@@ -1,25 +1,43 @@
 import { test, expect, type Page } from "@playwright/test";
-import { createPageViaApi } from "./_helpers";
 
 // Golden paths for the Notion-native workspace sidebar: a created page shows in
 // the tree with an expand chevron + a per-row ⋯ menu, and Delete removes it
 // optimistically with an Undo toast.
 
-// Deterministic: create via API + reload so the sidebar lists it. Returns the
-// compact id; the sidebar link slug embeds it (titleslug-<compactid>).
+// Create via the sidebar "New page" button — only the createPage server action
+// triggers revalidation, so a direct DB insert never appears in the (Next-
+// cached) sidebar tree; the UI flow does. Navigation can no-op under load, so
+// retry the click, then return the new page's compact id.
 async function createSidebarPage(page: Page): Promise<string> {
-  const { id } = await createPageViaApi();
   await page.goto("/workspace");
   await page.waitForLoadState("networkidle");
-  return id.replace(/-/g, "");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page
+      .locator("aside")
+      .getByRole("button", { name: /^new page$/i })
+      .first()
+      .click();
+    // When teamspaces exist the click opens a chooser — pick "Private".
+    const priv = page.getByRole("menuitem", { name: /^private$/i });
+    if (await priv.first().isVisible().catch(() => false)) {
+      await priv.first().click();
+    }
+    const ok = await page
+      .waitForURL(/\/workspace\/.+/, { timeout: 30_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (ok) {
+      const m = page.url().match(/([0-9a-f]{32})/i);
+      if (m) return m[1].toLowerCase();
+    }
+    await page.goto("/workspace");
+    await page.waitForLoadState("networkidle");
+  }
+  throw new Error("createSidebarPage: New page did not navigate after retries");
 }
 
-// NOTE: fixme — an admin-inserted page isn't reflected in the client-cached
-// sidebar tree on a fresh load (the sidebar hydrates from a cached list and
-// revalidates lazily), and the UI "New page" creation flakes under full-suite
-// load. Unskip once the sidebar lists freshly-created pages deterministically.
 test.describe("workspace sidebar — golden paths", () => {
-  test.fixme("a new page appears in the sidebar with an expand toggle", async ({
+  test("a new page appears in the sidebar with an expand toggle", async ({
     page,
   }) => {
     const slug = await createSidebarPage(page);
@@ -37,7 +55,7 @@ test.describe("workspace sidebar — golden paths", () => {
     ).toBeVisible();
   });
 
-  test.fixme("deleting via the ⋯ menu shows an Undo toast and removes the row", async ({
+  test("deleting via the ⋯ menu shows an Undo toast and removes the row", async ({
     page,
   }) => {
     const slug = await createSidebarPage(page);

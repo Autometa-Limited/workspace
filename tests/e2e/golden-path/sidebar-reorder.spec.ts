@@ -1,5 +1,4 @@
 import { test, expect, type Page } from "@playwright/test";
-import { createPageViaApi } from "./_helpers";
 
 // Golden path: sidebar page rows are drag-reorderable. The reorder math is
 // unit-tested (reorderByIds); the persistence is reorderWorkspacePages. dnd-kit
@@ -7,19 +6,39 @@ import { createPageViaApi } from "./_helpers";
 // here we assert the row is wired as a sortable handle (dnd-kit marks it
 // aria-roledescription="sortable"), which proves the drag affordance is live.
 
-// Create a page via the API (deterministic) and reload so the sidebar lists it.
-// Returns the compact id — the sidebar link slug embeds it (titleslug-<compactid>).
+// Create via the sidebar "New page" button — only the createPage server action
+// revalidates the (Next-cached) sidebar tree, so a direct DB insert never shows;
+// the UI flow does. Navigation can no-op under load, so retry, then return the
+// new page's compact id.
 async function newPage(page: Page): Promise<string> {
-  const { id } = await createPageViaApi();
   await page.goto("/workspace");
   await page.waitForLoadState("networkidle");
-  return id.replace(/-/g, "");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page
+      .locator("aside")
+      .getByRole("button", { name: /^new page$/i })
+      .first()
+      .click();
+    const priv = page.getByRole("menuitem", { name: /^private$/i });
+    if (await priv.first().isVisible().catch(() => false)) {
+      await priv.first().click();
+    }
+    const ok = await page
+      .waitForURL(/\/workspace\/.+/, { timeout: 30_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (ok) {
+      const m = page.url().match(/([0-9a-f]{32})/i);
+      if (m) return m[1].toLowerCase();
+    }
+    await page.goto("/workspace");
+    await page.waitForLoadState("networkidle");
+  }
+  throw new Error("newPage: New page did not navigate after retries");
 }
 
-// NOTE: fixme — same as sidebar-tree: an admin-inserted page isn't listed in
-// the client-cached sidebar on a fresh load, and UI creation flakes under load.
 test.describe("sidebar reorder — golden path", () => {
-  test.fixme("a sidebar page row is a draggable sortable handle", async ({ page }) => {
+  test("a sidebar page row is a draggable sortable handle", async ({ page }) => {
     const compactId = await newPage(page);
 
     await page.locator("aside").getByText("Private", { exact: true }).click();
