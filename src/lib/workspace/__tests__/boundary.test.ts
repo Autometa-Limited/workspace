@@ -46,6 +46,9 @@ function walk(dir: string): string[] {
   for (const name of entries) {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) {
+      // Test files aren't shipped and legitimately reference the OKR impl to
+      // verify the notify wrapper delegates — they don't re-couple the box.
+      if (name === "__tests__") continue;
       out = out.concat(walk(full));
     } else if (/\.(ts|tsx)$/.test(name)) {
       out.push(full);

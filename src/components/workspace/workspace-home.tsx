@@ -533,9 +533,10 @@ export function WorkspaceHome({
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {teams.map((ts) => (
-              <div
+              <Link
                 key={ts.id}
-                className="group relative flex items-center gap-3 rounded-xl border border-border bg-card p-4"
+                href={`/workspace/teamspace/${ts.id}`}
+                className="group relative flex items-center gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-foreground/30"
               >
                 <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
                   {ts.icon ? (
@@ -548,7 +549,15 @@ export function WorkspaceHome({
                   {ts.name}
                 </span>
                 {isOwner && (
-                  <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                  <div
+                    className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100"
+                    onClick={(e) => {
+                      // The ⋯ menu lives inside the card Link — don't let a click
+                      // on it navigate to the teamspace home.
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                  >
                     <DropdownMenu>
                       <DropdownMenuTrigger
                         className="rounded-md border border-border bg-background/80 p-1 text-muted-foreground backdrop-blur hover:bg-muted hover:text-foreground"
@@ -567,7 +576,7 @@ export function WorkspaceHome({
                     </DropdownMenu>
                   </div>
                 )}
-              </div>
+              </Link>
             ))}
           </div>
         </div>

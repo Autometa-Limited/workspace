@@ -155,10 +155,73 @@ async function broadcastRowAndParent(
  * non-parseable input so the tool fails loudly instead of silently wiping a
  * page. An empty string normalises to an empty document.
  */
+// A BlockNote block the editor can actually load needs an `id`, a full `props`
+// object (with the common textColor/textAlignment/backgroundColor + any
+// type-specific prop), and a `children` array. MCP clients (e.g. a Notion
+// import) often send minimal blocks — `{ type, content }` or
+// `{ type, props: { level } }` — with none of those. Stored verbatim into a
+// database_row's `content` (which is read back directly when the page-blocks
+// read flag is off), the editor can't render them and the page shows blank.
+// Normalize every block (recursively) so it's a valid BlockNote block.
+export function normalizeBlock(raw: unknown): Record<string, unknown> {
+  const b =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const type = typeof b.type === "string" ? b.type : "paragraph";
+  const existingProps =
+    b.props && typeof b.props === "object"
+      ? (b.props as Record<string, unknown>)
+      : {};
+  const props: Record<string, unknown> = {
+    textColor: "default",
+    backgroundColor: "default",
+    textAlignment: "left",
+    ...existingProps,
+  };
+  if (type === "heading" && props.level == null) props.level = 1;
+  if (type === "checkListItem" && props.checked == null) props.checked = false;
+
+  let content: unknown[];
+  if (Array.isArray(b.content)) content = b.content as unknown[];
+  else if (typeof b.content === "string")
+    content = b.content
+      ? [{ type: "text", text: b.content, styles: {} }]
+      : [];
+  else content = [];
+
+  // Self-heal a bad inline page-link href shape seen in imported content:
+  // `/workspace/page/<id>` is a dead route (the page route is `/workspace/<id>`)
+  // and 404s on click. Rewrite it so imported links resolve.
+  content = content.map((inline) => {
+    if (inline && typeof inline === "object") {
+      const it = inline as Record<string, unknown>;
+      if (
+        it.type === "link" &&
+        typeof it.href === "string" &&
+        it.href.includes("/workspace/page/")
+      ) {
+        return { ...it, href: it.href.replace("/workspace/page/", "/workspace/") };
+      }
+    }
+    return inline;
+  });
+
+  const children = Array.isArray(b.children)
+    ? (b.children as unknown[]).map(normalizeBlock)
+    : [];
+
+  return {
+    id: typeof b.id === "string" && b.id ? b.id : crypto.randomUUID(),
+    type,
+    props,
+    content,
+    children,
+  };
+}
+
 export function normalizeBlockContent(
   content: unknown,
 ): { blocks: unknown[] } | { error: string } {
-  if (Array.isArray(content)) return { blocks: content };
+  if (Array.isArray(content)) return { blocks: content.map(normalizeBlock) };
   if (typeof content === "string") {
     const trimmed = content.trim();
     if (trimmed === "") return { blocks: [] };
@@ -171,7 +234,7 @@ export function normalizeBlockContent(
           "content must be an array of blocks (or a JSON string of that array); received an unparseable string",
       };
     }
-    if (Array.isArray(parsed)) return { blocks: parsed };
+    if (Array.isArray(parsed)) return { blocks: parsed.map(normalizeBlock) };
     return {
       error:
         "content must be an array of blocks; the provided JSON string parsed to a non-array",

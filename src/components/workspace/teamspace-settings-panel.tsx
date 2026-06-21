@@ -31,6 +31,7 @@ import {
   getTeamspaceMembers,
   getWorkspaceOrgPeople,
   addTeamspaceMember,
+  inviteTeamspaceMemberByEmail,
   removeTeamspaceMember,
   setTeamspaceMemberRole,
   setTeamspaceMemberExpiry,
@@ -78,6 +79,8 @@ export function TeamspaceSettingsPanel({
   const [savingName, setSavingName] = useState(false);
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
+  const [email, setEmail] = useState("");
+  const [inviting, setInviting] = useState(false);
 
   const reloadMembers = async () => {
     try {
@@ -184,6 +187,26 @@ export function TeamspaceSettingsPanel({
         await reloadMembers();
       }
     });
+  };
+  const handleInviteByEmail = async () => {
+    const value = email.trim();
+    if (!value || inviting) return;
+    setInviting(true);
+    try {
+      const res = await inviteTeamspaceMemberByEmail(teamspaceId, value);
+      if (res.status === "added") {
+        toast.success(`Added ${value}`);
+        setEmail("");
+        await reloadMembers();
+      } else if (res.status === "invited") {
+        toast.success(`Invite sent to ${value}`);
+        setEmail("");
+      } else {
+        toast.error(res.message ?? "Couldn't invite this person.");
+      }
+    } finally {
+      setInviting(false);
+    }
   };
   const handleRemove = (personId: string) => {
     startTransition(async () => {
@@ -297,12 +320,13 @@ export function TeamspaceSettingsPanel({
           </Button>
         </div>
 
-        {/* Add-members picker (org people not already in the teamspace). */}
+        {/* Add-members picker (org people not already in the teamspace) +
+            invite-by-email for people who aren't in the org yet. */}
         {adding && (
           <div className="rounded-md border p-1">
             {candidates.length === 0 ? (
               <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                Everyone is already a member.
+                No other org members to add — invite by email below.
               </div>
             ) : (
               <div className="max-h-44 overflow-y-auto">
@@ -324,6 +348,31 @@ export function TeamspaceSettingsPanel({
                 ))}
               </div>
             )}
+            {/* Invite by email — works even when there are no existing org people. */}
+            <div className="mt-1 border-t pt-2">
+              <div className="mb-1 px-1 text-xs text-muted-foreground">
+                Invite by email
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="email"
+                  placeholder="name@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleInviteByEmail();
+                  }}
+                  className="h-8 flex-1"
+                />
+                <Button
+                  size="sm"
+                  onClick={handleInviteByEmail}
+                  disabled={inviting || !email.trim()}
+                >
+                  {inviting ? "Inviting…" : "Invite"}
+                </Button>
+              </div>
+            </div>
           </div>
         )}
 

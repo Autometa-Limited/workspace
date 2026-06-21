@@ -1,5 +1,5 @@
 import { SupabaseClient } from "@supabase/supabase-js";
-import type { CoreContext } from "@/lib/core/types";
+import type { CoreContext } from "@/lib/workspace/server-context";
 
 export interface UserContext {
   personId: string;

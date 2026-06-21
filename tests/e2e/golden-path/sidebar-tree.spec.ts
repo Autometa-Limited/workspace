@@ -4,15 +4,36 @@ import { test, expect, type Page } from "@playwright/test";
 // the tree with an expand chevron + a per-row ⋯ menu, and Delete removes it
 // optimistically with an Undo toast.
 
+// Create via the sidebar "New page" button — only the createPage server action
+// triggers revalidation, so a direct DB insert never appears in the (Next-
+// cached) sidebar tree; the UI flow does. Navigation can no-op under load, so
+// retry the click, then return the new page's compact id.
 async function createSidebarPage(page: Page): Promise<string> {
   await page.goto("/workspace");
-  await page
-    .locator("aside")
-    .getByRole("button", { name: /^new page$/i })
-    .click();
-  await expect(page).toHaveURL(/\/workspace\/.+/, { timeout: 20_000 });
-  const slug = new URL(page.url()).pathname.split("/").pop()!;
-  return slug;
+  await page.waitForLoadState("networkidle");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page
+      .locator("aside")
+      .getByRole("button", { name: /^new page$/i })
+      .first()
+      .click();
+    // When teamspaces exist the click opens a chooser — pick "Private".
+    const priv = page.getByRole("menuitem", { name: /^private$/i });
+    if (await priv.first().isVisible().catch(() => false)) {
+      await priv.first().click();
+    }
+    const ok = await page
+      .waitForURL(/\/workspace\/.+/, { timeout: 30_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (ok) {
+      const m = page.url().match(/([0-9a-f]{32})/i);
+      if (m) return m[1].toLowerCase();
+    }
+    await page.goto("/workspace");
+    await page.waitForLoadState("networkidle");
+  }
+  throw new Error("createSidebarPage: New page did not navigate after retries");
 }
 
 test.describe("workspace sidebar — golden paths", () => {
@@ -24,7 +45,7 @@ test.describe("workspace sidebar — golden paths", () => {
     // Expand the Private group where parentless pages live.
     await page.locator("aside").getByText("Private", { exact: true }).click();
 
-    const rowLink = page.locator(`aside a[href="/workspace/${slug}"]`).first();
+    const rowLink = page.locator(`aside a[href*="${slug}"]`).first();
     await expect(rowLink).toBeVisible({ timeout: 15_000 });
 
     // A page row carries an expand chevron (only pages nest).
@@ -40,7 +61,7 @@ test.describe("workspace sidebar — golden paths", () => {
     const slug = await createSidebarPage(page);
     await page.locator("aside").getByText("Private", { exact: true }).click();
 
-    const rowLink = page.locator(`aside a[href="/workspace/${slug}"]`).first();
+    const rowLink = page.locator(`aside a[href*="${slug}"]`).first();
     await expect(rowLink).toBeVisible({ timeout: 15_000 });
 
     const row = rowLink.locator("xpath=..");

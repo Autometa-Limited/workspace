@@ -5273,6 +5273,10 @@ export async function duplicatePage(
 ): Promise<WorkspacePage | null> {
   const user = await getCurrentUser();
   if (!user) return null;
+  // pageId is interpolated into an unescaped PostgREST .or() filter later;
+  // require a plain UUID so a crafted value can't break out of the filter.
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pageId))
+    return null;
 
   const supabase = await createAdminClient();
   const { data: src, error: srcErr } = await supabase
