@@ -188,6 +188,23 @@ export function normalizeBlock(raw: unknown): Record<string, unknown> {
       : [];
   else content = [];
 
+  // Self-heal a bad inline page-link href shape seen in imported content:
+  // `/workspace/page/<id>` is a dead route (the page route is `/workspace/<id>`)
+  // and 404s on click. Rewrite it so imported links resolve.
+  content = content.map((inline) => {
+    if (inline && typeof inline === "object") {
+      const it = inline as Record<string, unknown>;
+      if (
+        it.type === "link" &&
+        typeof it.href === "string" &&
+        it.href.includes("/workspace/page/")
+      ) {
+        return { ...it, href: it.href.replace("/workspace/page/", "/workspace/") };
+      }
+    }
+    return inline;
+  });
+
   const children = Array.isArray(b.children)
     ? (b.children as unknown[]).map(normalizeBlock)
     : [];

@@ -40,6 +40,24 @@ describe("normalizeBlockContent", () => {
     expect(b.id).toBe("keep-me");
   });
 
+  it("repairs a bad /workspace/page/ inline link href", () => {
+    const result = normalizeBlockContent([
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "link",
+            href: "/workspace/page/abc-123",
+            content: [{ type: "text", text: "x", styles: {} }],
+          },
+        ],
+      },
+    ]);
+    const [b] = (result as { blocks: Record<string, unknown>[] }).blocks;
+    const link = (b.content as Array<Record<string, unknown>>)[0];
+    expect(link.href).toBe("/workspace/abc-123");
+  });
+
   it("accepts an empty array", () => {
     expect(normalizeBlockContent([])).toEqual({ blocks: [] });
   });
