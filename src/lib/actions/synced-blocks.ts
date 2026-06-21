@@ -40,11 +40,18 @@ export interface SyncableBlock {
  * a heading group, etc.). Picking a deeply nested item leads to
  * surprising "what is this thing?" behavior at the destination page.
  */
+// Defensive: pageId is interpolated into a PostgREST .or() filter below, which
+// supabase-js does NOT escape. Reject anything that isn't a plain UUID so a
+// crafted value can't break out of the filter expression (filter injection).
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function listSyncableBlocks(
   pageId: string,
 ): Promise<SyncableBlock[]> {
   const user = await getCurrentUser();
   if (!user) return [];
+  if (!UUID_RE.test(pageId)) return [];
 
   const supabase = await createAdminClient();
 
@@ -140,6 +147,7 @@ export async function getPageSyncedStatus(
 ): Promise<PageSyncedStatus> {
   const user = await getCurrentUser();
   if (!user) return { originals: [], references: [] };
+  if (!UUID_RE.test(pageId)) return { originals: [], references: [] };
 
   const supabase = await createAdminClient();
 

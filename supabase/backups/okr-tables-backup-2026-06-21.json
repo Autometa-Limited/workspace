@@ -1,0 +1,43 @@
+{
+  "_meta": {
+    "purpose": "Pre-drop backup of OKR/delivery tables removed from the autometa-workspace DB to make it workspace-only.",
+    "project": "autometa-workspace (xujqivodvrjvdcodhshg, ap-south-1)",
+    "taken_at": "2026-06-21",
+    "restore_notes": "Table SCHEMA (DDL/constraints/RLS) is recoverable from the OKR migrations in the v2okr repo (supabase/migrations/00002..00007 + delivery migrations). This file holds the DATA rows that existed at drop time. To restore: re-apply the OKR table DDL, then re-insert the rows below. Dropped 27 tables; only the ones listed here had rows.",
+    "dropped_tables": [
+      "periods","sprints","company_okrs","company_key_results","team_okrs","team_key_results",
+      "tasks","task_links","task_references","task_roles","task_sprint_history","task_workspace_refs","task_custom_field_values",
+      "standups","standup_blockers","standup_tasks","standup_kpi_measurements","blockers","sprint_retros",
+      "kpis","kpi_measurements","pipelines","pipeline_stages","custom_field_definitions","dashboards","workflow_rules","linked_teams"
+    ]
+  },
+  "data": {
+    "periods": [],
+    "sprints": [{"id":"ab5477b3-8cb0-448b-ade4-07bacc849b28","org_id":"9ee90cf8-5895-4694-8e3f-cacd63ee727b","number":1,"name":"test-sprint","start_date":"2026-06-12","end_date":"2026-06-19","goals":"testing","status":"active","created_at":"2026-06-12T06:40:57.636466+00:00","updated_at":"2026-06-12T06:41:33.423292+00:00","team_id":"45ce9550-43d7-441d-bfe7-8b5c1e19c7ec","archived_at":null}],
+    "company_okrs": [],
+    "company_key_results": [],
+    "team_okrs": [],
+    "team_key_results": [],
+    "tasks": [{"id":"05436941-8fd7-4c56-9b22-815dc001a829","org_id":"9ee90cf8-5895-4694-8e3f-cacd63ee727b","sprint_id":null,"assignee_id":"0a60e74f-5663-4203-b182-d5ed510606c0","created_by":"0a60e74f-5663-4203-b182-d5ed510606c0","title":"Build login page","description":null,"status":"in_progress","priority":"p1","company_kr_id":null,"team_kr_id":null,"estimated_hours":null,"actual_hours":null,"due_date":null,"start_date":null,"completed_at":null,"parent_task_id":null,"tags":null,"created_at":"2026-06-12T07:33:37.779432+00:00","updated_at":"2026-06-12T07:44:13.169979+00:00","team_id":"45ce9550-43d7-441d-bfe7-8b5c1e19c7ec","pipeline_stage_id":"6f80ad86-b725-4b26-ac4d-864cd8a7c0b7","archived_at":null,"story_points":null,"pipeline_id":"2bbd1f4d-b1af-4db5-84ef-c235cd9e361a","document_md":null,"attachments":[],"grooming":null}],
+    "task_links": [],
+    "task_references": [],
+    "task_roles": [],
+    "task_sprint_history": [],
+    "task_workspace_refs": [],
+    "task_custom_field_values": [],
+    "standups": [],
+    "standup_blockers": [],
+    "standup_tasks": [],
+    "standup_kpi_measurements": [],
+    "blockers": [],
+    "sprint_retros": [],
+    "kpis": [],
+    "kpi_measurements": [],
+    "pipelines": [{"id":"2bbd1f4d-b1af-4db5-84ef-c235cd9e361a","org_id":"9ee90cf8-5895-4694-8e3f-cacd63ee727b","team_id":"45ce9550-43d7-441d-bfe7-8b5c1e19c7ec","name":"Feature","slug":"feature","description":null,"position":0,"created_at":"2026-06-12T07:33:37.779432+00:00","updated_at":"2026-06-12T07:33:37.779432+00:00"},{"id":"fb719ae9-7baf-4cf8-a923-308a58464fd2","org_id":"9ee90cf8-5895-4694-8e3f-cacd63ee727b","team_id":"45ce9550-43d7-441d-bfe7-8b5c1e19c7ec","name":"QA Review","slug":"qa-review","description":null,"position":1,"created_at":"2026-06-12T07:33:37.779432+00:00","updated_at":"2026-06-12T07:33:37.779432+00:00"},{"id":"900bfed2-45fa-4388-b1d8-4de316933c69","org_id":"9ee90cf8-5895-4694-8e3f-cacd63ee727b","team_id":"45ce9550-43d7-441d-bfe7-8b5c1e19c7ec","name":"Release","slug":"release","description":null,"position":2,"created_at":"2026-06-12T07:33:37.779432+00:00","updated_at":"2026-06-12T07:33:37.779432+00:00"}],
+    "pipeline_stages": [{"id":"3298dc69-67ff-4d5b-81c6-d964424953a8","name":"Backlog","slug":"feature-backlog","pipeline_id":"2bbd1f4d-b1af-4db5-84ef-c235cd9e361a","position":1,"maps_to_status":"backlog"},{"id":"6f80ad86-b725-4b26-ac4d-864cd8a7c0b7","name":"In Progress","slug":"feature-in-progress","pipeline_id":"2bbd1f4d-b1af-4db5-84ef-c235cd9e361a","position":2,"maps_to_status":"in_progress"},{"id":"7a9baf65-dd34-4e88-9091-faa77b0cea5c","name":"Ready for QA","slug":"feature-ready-for-qa","pipeline_id":"2bbd1f4d-b1af-4db5-84ef-c235cd9e361a","position":3,"maps_to_status":"in_review"},{"id":"cd239953-355c-4e6d-a758-6169301424ec","name":"Done","slug":"feature-done","pipeline_id":"2bbd1f4d-b1af-4db5-84ef-c235cd9e361a","position":4,"maps_to_status":"done"},{"id":"8b172661-bbbb-4806-a8dd-f8e7e40fb1f5","name":"Not Started","slug":"qa-not-started","pipeline_id":"fb719ae9-7baf-4cf8-a923-308a58464fd2","position":5,"maps_to_status":"todo"},{"id":"bd5553a1-ab5a-4305-a95a-31d744e58ffd","name":"In Progress","slug":"qa-in-progress","pipeline_id":"fb719ae9-7baf-4cf8-a923-308a58464fd2","position":6,"maps_to_status":"in_progress"},{"id":"e13f1131-9ce4-4a53-af29-bad0bc3e4443","name":"Approved","slug":"qa-approved","pipeline_id":"fb719ae9-7baf-4cf8-a923-308a58464fd2","position":7,"maps_to_status":"done"},{"id":"2ed170de-f5cb-4e59-affb-b6727231afd1","name":"Failed","slug":"qa-failed","pipeline_id":"fb719ae9-7baf-4cf8-a923-308a58464fd2","position":8,"maps_to_status":"blocked"},{"id":"15be4ba7-2d1f-4123-82ef-2ec581921afa","name":"Planned","slug":"release-planned","pipeline_id":"900bfed2-45fa-4388-b1d8-4de316933c69","position":9,"maps_to_status":"todo"},{"id":"9b35b223-5d1c-4380-93fe-f9334ba95c2d","name":"Released","slug":"release-released","pipeline_id":"900bfed2-45fa-4388-b1d8-4de316933c69","position":10,"maps_to_status":"done"}],
+    "custom_field_definitions": [],
+    "dashboards": [],
+    "workflow_rules": [{"id":"d7099c77-93c8-40a1-a025-12f3dd17db22","org_id":"9ee90cf8-5895-4694-8e3f-cacd63ee727b","team_id":"45ce9550-43d7-441d-bfe7-8b5c1e19c7ec","name":"Feature → QA","trigger_stage_id":"7a9baf65-dd34-4e88-9091-faa77b0cea5c","target_pipeline_id":"fb719ae9-7baf-4cf8-a923-308a58464fd2","target_stage_id":"8b172661-bbbb-4806-a8dd-f8e7e40fb1f5","link_type":"relates_to","title_template":"QA: {title}","copy_assignee":true,"notify":true,"is_active":true},{"id":"dbc230e0-39aa-4561-8204-5e70582a015c","org_id":"9ee90cf8-5895-4694-8e3f-cacd63ee727b","team_id":"45ce9550-43d7-441d-bfe7-8b5c1e19c7ec","name":"QA Approved → Release","trigger_stage_id":"e13f1131-9ce4-4a53-af29-bad0bc3e4443","target_pipeline_id":"900bfed2-45fa-4388-b1d8-4de316933c69","target_stage_id":"15be4ba7-2d1f-4123-82ef-2ec581921afa","link_type":"relates_to","title_template":"Release: {title}","copy_assignee":true,"notify":true,"is_active":true}],
+    "linked_teams": []
+  }
+}
