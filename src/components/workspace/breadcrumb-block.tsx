@@ -89,9 +89,11 @@ export const BreadcrumbBlock = createReactBlockSpec(
         >
           {ordered.map((a, i) => {
             const isCurrent = i === ordered.length - 1;
-            const href = orgSlug
-              ? workspacePageHref(orgSlug, { id: a.id, title: a.title })
-              : null;
+            // workspacePageHref returns the org-agnostic /workspace/<slug> path,
+            // so build it unconditionally. The standalone workspace route has no
+            // orgSlug param (orgSlug === ""), which previously made href null and
+            // left every breadcrumb crumb non-clickable.
+            const href = workspacePageHref(orgSlug, { id: a.id, title: a.title });
             const inner = (
               <span className="flex items-center gap-1 px-1 rounded hover:bg-muted/60">
                 {a.icon ? (
