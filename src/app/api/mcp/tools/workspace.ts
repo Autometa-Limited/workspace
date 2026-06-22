@@ -331,7 +331,7 @@ export const workspaceTools: ToolDefinition[] = [
     name: "create_page_comment",
     category: "Workspace",
     description:
-      "Add a comment to a workspace page (page_id, content required, optional: quoted_text, parent_comment_id for replies, notion_user_id to auto-map author from Notion, author_id to override author). For inline comments BlockNote/Yjs handles anchor offsets through the editor; this MCP path creates a page-level (block_id=NULL, no offsets) comment.",
+      "Add a comment to a workspace page (page_id, content required, optional: quoted_text, parent_comment_id for replies, notion_user_id to auto-map author from Notion, author_id to override author). For inline/anchored comments pass block_id (a workspace_blocks id on this page) plus optional start_offset/end_offset (character range within that block's plain text) — this recreates 'comment on this text' fidelity for imports. Omit block_id for a page-level comment.",
   },
   {
     name: "resolve_page_comment",
@@ -1969,12 +1969,40 @@ export async function createPageComment(
     if (person) authorId = person.id;
   }
 
+  // Optional inline anchor: block_id + character range. Lets imports
+  // recreate "comment on this text" fidelity instead of only page-level
+  // comments. Validate the block belongs to this org so we never write a
+  // dangling anchor (block_comments.block_id FKs workspace_blocks).
+  let blockId: string | null = null;
+  let startOffset: number | null = null;
+  let endOffset: number | null = null;
+  if (args.block_id) {
+    const { data: blk } = await supabase
+      .from("workspace_blocks")
+      .select("id")
+      .eq("id", args.block_id as string)
+      .eq("org_id", ctx.orgId)
+      .maybeSingle();
+    if (!blk) {
+      return { error: `block_id ${args.block_id} not found in this workspace` };
+    }
+    blockId = blk.id as string;
+    if (typeof args.start_offset === "number") {
+      startOffset = args.start_offset as number;
+    }
+    if (typeof args.end_offset === "number") {
+      endOffset = args.end_offset as number;
+    }
+  }
+
   const { data, error } = await supabase
     .from("block_comments")
     .insert({
       org_id: ctx.orgId,
       page_id: args.page_id as string,
-      block_id: null,
+      block_id: blockId,
+      start_offset: startOffset,
+      end_offset: endOffset,
       author_id: authorId,
       content: [{ type: "text", text: args.content as string }],
       parent_comment_id: (args.parent_comment_id as string) || null,

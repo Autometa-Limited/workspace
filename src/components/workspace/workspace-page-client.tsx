@@ -380,7 +380,11 @@ function AddViewDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    // modal={false} so the dialog is focus-safe inside an inline-DB embed
+    // (ProseMirror). A modal dialog's focus-trap/scroll-lock fights the editor
+    // and makes the embedded table jump/"reload" — same fix the table-view
+    // dialogs already use (Configure rollup / Edit options / Add Property).
+    <Dialog open={open} onOpenChange={onOpenChange} modal={false}>
       <DialogContent className="sm:max-w-[360px]">
         <DialogHeader>
           <DialogTitle>Add View</DialogTitle>
