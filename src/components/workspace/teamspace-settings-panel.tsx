@@ -8,6 +8,8 @@ import {
   Check,
   Globe,
   Lock,
+  Clock,
+  X,
 } from "lucide-react";
 import {
   Tabs,
@@ -37,6 +39,8 @@ import {
   setTeamspaceMemberExpiry,
   updateTeamspace,
   listOrgTeamspaces,
+  getTeamspacePendingInvites,
+  cancelTeamspaceInvite,
 } from "@/lib/actions/workspace";
 import { AccessExpiryMenu } from "./access-expiry-menu";
 import { IconPicker } from "./icon-picker";
@@ -58,6 +62,11 @@ interface OrgPerson {
   email: string | null;
   avatar_url: string | null;
 }
+interface PendingInvite {
+  id: string;
+  email: string;
+  created_at: string;
+}
 
 // Notion-style teamspace settings: General / Members / Security tabs. Self-
 // loads the teamspace (name, visibility) + its members. Shared by the sidebar
@@ -71,6 +80,7 @@ export function TeamspaceSettingsPanel({
 }) {
   const [members, setMembers] = useState<Member[]>([]);
   const [people, setPeople] = useState<OrgPerson[]>([]);
+  const [invites, setInvites] = useState<PendingInvite[]>([]);
   const [name, setName] = useState(teamspaceName);
   const [icon, setIcon] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<string>("public");
@@ -87,6 +97,13 @@ export function TeamspaceSettingsPanel({
       setMembers(await getTeamspaceMembers(teamspaceId));
     } catch (err) {
       console.error("[TeamspaceSettings] members reload failed", err);
+    }
+  };
+  const reloadInvites = async () => {
+    try {
+      setInvites(await getTeamspacePendingInvites(teamspaceId));
+    } catch (err) {
+      console.error("[TeamspaceSettings] invites reload failed", err);
     }
   };
 
@@ -106,6 +123,8 @@ export function TeamspaceSettingsPanel({
         if (!cancelled) setMembers(m);
         const org = await getWorkspaceOrgPeople();
         if (!cancelled) setPeople(org);
+        const pendingInvites = await getTeamspacePendingInvites(teamspaceId);
+        if (!cancelled) setInvites(pendingInvites);
       } catch (err) {
         console.error("[TeamspaceSettings] load failed", err);
       } finally {
@@ -201,6 +220,7 @@ export function TeamspaceSettingsPanel({
       } else if (res.status === "invited") {
         toast.success(`Invite sent to ${value}`);
         setEmail("");
+        await reloadInvites();
       } else {
         toast.error(res.message ?? "Couldn't invite this person.");
       }
@@ -212,6 +232,12 @@ export function TeamspaceSettingsPanel({
     startTransition(async () => {
       const ok = await removeTeamspaceMember(teamspaceId, personId);
       if (ok) setMembers((prev) => prev.filter((m) => m.person_id !== personId));
+    });
+  };
+  const handleCancelInvite = (inviteId: string) => {
+    startTransition(async () => {
+      const ok = await cancelTeamspaceInvite(inviteId);
+      if (ok) setInvites((prev) => prev.filter((i) => i.id !== inviteId));
     });
   };
   const handleRole = (personId: string, role: "owner" | "member") => {
@@ -373,6 +399,42 @@ export function TeamspaceSettingsPanel({
                 </Button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Pending email invites — people who haven't signed in yet. */}
+        {invites.length > 0 && (
+          <div className="space-y-1 border-t pt-3">
+            <div className="mb-1 text-xs text-muted-foreground">
+              Pending invites
+            </div>
+            {invites.map((inv) => (
+              <div
+                key={inv.id}
+                className="flex items-center gap-3 rounded px-1 py-1.5 hover:bg-muted/50"
+              >
+                <Avatar className="h-8 w-8">
+                  <AvatarFallback>
+                    {(inv.email || "?")[0].toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm">{inv.email}</div>
+                  <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <Clock className="h-3 w-3" />
+                    Invited · pending
+                  </div>
+                </div>
+                <button
+                  onClick={() => handleCancelInvite(inv.id)}
+                  disabled={pending}
+                  title="Cancel invite"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
 
