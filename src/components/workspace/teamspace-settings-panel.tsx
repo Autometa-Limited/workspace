@@ -210,6 +210,12 @@ export function TeamspaceSettingsPanel({
   const handleInviteByEmail = async () => {
     const value = email.trim();
     if (!value || inviting) return;
+    // Client-side format check for instant feedback (the server re-validates).
+    const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRe.test(value)) {
+      toast.error("Please enter a valid email address.");
+      return;
+    }
     setInviting(true);
     try {
       const res = await inviteTeamspaceMemberByEmail(teamspaceId, value);
