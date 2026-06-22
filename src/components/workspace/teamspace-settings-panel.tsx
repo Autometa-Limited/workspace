@@ -337,6 +337,23 @@ export function TeamspaceSettingsPanel({
 
       {/* ── Members ── */}
       <TabsContent value="members" className="mt-4 space-y-3">
+        {/* Public teamspaces have no explicit member list — everyone in the
+            workspace already sees them, so member management is hidden here.
+            People are brought in via the workspace-level invite instead. */}
+        {visibility === "public" && (
+          <div className="flex items-start gap-2 rounded-2xl border-2 border-dashed p-3 text-xs text-muted-foreground">
+            <Globe className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              This teamspace is <strong>public</strong> — everyone in the
+              workspace can already see it, so there's no separate member list.
+              To add or remove people, invite them to the workspace from
+              Workspace settings.
+            </span>
+          </div>
+        )}
+
+        {visibility !== "public" && (
+          <>
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
             <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -450,7 +467,7 @@ export function TeamspaceSettingsPanel({
 
         {!loading && members.length === 0 && (
           <div className="py-2 text-xs text-muted-foreground">
-            No explicit members yet. {visibility === "public" && "This teamspace is public — everyone in the workspace can see it."}
+            No explicit members yet.
           </div>
         )}
 
@@ -522,6 +539,8 @@ export function TeamspaceSettingsPanel({
             </div>
           ))}
         </div>
+          </>
+        )}
       </TabsContent>
 
       {/* ── Security ── */}
