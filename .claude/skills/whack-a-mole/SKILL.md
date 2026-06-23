@@ -81,6 +81,13 @@ function would also produce). Recognise them and stop — a realistic target for
 well-tested pure logic is **85–100%**; the last few points are usually
 equivalents.
 
+## Safety
+The engine mutates files in place, so it guards against leaving a file broken:
+- it **skips any file with uncommitted changes** (commit/stash first) — so it
+  never clobbers your edits and a prior stray mutation can't be mistaken for clean,
+- it **restores the in-flight file on Ctrl-C / kill / crash** (SIGINT/SIGTERM/
+  uncaughtException), not just on normal completion.
+
 ## Files
 - `scripts/whack-a-mole.mjs` — the engine (TS-compiler mutate + per-file vitest)
 - no config file, no extra dependency — it uses `typescript` + `vitest`, both

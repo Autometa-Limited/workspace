@@ -35,6 +35,46 @@ function sh(cmd) {
   return execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
+// ── safety: never leave a mutated file behind ───────────────────────────────
+// The engine mutates files in place. If the process is killed mid-run (Ctrl-C,
+// TaskStop, crash) the per-file `finally` restore may not run, leaving a
+// production file silently broken. We guard two ways:
+//   1. refuse to mutate a file that already has uncommitted changes, and
+//   2. restore the in-flight file on any abrupt exit.
+let activeRestore = null; // { file, content } of the file currently mutated
+
+function restoreActive() {
+  if (activeRestore) {
+    try {
+      writeFileSync(activeRestore.file, activeRestore.content);
+    } catch {
+      /* best effort */
+    }
+    activeRestore = null;
+  }
+}
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
+  process.on(sig, () => {
+    restoreActive();
+    console.error(`\n\x1b[33m⚠ whack-a-mole interrupted (${sig}) — restored in-flight file.\x1b[0m`);
+    process.exit(130);
+  });
+}
+process.on("uncaughtException", (err) => {
+  restoreActive();
+  console.error("\n\x1b[31m✗ whack-a-mole crashed — restored in-flight file.\x1b[0m\n", err);
+  process.exit(1);
+});
+
+// True if the file has NO uncommitted changes (so it's safe to mutate+restore).
+function gitClean(file) {
+  try {
+    return sh(`git status --porcelain -- "${file}"`).trim() === "";
+  } catch {
+    return true; // not a git repo — don't block
+  }
+}
+
 // ── file discovery (same convention for daily + auto) ───────────────────────
 function walkTs(dir) {
   if (!existsSync(dir)) return [];
@@ -200,6 +240,12 @@ function whackFile(srcFile) {
     console.log(`  \x1b[33m⤬ ${srcFile} — no matching test, skipped\x1b[0m`);
     return null;
   }
+  // Safety: never mutate a file with uncommitted changes — we couldn't tell our
+  // mutation from the user's edits (or a prior stray), and restore would clobber.
+  if (!gitClean(srcFile)) {
+    console.log(`  \x1b[33m⤬ ${srcFile} — has uncommitted changes, skipped (commit/stash first)\x1b[0m`);
+    return null;
+  }
   const original = readFileSync(srcFile, "utf8");
   const mutants = findMutants(srcFile, original);
   if (!mutants.length) return { srcFile, testFile, killed: 0, total: 0, moles: [] };
@@ -212,6 +258,7 @@ function whackFile(srcFile) {
 
   const moles = [];
   let killed = 0;
+  activeRestore = { file: srcFile, content: original }; // so a signal handler can restore
   try {
     for (let i = 0; i < mutants.length; i++) {
       const m = mutants[i];
@@ -223,6 +270,7 @@ function whackFile(srcFile) {
     }
   } finally {
     writeFileSync(srcFile, original); // ALWAYS restore
+    activeRestore = null;
   }
   process.stdout.write("\r" + " ".repeat(60) + "\r");
   return { srcFile, testFile, killed, total: mutants.length, moles };
