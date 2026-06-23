@@ -562,3 +562,60 @@
 .bn-container[data-color-scheme="light"] ::selection {
   background-color: rgba(100, 160, 255, 0.25);
 }
+
+/* ---------- Dark-mode highlight palette, gated on the app theme ----------
+   The block above gates on BlockNote's own `[data-color-scheme="dark"]`. If that
+   attribute ever fails to track the app theme, the light highlight palette
+   (e.g. yellow #fbf3db) shows through on the dark editor and white text becomes
+   unreadable. next-themes puts `class="dark"` on <html> — the authoritative
+   signal — so re-assert the dark tints off `.dark` too. Same values as above. */
+.dark .bn-container [data-style-type="backgroundColor"][data-value="gray"],
+.dark .bn-container [data-background-color="gray"],
+.dark .bn-container .bn-block:has(> .bn-block-content[data-background-color="gray"]) {
+  background-color: rgba(155, 155, 155, 0.3) !important;
+}
+.dark .bn-container [data-style-type="backgroundColor"][data-value="brown"],
+.dark .bn-container [data-background-color="brown"],
+.dark .bn-container .bn-block:has(> .bn-block-content[data-background-color="brown"]) {
+  background-color: rgba(168, 113, 88, 0.4) !important;
+}
+.dark .bn-container [data-style-type="backgroundColor"][data-value="red"],
+.dark .bn-container [data-background-color="red"],
+.dark .bn-container .bn-block:has(> .bn-block-content[data-background-color="red"]) {
+  background-color: rgba(255, 73, 73, 0.3) !important;
+}
+.dark .bn-container [data-style-type="backgroundColor"][data-value="orange"],
+.dark .bn-container [data-background-color="orange"],
+.dark .bn-container .bn-block:has(> .bn-block-content[data-background-color="orange"]) {
+  background-color: rgba(255, 152, 51, 0.35) !important;
+}
+.dark .bn-container [data-style-type="backgroundColor"][data-value="yellow"],
+.dark .bn-container [data-background-color="yellow"],
+.dark .bn-container .bn-block:has(> .bn-block-content[data-background-color="yellow"]) {
+  background-color: rgba(202, 138, 4, 0.4) !important;
+}
+.dark .bn-container [data-style-type="backgroundColor"][data-value="green"],
+.dark .bn-container [data-background-color="green"],
+.dark .bn-container .bn-block:has(> .bn-block-content[data-background-color="green"]) {
+  background-color: rgba(82, 199, 165, 0.3) !important;
+}
+.dark .bn-container [data-style-type="backgroundColor"][data-value="blue"],
+.dark .bn-container [data-background-color="blue"],
+.dark .bn-container .bn-block:has(> .bn-block-content[data-background-color="blue"]) {
+  background-color: rgba(101, 158, 224, 0.35) !important;
+}
+.dark .bn-container [data-style-type="backgroundColor"][data-value="purple"],
+.dark .bn-container [data-background-color="purple"],
+.dark .bn-container .bn-block:has(> .bn-block-content[data-background-color="purple"]) {
+  background-color: rgba(174, 142, 217, 0.35) !important;
+}
+.dark .bn-container [data-style-type="backgroundColor"][data-value="pink"],
+.dark .bn-container [data-background-color="pink"],
+.dark .bn-container .bn-block:has(> .bn-block-content[data-background-color="pink"]) {
+  background-color: rgba(232, 142, 191, 0.35) !important;
+}
+/* selection highlight, also gated on the app theme as a fallback */
+.dark .bn-container [data-show-selection],
+.dark .bn-container ::selection {
+  background-color: rgba(100, 160, 255, 0.4) !important;
+}
