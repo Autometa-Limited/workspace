@@ -2,6 +2,7 @@ import { SupabaseClient } from "@supabase/supabase-js";
 import { UserContext, ToolResult, ToolDefinition } from "../types";
 import { isFlagEnabled, trackMigrationCall } from "@/lib/migration-flags";
 import { deleteLiveblocksRoomsForPage } from "@/lib/workspace/liveblocks-rooms";
+import { recordStray } from "@/lib/workspace/strays";
 import { broadcastPageUpdate } from "@/lib/realtime/broadcast";
 import { getViewerAccessForPage } from "@/lib/actions/workspace";
 // Shared with the central normalize-args boundary layer (see normalize-args.ts).
@@ -899,6 +900,21 @@ export async function createWorkspacePage(
         position: 0,
       });
     }
+  }
+
+  // Stray instrumentation: a top-level page with neither a parent NOR a
+  // teamspace can't resolve a governing teamspace and 404s on open. Record it
+  // (non-destructive) so the UI can nudge the user instead of leaving dead
+  // data around. Best-effort; never blocks the create.
+  if (data && !parentId && !teamspaceId && (pageType === "page" || pageType === "database")) {
+    await recordStray(supabase, {
+      orgId: ctx.orgId,
+      pageId: data.id as string,
+      entityType: pageType,
+      reason: "orphan_no_parent",
+      detail: { title: (args.title as string) ?? null },
+      source: "mcp",
+    });
   }
 
   return { data };
