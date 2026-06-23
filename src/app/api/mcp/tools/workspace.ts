@@ -450,7 +450,10 @@ export const workspaceTools: ToolDefinition[] = [
     name: "list_database_rows",
     category: "Workspace",
     description:
-      "List all rows in a database with their values (database_id required)",
+      "List rows in a database with their values (database_id required). " +
+      "Paginated: optional limit (default 100, max 500) and offset (default 0). " +
+      "The response includes has_more — when true, fetch the next page with " +
+      "offset += limit.",
   },
   {
     name: "create_database_row",
@@ -1476,6 +1479,14 @@ export async function listDatabaseRows(
     return { data: [] };
   }
 
+  // Pagination. Previously this returned every row up to PostgREST's implicit
+  // max-rows cap (~1000) with no way for a caller to page or even detect that
+  // the list was truncated — a database with >1000 rows silently lost rows.
+  // Expose limit/offset and a has_more flag instead. We fetch one extra row
+  // (limit + 1) to compute has_more without a separate count query.
+  const limit = Math.min(Math.max(Number(args.limit) || 100, 1), 500);
+  const offset = Math.max(Number(args.offset) || 0, 0);
+
   // One round-trip — properties is a JSONB blob keyed by property_id, so
   // there's no separate values join. Replaces the legacy two-query pattern
   // that hit the now-frozen database_row_values table.
@@ -1484,10 +1495,14 @@ export async function listDatabaseRows(
     .select("id, title, icon, position, properties, created_at, updated_at")
     .eq("database_id", wsdb.id)
     .eq("is_archived", false)
-    .order("position");
+    .order("position")
+    .range(offset, offset + limit); // inclusive → fetches limit + 1
+
   if (error) return { error: error.message };
 
-  const result = (rows || []).map((row) => ({
+  const page = rows || [];
+  const hasMore = page.length > limit;
+  const result = page.slice(0, limit).map((row) => ({
     id: row.id,
     title: row.title,
     icon: row.icon,
@@ -1497,7 +1512,7 @@ export async function listDatabaseRows(
     values: (row.properties as Record<string, unknown>) ?? {},
   }));
 
-  return { data: result };
+  return { data: result, has_more: hasMore, limit, offset };
 }
 
 // Parse a select/status/multi_select property's stored options into a flat

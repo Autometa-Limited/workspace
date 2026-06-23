@@ -40,6 +40,12 @@ export function mcpToCore(ctx: UserContext): CoreContext {
 export interface ToolResult {
   data?: any;
   error?: string;
+  // Optional pagination metadata for list tools (e.g. list_database_rows).
+  // `data` stays the result array for backward compatibility; these describe
+  // the page returned and whether more rows exist beyond it.
+  has_more?: boolean;
+  limit?: number;
+  offset?: number;
 }
 
 export interface ToolDefinition {
