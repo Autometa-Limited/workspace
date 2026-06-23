@@ -40,10 +40,14 @@ npm run whack -- --diff                                # changed vs main
 npm run whack -- --staged                              # staged only
 ```
 
-**AUTO is self-maintaining.** A file under `src/{lib,hooks,app/api/mcp}` is in
-scope when a `*.test.ts` of the same basename exists (in `src/` or `tests/`).
-Type-only, generated, `index.ts`, and `supabase/` wrappers are skipped. Add a new
-file **with a test** and it joins the sweep automatically — nothing to edit.
+**AUTO is self-maintaining and scoped to pure logic.** A file under `src/lib` or
+`src/hooks` is in scope when a `*.test.ts` of the same basename exists (in `src/`
+or `tests/`). Excluded by path — because they're exercised by integration/E2E
+tests, not unit tests, so mutating them is noise: server `actions/`, MCP route
+handlers (`app/api/mcp/`), Supabase wrappers, external-API clients (`google/`),
+`stores/`, `constants/`, plus type-only / generated / `index.ts`. The scope
+scales itself: a new pure-logic file **with a test** joins automatically; a new
+action or MCP tool is auto-excluded by its path — there is no list to maintain.
 
 Output lists each file's remaining **moles** grouped by line, with the exact
 change, plus a score (`killed / total`). Exit code is non-zero if any mole is up.

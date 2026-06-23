@@ -28,7 +28,14 @@ import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 
-const SCAN_ROOTS = ["src/lib", "src/hooks", "src/app/api/mcp"];
+// Mutation scope = pure-logic code that is UNIT-tested. We scan lib + hooks but
+// NOT integration/side-effect layers (server actions, MCP route handlers,
+// Supabase wrappers, external-API clients) — those are exercised by E2E /
+// integration tests, so mutating them yields noise, not signal. The scope is
+// self-maintaining: a new pure-logic file with a matching *.test.ts is picked
+// up automatically; a new action / MCP tool is auto-excluded by path.
+const SCAN_ROOTS = ["src/lib", "src/hooks"];
+const SCOPE_EXCLUDES = ["/actions/", "/supabase/", "/google/", "/stores/", "/constants/", "/app/api/mcp/"];
 const VITEST_BIN = path.join("node_modules", ".bin", process.platform === "win32" ? "vitest.cmd" : "vitest");
 
 function sh(cmd) {
@@ -105,7 +112,7 @@ function inScope(f, testBasenames) {
     f.includes("/types/") ||
     /\/types\.ts$/.test(f) ||
     /\/index\.ts$/.test(f) ||
-    f.includes("/supabase/")
+    SCOPE_EXCLUDES.some((x) => f.includes(x))
   ) {
     return false;
   }
