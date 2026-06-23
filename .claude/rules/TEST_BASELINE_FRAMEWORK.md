@@ -1,6 +1,6 @@
 # `TEST_BASELINE_FRAMEWORK.md` — Automated Test Baseline & Coverage Gate
 
-> **Stack:** Next.js + TypeScript + Vitest (`@vitest/coverage-v8`) + Stryker (mutation) + Playwright (E2E).
+> **Stack:** Next.js + TypeScript + Vitest (`@vitest/coverage-v8`) + whack-a-mole (mutation, homegrown) + Playwright (E2E).
 > All commands below are real `npm` scripts in this repo's `package.json`.
 
 ## 1. Objective & Thresholds
@@ -9,7 +9,7 @@ This framework establishes the official "Test Baseline" mandated for our codebas
 ### Core Metrics to Lock:
 * **Unit Test Coverage:** Minimum **80% coverage** across all core logic and routing modules (`src/lib/**`, `src/hooks/**`, `src/app/api/mcp/**`). Enforced in `vitest.config.ts`.
 * **E2E Golden Paths:** 100% success on core workflows automated via Playwright.
-* **Zero False-Positives:** Every test must catch broken logic. Verified with Stryker mutation testing — a *surviving* mutant means a test that passes even when the code is broken.
+* **Zero False-Positives:** Every test must catch broken logic. Verified with `whack-a-mole` mutation testing — a *surviving* mutant means a test that passes even when the code is broken.
 
 > Coverage scope deliberately **excludes** UI components, pages, generated Supabase types, Supabase client wrappers, and side-effectful server actions — those are exercised via Playwright / integration tests, so counting them would falsely depress the metric. See the `exclude` list in `vitest.config.ts`.
 
@@ -39,8 +39,8 @@ This framework establishes the official "Test Baseline" mandated for our codebas
                      │
                      ▼
        ┌────────────────────────────┐
-       │ Step 4: Mutation Check     │ ── (survivor ─► [High-Alert: False Positive]
-       │   npm run test:mutation    │     > break)
+       │ Step 4: Mutation Check     │ ── (mole ────► [High-Alert: False Positive]
+       │   npm run whack            │     survives)
        └────────────────────────────┘
                      │
                      ▼
@@ -89,16 +89,17 @@ npm run test:e2e:report   # open last HTML report
 ```
 A failing golden path → **block deployment**.
 
-### Step 4 — Mutation Check (Zero False-Positives, Stryker)
-Stryker rewrites the code with small mutations (`>` → `<`, `true` → `false`, deletes statements, …) and re-runs the tests. If a mutation **survives** (tests still pass), the test is a false positive — it doesn't actually verify the logic.
+### Step 4 — Mutation Check (Zero False-Positives, whack-a-mole)
+`whack-a-mole` (homegrown, `scripts/whack-a-mole.mjs`) injects one small mutation at a time (`>` → `>=`, `true` → `false`, `!x` → `x`, drop a regex `^`, …) and re-runs **only that file's own test**. If a mutation **survives** (tests still pass), the test is a false positive — it doesn't actually verify the logic. We deliberately do NOT use Stryker: it re-runs the whole suite per mutant (~17k mutants / ~95h here).
 ```bash
-npm run test:mutation     # stryker run
+npm run whack                                # AUTO: every file with a test (slow, CI/periodic)
+npm run whack -- src/lib/utils/x.ts          # one file (fast, daily)
+npm run whack -- --diff                       # files changed vs main
 ```
-- Config: `stryker.conf.json` (testRunner `vitest`, `coverageAnalysis: perTest`).
-- `mutate` is scoped to **well-tested core modules** — expand the list as more areas earn real tests; mutating poorly-tested files only produces noise.
-- Thresholds: `high: 80`, `low: 60`, `break: 50`. Score below `break` **fails the run**.
-- HTML report: `reports/mutation/mutation.html`. Both `reports/mutation` and `.stryker-tmp` are gitignored.
-- Incremental mode is on (`.stryker-tmp/incremental.json`) so re-runs only re-check changed code.
+- No config file, no extra dependency — uses the already-installed `typescript` + `vitest`.
+- AUTO mode self-discovers in-scope files at runtime, so new files with tests are covered automatically.
+- Surviving mutants are "moles": whack each by adding a test that fails on the listed change. See the `whack-a-mole` skill for the loop + operator cheatsheet.
+- Some moles are *equivalent* (no input can tell original from mutant) — recognise and leave those; target 85–100% for well-tested pure logic.
 
 ---
 
@@ -107,7 +108,7 @@ Before any deploy:
 ```bash
 npm run verify:baseline   # = test:coverage && test:e2e
 ```
-This runs the full suite **with** the 80% coverage gate (Step 1 + Step 2) and the Playwright golden paths (Step 3). If it exits non-zero, **do not deploy**. Run `npm run test:mutation` separately (CI / periodic) to keep the false-positive gate honest.
+This runs the full suite **with** the 80% coverage gate (Step 1 + Step 2) and the Playwright golden paths (Step 3). If it exits non-zero, **do not deploy**. Run `npm run whack` separately (CI / periodic) to keep the false-positive gate honest.
 
 ---
 

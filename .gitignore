@@ -13,10 +13,6 @@ next-env.d.ts
 # production
 /dist
 
-# mutation testing (Stryker)
-/reports/mutation
-/.stryker-tmp
-
 # misc
 .DS_Store
 *.pem

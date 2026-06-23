@@ -295,12 +295,11 @@ export function markdownToBlockNote(markdown: string): BlockNoteBlock[] {
   try {
     tokens = marked.lexer(markdown) as Tokens.Generic[];
   } catch (err) {
-    // Stryker disable all -- defensive: marked.lexer is robust and does not
-    // throw on malformed markdown, so this recovery path is effectively
-    // unreachable and its mutants cannot be killed by a real input.
+    // Defensive: marked.lexer is robust and does not throw on malformed markdown,
+    // so this recovery path is effectively unreachable — mutations here are
+    // equivalent (untestable) and aren't worth chasing in mutation testing.
     console.error("[markdown-to-blocknote] lexer failed", err);
     return [{ type: "paragraph", content: [{ type: "text", text: markdown, styles: {} }] }];
-    // Stryker restore all
   }
   const blocks: BlockNoteBlock[] = [];
   for (const tok of tokens) {

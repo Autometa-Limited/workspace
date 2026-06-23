@@ -1,45 +1,41 @@
 #!/usr/bin/env node
 /**
- * whack-a-mole — fast, targeted mutation testing.
+ * whack-a-mole — lightweight, self-contained mutation testing (no Stryker).
  *
- * The full mutation suite is ~17k mutants / ~95h (every mutant re-runs the
- * whole vitest suite). This wrapper keeps it FAST by never mutating the whole
- * repo: it mutates only the file(s) you point at — or the files changed on your
- * branch — so a run is seconds-to-minutes, not days.
+ * Why this exists: Stryker is heavy — it copies the whole project to a sandbox
+ * and re-runs the ENTIRE vitest suite per mutant (~17k mutants / ~95h here).
+ * whack-a-mole replaces it with a tiny engine that:
+ *   1. parses a source file with the TypeScript compiler (already a dep),
+ *   2. generates mutants in-place (one operator change at a time),
+ *   3. runs ONLY that file's own *.test.ts per mutant (not the whole suite),
+ *   4. restores the file and reports the survivors ("moles").
  *
- * Surviving mutants are the "moles": broken-code variants your tests did NOT
- * catch. Whack each one by adding a test that fails on it, then re-run.
+ * A surviving mutant = broken code your tests did NOT catch = a test gap (the
+ * code itself is fine). Whack each by adding a test that fails on it.
+ *
+ * Tradeoff vs Stryker: fewer operators and a simpler model, but no sandbox, no
+ * heavy dependency, and the per-file test scope makes it dramatically faster.
  *
  * Usage:
- *   node scripts/whack-a-mole.mjs                       # AUTO: every source file
- *                                                       #   that has a matching test
+ *   node scripts/whack-a-mole.mjs                       # AUTO: every file with a test
  *   node scripts/whack-a-mole.mjs <file> [<file> ...]   # specific files (fastest)
  *   node scripts/whack-a-mole.mjs --diff                # files changed vs main
  *   node scripts/whack-a-mole.mjs --staged              # staged files only
- *   node scripts/whack-a-mole.mjs --all                 # same as no-arg (explicit)
- *
- * AUTO mode self-maintains: it discovers in-scope files at runtime (any
- * src/{lib,hooks,app/api/mcp} *.ts whose basename has a matching *.test.ts),
- * so new files with tests are picked up automatically — no list to edit.
- * It is SLOW (many files × full suite per mutant); use it in CI / periodically.
- * For day-to-day work pass a file or --diff.
- *
- * Examples:
- *   node scripts/whack-a-mole.mjs src/lib/utils/markdown-detect.ts
- *   node scripts/whack-a-mole.mjs --diff
+ *   node scripts/whack-a-mole.mjs --list                # show targets, don't run
  */
-import { execSync } from "node:child_process";
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { execSync, spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 
-const REPORT = "reports/mutation/mutation.json";
 const SCAN_ROOTS = ["src/lib", "src/hooks", "src/app/api/mcp"];
+const VITEST_BIN = path.join("node_modules", ".bin", process.platform === "win32" ? "vitest.cmd" : "vitest");
 
 function sh(cmd) {
   return execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
-// Walk a dir, return all *.ts(x) paths (posix-style, repo-relative).
+// ── file discovery (same convention for daily + auto) ───────────────────────
 function walkTs(dir) {
   if (!existsSync(dir)) return [];
   const out = [];
@@ -51,7 +47,16 @@ function walkTs(dir) {
   return out;
 }
 
-// Is a source file in mutation scope? (has logic + has a matching test)
+function allTestBasenames() {
+  const set = new Set();
+  for (const root of [...SCAN_ROOTS, "src", "tests"]) {
+    for (const f of walkTs(root)) {
+      if (/\.test\.tsx?$/.test(f)) set.add(path.posix.basename(f).replace(/\.test\.tsx?$/, ""));
+    }
+  }
+  return set;
+}
+
 function inScope(f, testBasenames) {
   if (
     /\.test\.tsx?$/.test(f) ||
@@ -64,153 +69,221 @@ function inScope(f, testBasenames) {
   ) {
     return false;
   }
-  const base = path.posix.basename(f).replace(/\.tsx?$/, "");
-  return testBasenames.has(base);
+  return testBasenames.has(path.posix.basename(f).replace(/\.tsx?$/, ""));
 }
 
-// AUTO: discover every in-scope source file that has a matching test.
 function autoDiscover() {
-  const all = SCAN_ROOTS.flatMap(walkTs);
-  const testBasenames = new Set(
-    all
-      .filter((f) => /\.test\.tsx?$/.test(f))
-      .map((f) => path.posix.basename(f).replace(/\.test\.tsx?$/, "")),
-  );
-  // also pick up tests living under a top-level tests/ dir
-  for (const f of walkTs("tests")) {
-    if (/\.test\.tsx?$/.test(f)) {
-      testBasenames.add(path.posix.basename(f).replace(/\.test\.tsx?$/, ""));
-    }
-  }
-  return all.filter((f) => inScope(f, testBasenames)).sort();
+  const testBasenames = allTestBasenames();
+  return SCAN_ROOTS.flatMap(walkTs)
+    .filter((f) => inScope(f, testBasenames))
+    .sort();
 }
 
-// ── 1. Resolve which files to mutate ────────────────────────────────────────
+function findTestFor(srcFile) {
+  const base = path.posix.basename(srcFile).replace(/\.tsx?$/, "");
+  for (const root of ["src", "tests"]) {
+    const hit = walkTs(root).find((f) => path.posix.basename(f).replace(/\.test\.tsx?$/, "") === base && /\.test\.tsx?$/.test(f));
+    if (hit) return hit;
+  }
+  return null;
+}
+
 function targetFiles(argv) {
   const flags = new Set(argv.filter((a) => a.startsWith("--")));
   const explicit = argv.filter((a) => !a.startsWith("--"));
   if (explicit.length) return explicit;
 
-  // Git-diff modes (fast, daily use).
   if (flags.has("--diff") || flags.has("--staged")) {
     let changed = "";
     try {
-      if (flags.has("--staged")) {
-        changed = sh("git diff --name-only --cached");
-      } else {
+      if (flags.has("--staged")) changed = sh("git diff --name-only --cached");
+      else {
         const base = sh("git merge-base HEAD main").trim();
         changed = sh(`git diff --name-only ${base}`) + "\n" + sh("git diff --name-only");
       }
     } catch {
-      /* not a git repo / no main — fall through to empty */
+      /* ignore */
     }
     return [...new Set(changed.split(/\r?\n/))]
       .map((f) => f.trim())
-      .filter(
-        (f) =>
-          f &&
-          /^src\/.+\.tsx?$/.test(f) &&
-          !/\.test\.tsx?$/.test(f) &&
-          !/\.d\.ts$/.test(f) &&
-          !f.includes("__tests__") &&
-          existsSync(f),
-      );
+      .filter((f) => f && /^src\/.+\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !/\.d\.ts$/.test(f) && !f.includes("__tests__") && existsSync(f));
   }
-
-  // AUTO (no args or --all): every in-scope source file that has a test.
-  return autoDiscover();
+  return autoDiscover(); // AUTO / --all
 }
 
-// ── 2. Run Stryker scoped to those files ────────────────────────────────────
-function runStryker(files) {
-  const mutateArg = files.map((f) => `"${f}"`).join(" ");
-  console.log(`\n🔨 whack-a-mole: mutating ${files.length} file(s)\n` + files.map((f) => "   • " + f).join("\n") + "\n");
-  try {
-    execSync(`npx stryker run --mutate ${mutateArg} --reporters json,clear-text`, {
-      stdio: "inherit",
-    });
-  } catch {
-    // Stryker exits non-zero when below the break threshold — the report is
-    // still written, so keep going and show the moles.
-  }
-}
+// ── mutation operators ──────────────────────────────────────────────────────
+const BINARY = {
+  ">": ">=", "<": "<=", ">=": ">", "<=": "<",
+  "==": "!=", "!=": "==", "===": "!==", "!==": "===",
+  "&&": "||", "||": "&&", "??": "||",
+  "+": "-", "-": "+", "*": "/", "/": "*", "%": "*",
+};
 
-// ── 3. Parse + pretty-print the surviving mutants (the moles) ────────────────
-function showMoles() {
-  if (!existsSync(REPORT)) {
-    console.error(`\n✗ no report at ${REPORT} — did Stryker run?`);
-    process.exit(1);
-  }
-  const report = JSON.parse(readFileSync(REPORT, "utf8"));
-  let totalMoles = 0;
-  let totalMutants = 0;
-  let totalKilled = 0;
+// Walk the AST and collect mutation points: {start, end, replacement, mutator, line}
+function findMutants(srcFile, code) {
+  const sf = ts.createSourceFile(srcFile, code, ts.ScriptTarget.Latest, true, /\.tsx$/.test(srcFile) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const mutants = [];
+  const add = (start, end, replacement, mutator, original) => {
+    const { line } = sf.getLineAndCharacterOfPosition(start);
+    mutants.push({ start, end, replacement, mutator, original, line: line + 1 });
+  };
 
-  for (const [file, data] of Object.entries(report.files)) {
-    const src = data.source.split("\n");
-    const moles = data.mutants.filter(
-      (m) => m.status === "Survived" || m.status === "NoCoverage",
-    );
-    totalMutants += data.mutants.length;
-    totalKilled += data.mutants.filter((m) => m.status === "Killed").length;
-    if (!moles.length) continue;
-    totalMoles += moles.length;
-
-    console.log(`\n\x1b[1m🐹 ${file}\x1b[0m — ${moles.length} mole(s) still up`);
-    const byLine = new Map();
-    for (const m of moles) {
-      const ln = m.location.start.line;
-      if (!byLine.has(ln)) byLine.set(ln, []);
-      byLine.get(ln).push(m);
-    }
-    for (const ln of [...byLine.keys()].sort((a, b) => a - b)) {
-      const code = (src[ln - 1] || "").trim().slice(0, 72);
-      console.log(`  \x1b[36mL${ln}\x1b[0m  ${code}`);
-      for (const m of byLine.get(ln)) {
-        const tag = m.status === "NoCoverage" ? "no-cov" : "survived";
-        const repl = (m.replacement || "").replace(/\s+/g, " ").slice(0, 44);
-        console.log(`        ↳ [${tag}] ${m.mutatorName}: ${repl}`);
+  const visit = (node) => {
+    // binary operators
+    if (ts.isBinaryExpression(node)) {
+      const op = node.operatorToken.getText(sf);
+      if (BINARY[op]) {
+        add(node.operatorToken.getStart(sf), node.operatorToken.getEnd(), BINARY[op], "Binary", op);
       }
     }
+    // boolean literals
+    if (node.kind === ts.SyntaxKind.TrueKeyword) add(node.getStart(sf), node.getEnd(), "false", "Boolean", "true");
+    if (node.kind === ts.SyntaxKind.FalseKeyword) add(node.getStart(sf), node.getEnd(), "true", "Boolean", "false");
+    // logical-not removal:  !x -> x
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+      const s = node.getStart(sf);
+      add(s, s + 1, "", "RemoveNot", "!");
+    }
+    // string literals (skip import/export specifiers)
+    if (ts.isStringLiteral(node)) {
+      const pk = node.parent?.kind;
+      const isModulePath =
+        pk === ts.SyntaxKind.ImportDeclaration ||
+        pk === ts.SyntaxKind.ExportDeclaration ||
+        pk === ts.SyntaxKind.ImportSpecifier ||
+        pk === ts.SyntaxKind.ExternalModuleReference;
+      if (!isModulePath && node.text.length > 0) {
+        add(node.getStart(sf), node.getEnd(), '""', "String", JSON.stringify(node.text).slice(0, 24));
+      }
+    }
+    // numeric literal +1 / 0 swap (cheap arithmetic check)
+    if (ts.isNumericLiteral(node)) {
+      const v = node.text;
+      const repl = v === "0" ? "1" : "0";
+      add(node.getStart(sf), node.getEnd(), repl, "Number", v);
+    }
+    // regex literals: drop ^ / $ anchors (the highest-value regex mutations)
+    if (node.kind === ts.SyntaxKind.RegularExpressionLiteral) {
+      const text = node.getText(sf); // /pattern/flags
+      const lastSlash = text.lastIndexOf("/");
+      const pattern = text.slice(1, lastSlash);
+      const flags = text.slice(lastSlash + 1);
+      const start = node.getStart(sf);
+      const end = node.getEnd();
+      if (pattern.includes("^")) {
+        add(start, end, "/" + pattern.replace("^", "") + "/" + flags, "RegexAnchor", "^");
+      }
+      if (pattern.includes("$")) {
+        const i = pattern.lastIndexOf("$");
+        add(start, end, "/" + pattern.slice(0, i) + pattern.slice(i + 1) + "/" + flags, "RegexAnchor", "$");
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return mutants;
+}
+
+// ── test runner (only this file's own test) ─────────────────────────────────
+function runTest(testFile) {
+  const r = spawnSync(VITEST_BIN, ["run", testFile, "--no-coverage", "--silent"], {
+    stdio: "ignore",
+    shell: process.platform === "win32",
+  });
+  return r.status === 0; // true = tests PASSED
+}
+
+// ── per-file mutate loop ────────────────────────────────────────────────────
+function whackFile(srcFile) {
+  const testFile = findTestFor(srcFile);
+  if (!testFile) {
+    console.log(`  \x1b[33m⤬ ${srcFile} — no matching test, skipped\x1b[0m`);
+    return null;
+  }
+  const original = readFileSync(srcFile, "utf8");
+  const mutants = findMutants(srcFile, original);
+  if (!mutants.length) return { srcFile, testFile, killed: 0, total: 0, moles: [] };
+
+  // baseline must be green or results are meaningless
+  if (!runTest(testFile)) {
+    console.log(`  \x1b[31m✗ ${srcFile} — baseline test ${testFile} is RED, skipped\x1b[0m`);
+    return null;
   }
 
-  const score = totalMutants ? ((totalKilled / totalMutants) * 100).toFixed(1) : "n/a";
-  console.log(`\n\x1b[1m── score: ${score}%  |  ${totalKilled}/${totalMutants} killed  |  ${totalMoles} moles left ──\x1b[0m`);
-  if (totalMoles === 0) {
-    console.log("\x1b[32m✔ all moles whacked!\x1b[0m\n");
-  } else {
-    console.log(
-      "Whack a mole: add a test that FAILS on the listed replacement, then re-run.\n" +
-        "(Some moles are 'equivalent' — no input can tell original from mutant. Leave those\n" +
-        " or annotate with `// Stryker disable next-line <mutator>`.)\n",
-    );
+  const moles = [];
+  let killed = 0;
+  try {
+    for (let i = 0; i < mutants.length; i++) {
+      const m = mutants[i];
+      writeFileSync(srcFile, original.slice(0, m.start) + m.replacement + original.slice(m.end));
+      const passed = runTest(testFile); // passed = mutant SURVIVED
+      if (passed) moles.push(m);
+      else killed++;
+      process.stdout.write(`\r  ${path.posix.basename(srcFile)}: ${i + 1}/${mutants.length} (${moles.length} moles)   `);
+    }
+  } finally {
+    writeFileSync(srcFile, original); // ALWAYS restore
   }
+  process.stdout.write("\r" + " ".repeat(60) + "\r");
+  return { srcFile, testFile, killed, total: mutants.length, moles };
+}
+
+// ── reporting ───────────────────────────────────────────────────────────────
+function report(results) {
+  let totalKilled = 0;
+  let total = 0;
+  let totalMoles = 0;
+  for (const r of results.filter(Boolean)) {
+    totalKilled += r.killed;
+    total += r.total;
+    totalMoles += r.moles.length;
+    if (!r.moles.length) {
+      if (r.total) console.log(`\x1b[32m✔ ${r.srcFile} — ${r.killed}/${r.total}, no moles\x1b[0m`);
+      continue;
+    }
+    const src = readFileSync(r.srcFile, "utf8").split("\n");
+    console.log(`\n\x1b[1m🐹 ${r.srcFile}\x1b[0m — ${r.moles.length} mole(s) (${r.killed}/${r.total} killed)`);
+    const byLine = new Map();
+    for (const m of r.moles) {
+      if (!byLine.has(m.line)) byLine.set(m.line, []);
+      byLine.get(m.line).push(m);
+    }
+    for (const ln of [...byLine.keys()].sort((a, b) => a - b)) {
+      console.log(`  \x1b[36mL${ln}\x1b[0m  ${(src[ln - 1] || "").trim().slice(0, 70)}`);
+      for (const m of byLine.get(ln)) console.log(`        ↳ ${m.mutator}: ${m.original} → ${m.replacement || "(removed)"}`);
+    }
+  }
+  const score = total ? ((totalKilled / total) * 100).toFixed(1) : "n/a";
+  console.log(`\n\x1b[1m── score: ${score}%  |  ${totalKilled}/${total} killed  |  ${totalMoles} moles left ──\x1b[0m`);
+  if (!totalMoles) console.log("\x1b[32m✔ all moles whacked!\x1b[0m\n");
+  else
+    console.log(
+      "Whack a mole: add a test that FAILS on the listed change, then re-run.\n" +
+        "(Some are 'equivalent' — no input tells original from mutant. Leave those.)\n",
+    );
+  return totalMoles;
 }
 
 // ── main ────────────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
 const isAuto = !argv.some((a) => !a.startsWith("--")) && !argv.includes("--diff") && !argv.includes("--staged");
 const files = targetFiles(argv);
+
 if (!files.length) {
-  console.error(
-    "whack-a-mole: no target files found.\n" +
-      "  npm run whack                      # AUTO: all files with a test\n" +
-      "  npm run whack -- <file> [...]      # specific files\n" +
-      "  npm run whack -- --diff            # changed vs main\n" +
-      "  npm run whack -- --staged          # staged only",
-  );
+  console.error("whack-a-mole: no target files. Try `npm run whack -- --list`.");
+  process.exit(1);
+}
+if (!existsSync(VITEST_BIN)) {
+  console.error(`whack-a-mole: vitest not found at ${VITEST_BIN}`);
   process.exit(1);
 }
 if (argv.includes("--list")) {
   console.log(`\nwhack-a-mole would mutate ${files.length} file(s):\n` + files.map((f) => "   • " + f).join("\n") + "\n");
   process.exit(0);
 }
-if (isAuto) {
-  console.log(
-    `\n⚠ AUTO mode: ${files.length} file(s) discovered (every source file with a matching test).\n` +
-      `  This is SLOW — a full sweep re-runs the suite per mutant. For daily work\n` +
-      `  use \`npm run whack -- <file>\` or \`--diff\`. Continuing…\n`,
-  );
-}
-runStryker(files);
-showMoles();
+if (isAuto) console.log(`\n🔨 AUTO: ${files.length} file(s) with a matching test. Each mutant runs only that file's test.\n`);
+else console.log(`\n🔨 whack-a-mole: ${files.length} file(s)\n`);
+
+const results = files.map(whackFile);
+const moles = report(results);
+process.exit(moles > 0 ? 1 : 0);
