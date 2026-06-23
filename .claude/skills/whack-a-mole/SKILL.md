@@ -40,14 +40,17 @@ npm run whack -- --diff                                # changed vs main
 npm run whack -- --staged                              # staged only
 ```
 
-**AUTO is self-maintaining and scoped to pure logic.** A file under `src/lib` or
-`src/hooks` is in scope when a `*.test.ts` of the same basename exists (in `src/`
-or `tests/`). Excluded by path — because they're exercised by integration/E2E
-tests, not unit tests, so mutating them is noise: server `actions/`, MCP route
-handlers (`app/api/mcp/`), Supabase wrappers, external-API clients (`google/`),
-`stores/`, `constants/`, plus type-only / generated / `index.ts`. The scope
-scales itself: a new pure-logic file **with a test** joins automatically; a new
-action or MCP tool is auto-excluded by its path — there is no list to maintain.
+**AUTO is self-maintaining and classified by TEST, not by folder.** A file under
+`src/lib`, `src/hooks`, or `src/app/api/mcp` is in scope when it has a
+**dedicated unit test**: a `<name>.test.ts` that actually *imports* `<name>.ts`
+(import-verified, so files that share a basename across folders aren't confused)
+**and** is a unit test — i.e. it does NOT lean on the DB/Supabase (≥6 references
+⇒ "integration", skipped). So a pure-logic MCP tool like `normalize-args.ts` is
+included, while a DB-backed handler like `workspace.ts` (whose test hits Supabase
+33×) is excluded — without naming either. Also excluded structurally:
+`supabase/`, `stores/`, `constants/`, type-only / generated / `index.ts`. The
+scope scales itself: a new file with a dedicated unit test joins automatically; a
+new DB-backed handler with an integration test is auto-excluded — no list to keep.
 
 Output lists each file's remaining **moles** grouped by line, with the exact
 change, plus a score (`killed / total`). Exit code is non-zero if any mole is up.

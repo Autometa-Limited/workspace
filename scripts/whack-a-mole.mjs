@@ -28,19 +28,25 @@ import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 
-// Mutation scope = pure-logic code that is UNIT-tested. We scan lib + hooks but
-// NOT integration/side-effect layers (server actions, MCP route handlers,
-// Supabase wrappers, external-API clients) — those are exercised by E2E /
-// integration tests, so mutating them yields noise, not signal. The scope is
-// self-maintaining: a new pure-logic file with a matching *.test.ts is picked
-// up automatically; a new action / MCP tool is auto-excluded by path.
-const SCAN_ROOTS = ["src/lib", "src/hooks"];
-const SCOPE_EXCLUDES = ["/actions/", "/supabase/", "/google/", "/stores/", "/constants/", "/app/api/mcp/"];
+// Mutation scope = code whose matching test is a UNIT test (fast, no DB). We
+// scan lib + hooks + the MCP tools, and classify each file by its TEST, not its
+// folder: a file is IN if its *.test.ts is a unit test, OUT if that test is an
+// integration test (hits Supabase / the DB) — mutating integration-tested code
+// just produces slow, flaky noise. This is self-maintaining: a new pure-logic
+// file (incl. an MCP tool like normalize-args) with a unit test is auto-included;
+// a new DB-backed handler with an integration test is auto-excluded — no list.
+const SCAN_ROOTS = ["src/lib", "src/hooks", "src/app/api/mcp"];
+// Path excludes for files that are wrappers/constants with no logic to mutate.
+const SCOPE_EXCLUDES = ["/supabase/", "/stores/", "/constants/"];
+// A test is "integration" if it leans on the DB/Supabase this many times.
+const DB_MARKERS = /supabase|createClient|createAdmin|serviceRole|SUPABASE_|\.from\(/g;
+const INTEGRATION_THRESHOLD = 6;
 const VITEST_BIN = path.join("node_modules", ".bin", process.platform === "win32" ? "vitest.cmd" : "vitest");
 
 function sh(cmd) {
   return execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
+const posix = (f) => f.replace(/\\/g, "/");
 
 // ── safety: never leave a mutated file behind ───────────────────────────────
 // The engine mutates files in place. If the process is killed mid-run (Ctrl-C,
@@ -94,17 +100,53 @@ function walkTs(dir) {
   return out;
 }
 
-function allTestBasenames() {
-  const set = new Set();
-  for (const root of [...SCAN_ROOTS, "src", "tests"]) {
-    for (const f of walkTs(root)) {
-      if (/\.test\.tsx?$/.test(f)) set.add(path.posix.basename(f).replace(/\.test\.tsx?$/, ""));
-    }
+// A test is integration (not mutation-suitable) if it leans on the DB heavily.
+function isIntegrationTest(testFile) {
+  try {
+    const hits = (readFileSync(testFile, "utf8").match(DB_MARKERS) || []).length;
+    return hits >= INTEGRATION_THRESHOLD;
+  } catch {
+    return false;
   }
-  return set;
 }
 
-function inScope(f, testBasenames) {
+// Resolve an import specifier from a test file to a repo-relative source path.
+function resolveImport(testFile, spec) {
+  let base;
+  if (spec.startsWith("@/")) base = "src/" + spec.slice(2);
+  else if (spec.startsWith(".")) base = path.posix.normalize(path.posix.join(path.posix.dirname(posix(testFile)), spec));
+  else return null; // node_modules
+  for (const cand of [base, base + ".ts", base + ".tsx", base + "/index.ts"]) {
+    if (existsSync(cand) && /\.tsx?$/.test(cand)) return cand;
+  }
+  return null;
+}
+
+// Map every source file to the tests that IMPORT it (precise — no basename
+// collisions). Cached: built once per process. Value = { unit: [paths], any: bool }.
+let _coverage = null;
+function coverage() {
+  if (_coverage) return _coverage;
+  const map = new Map();
+  for (const root of ["src", "tests"]) {
+    for (const tf of walkTs(root)) {
+      if (!/\.test\.tsx?$/.test(tf)) continue;
+      const integ = isIntegrationTest(tf);
+      const code = readFileSync(tf, "utf8");
+      const specs = [...code.matchAll(/(?:from|import)\s+["']([^"']+)["']/g)].map((m) => m[1]);
+      for (const s of new Set(specs)) {
+        const src = resolveImport(tf, s);
+        if (!src) continue;
+        if (!map.has(src)) map.set(src, []);
+        map.get(src).push({ test: tf, integ });
+      }
+    }
+  }
+  _coverage = map;
+  return map;
+}
+
+function inScope(f) {
   if (
     /\.test\.tsx?$/.test(f) ||
     /\.d\.ts$/.test(f) ||
@@ -116,23 +158,30 @@ function inScope(f, testBasenames) {
   ) {
     return false;
   }
-  return testBasenames.has(path.posix.basename(f).replace(/\.tsx?$/, ""));
+  // In scope only if a DEDICATED unit test exists: a <name>.test.ts that
+  // actually imports <name>.ts (import-verified → no basename collisions) and
+  // is a unit test (not DB/integration). This excludes huge integration-tested
+  // handlers (workspace.ts) even though some unit test imports them transitively.
+  const base = path.posix.basename(f).replace(/\.tsx?$/, "");
+  const cov = coverage().get(f) || [];
+  return cov.some((t) => !t.integ && path.posix.basename(t.test).replace(/\.test\.tsx?$/, "") === base);
 }
 
 function autoDiscover() {
-  const testBasenames = allTestBasenames();
   return SCAN_ROOTS.flatMap(walkTs)
-    .filter((f) => inScope(f, testBasenames))
+    .filter((f) => inScope(f))
     .sort();
 }
 
+// The unit test to run for a source: prefer one whose basename matches, else
+// the first unit test that imports it.
 function findTestFor(srcFile) {
+  const cov = coverage().get(posix(srcFile)) || [];
   const base = path.posix.basename(srcFile).replace(/\.tsx?$/, "");
-  for (const root of ["src", "tests"]) {
-    const hit = walkTs(root).find((f) => path.posix.basename(f).replace(/\.test\.tsx?$/, "") === base && /\.test\.tsx?$/.test(f));
-    if (hit) return hit;
-  }
-  return null;
+  const dedicated = cov.find((t) => !t.integ && path.posix.basename(t.test).replace(/\.test\.tsx?$/, "") === base);
+  if (dedicated) return dedicated.test;
+  const anyUnit = cov.find((t) => !t.integ);
+  return anyUnit ? anyUnit.test : null;
 }
 
 function targetFiles(argv) {
