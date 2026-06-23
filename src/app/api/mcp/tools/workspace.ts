@@ -484,7 +484,10 @@ export const workspaceTools: ToolDefinition[] = [
     name: "create_database_row",
     category: "Workspace",
     description:
-      "Create a new row in a database (database_id, title required, optional: values as [{property_id, value}])",
+      "Create a new row in a database (database_id, title required, optional: " +
+      "values as [{property_id, value}]). Optional client_token: pass a unique " +
+      "token to make the call idempotent — a retry with the same token returns " +
+      "the original row instead of creating a duplicate.",
   },
   {
     name: "update_row_value",
@@ -1657,6 +1660,73 @@ async function normalizeRowValueForWrite(
   return toLabel(value);
 }
 
+// Idempotency for create_database_row. A socket close after the row commits
+// but before the response returns makes an agent retry the same call →
+// duplicate row. The caller supplies client_token; we claim it via a unique
+// (database_id, client_token) row. A conflict means a prior call already
+// created the row, so we return that one instead of inserting again.
+//
+// Returns { proceed: true } when the caller should go on to create the row
+// (token freshly claimed, OR the idempotency table is unavailable — e.g. the
+// migration hasn't been applied yet — in which case we never block the write),
+// or { result } with the ToolResult to return directly (the prior row, or an
+// in-progress / stale error).
+async function claimIdempotencyToken(
+  supabase: SupabaseClient,
+  ctx: UserContext,
+  databaseId: string,
+  clientToken: string,
+): Promise<{ proceed: true } | { result: ToolResult }> {
+  const { data: inserted, error } = await supabase
+    .from("mcp_idempotency_keys")
+    .upsert(
+      { database_id: databaseId, client_token: clientToken, org_id: ctx.orgId },
+      { onConflict: "database_id,client_token", ignoreDuplicates: true },
+    )
+    .select("database_id");
+
+  if (error) {
+    // Table missing (pre-migration) or any other failure — don't block the
+    // write; fall through to a normal create.
+    console.error(
+      "[create_database_row] idempotency claim skipped:",
+      error.message,
+    );
+    return { proceed: true };
+  }
+  // Freshly claimed (ignoreDuplicates returns the inserted rows; empty on
+  // conflict) → safe to create.
+  if (inserted && inserted.length > 0) return { proceed: true };
+
+  // Token already used — resolve the row the prior call created.
+  const { data: prior } = await supabase
+    .from("mcp_idempotency_keys")
+    .select("row_id")
+    .eq("database_id", databaseId)
+    .eq("client_token", clientToken)
+    .maybeSingle();
+  const priorRowId = (prior as { row_id: string | null } | null)?.row_id ?? null;
+  if (!priorRowId) {
+    return {
+      result: {
+        error:
+          "A create_database_row with this client_token is already in progress; retry shortly.",
+      },
+    };
+  }
+  const { data: existingRow } = await supabase
+    .from("database_rows")
+    .select("id, title, icon, position, properties, created_at, updated_at")
+    .eq("id", priorRowId)
+    .maybeSingle();
+  if (!existingRow) {
+    return {
+      result: { error: "The row for this client_token no longer exists." },
+    };
+  }
+  return { result: { data: { ...existingRow, idempotent_replay: true } } };
+}
+
 export async function createDatabaseRow(
   args: Record<string, unknown>,
   ctx: UserContext,
@@ -1677,6 +1747,22 @@ export async function createDatabaseRow(
     .single();
   if (!parent || (parent as { org_id: string }).org_id !== ctx.orgId) {
     return { error: ORG_GATE_ERROR };
+  }
+
+  // Idempotency: if the caller supplies a client_token, claim it (or replay
+  // the prior row) before doing any inserting. No token → unchanged behaviour.
+  const clientToken =
+    typeof args.client_token === "string" && args.client_token
+      ? args.client_token
+      : null;
+  if (clientToken) {
+    const claim = await claimIdempotencyToken(
+      supabase,
+      ctx,
+      args.database_id as string,
+      clientToken,
+    );
+    if ("result" in claim) return claim.result;
   }
 
   // Get max position
@@ -1708,6 +1794,15 @@ export async function createDatabaseRow(
     .select()
     .single();
   if (error) return { error: error.message };
+
+  // Bind the claimed idempotency token to the new row so a retry replays it.
+  if (clientToken && row) {
+    await supabase
+      .from("mcp_idempotency_keys")
+      .update({ row_id: row.id })
+      .eq("database_id", args.database_id as string)
+      .eq("client_token", clientToken);
+  }
 
   // Initial values land in database_rows.properties (the JSONB blob the
   // mirror reads from). Previous code wrote to a non-existent
