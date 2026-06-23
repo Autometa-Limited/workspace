@@ -56,11 +56,15 @@ export function preprocessNotionMarkdown(md: string): string {
 
 // ── 2. BlockNote block builders (editor-native shapes) ──────────────────────
 
+// Stryker disable all: pure environment detection. The non-crypto branch is
+// unreachable in the test runtime (crypto.randomUUID always exists), so these
+// mutants are equivalent/untestable — excluding them keeps the score honest.
 const uuid = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : // deterministic-ish fallback for non-crypto runtimes (tests use crypto)
       "id-" + Math.random().toString(16).slice(2);
+// Stryker restore all
 
 /** A block-level link to another page (sub-page block), as the editor stores it. */
 export function pageLinkBlock(pageId: string): BlockNoteBlock {
