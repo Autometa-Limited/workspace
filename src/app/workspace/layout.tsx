@@ -6,6 +6,7 @@ import {
   getFavoritePages,
 } from "@/lib/data/workspace";
 import { getMyWorkspacePreferences } from "@/lib/actions/workspace-preferences";
+import { scanAndCountStrays } from "@/lib/data/strays";
 import { getWorkspaceTheme } from "@/lib/workspace/themes";
 import { UserProvider } from "@/contexts/user-context";
 import { OrgConfigProvider } from "@/contexts/org-config-context";
@@ -13,6 +14,7 @@ import { PresenceProvider } from "@/contexts/presence-context";
 import { MobileNavProvider } from "@/contexts/mobile-nav-context";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
 import { WorkspaceTour } from "@/components/workspace/workspace-tour";
+import { StrayAlert } from "@/components/workspace/stray-alert";
 import { WorkspaceLiveblocksRoot } from "@/components/workspace/liveblocks-provider";
 import { ConfirmProvider } from "@/components/workspace/confirm-dialog";
 import { GlobalLoadingBar } from "@/components/ui/global-loading-bar";
@@ -28,14 +30,23 @@ export default async function WorkspaceLayout({
 }) {
   const { id: orgId, slug: orgSlug, org, user } = await resolveWorkspaceOrg();
 
-  const [organizations, pages, teamspaces, favorites, prefs] =
+  const [organizations, pages, teamspaces, favorites, prefs, strayCount] =
     await Promise.all([
       getOrganizations(),
       getWorkspaceTree(orgId),
       getTeamspaces(orgId),
       getFavoritePages(orgId),
       getMyWorkspacePreferences(),
+      scanAndCountStrays(orgId),
     ]);
+
+  // Link the strays toast to the Strays teamspace if one exists.
+  const straysTeamspace = teamspaces.find((t) =>
+    /stray/i.test((t.name as string) ?? ""),
+  );
+  const straysHref = straysTeamspace
+    ? `/workspace/teamspace/${straysTeamspace.id as string}`
+    : undefined;
 
   // Per-user workspace theme — applied as a wsp-theme-<id> class on the main
   // content (globals.css defines the palette/font overrides). "auto" inherits
@@ -147,6 +158,9 @@ export default async function WorkspaceLayout({
                   Mounted once for the whole workspace; self-gates on
                   localStorage so it only auto-opens on the first visit. */}
               <WorkspaceTour />
+              {/* One-time toast nudging the user to orphaned/malformed pages
+                  captured in workspace_strays. */}
+              <StrayAlert count={strayCount} href={straysHref} />
              </ConfirmProvider>
             </WorkspaceLiveblocksRoot>
           </MobileNavProvider>
