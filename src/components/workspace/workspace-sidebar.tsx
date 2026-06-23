@@ -1120,7 +1120,7 @@ export function WorkspaceSidebar({
 
           {teamspaces.map((ts) => {
             const items = topFor(ts.id);
-            return (
+            const group = (
               <CollapsibleGroup
                 key={ts.id}
                 label={ts.name}
@@ -1152,6 +1152,14 @@ export function WorkspaceSidebar({
                   </div>
                 )}
               </CollapsibleGroup>
+            );
+            // Tag the Strays teamspace so the onboarding tour can spotlight it.
+            return ts.name === "Strays" ? (
+              <div key={ts.id} data-tour="strays">
+                {group}
+              </div>
+            ) : (
+              group
             );
           })}
 
