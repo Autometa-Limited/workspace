@@ -11,21 +11,78 @@
  * catch. Whack each one by adding a test that fails on it, then re-run.
  *
  * Usage:
- *   node scripts/whack-a-mole.mjs <file> [<file> ...]   # specific files
+ *   node scripts/whack-a-mole.mjs                       # AUTO: every source file
+ *                                                       #   that has a matching test
+ *   node scripts/whack-a-mole.mjs <file> [<file> ...]   # specific files (fastest)
  *   node scripts/whack-a-mole.mjs --diff                # files changed vs main
  *   node scripts/whack-a-mole.mjs --staged              # staged files only
+ *   node scripts/whack-a-mole.mjs --all                 # same as no-arg (explicit)
+ *
+ * AUTO mode self-maintains: it discovers in-scope files at runtime (any
+ * src/{lib,hooks,app/api/mcp} *.ts whose basename has a matching *.test.ts),
+ * so new files with tests are picked up automatically — no list to edit.
+ * It is SLOW (many files × full suite per mutant); use it in CI / periodically.
+ * For day-to-day work pass a file or --diff.
  *
  * Examples:
  *   node scripts/whack-a-mole.mjs src/lib/utils/markdown-detect.ts
  *   node scripts/whack-a-mole.mjs --diff
  */
 import { execSync } from "node:child_process";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
+import path from "node:path";
 
 const REPORT = "reports/mutation/mutation.json";
+const SCAN_ROOTS = ["src/lib", "src/hooks", "src/app/api/mcp"];
 
 function sh(cmd) {
   return execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+// Walk a dir, return all *.ts(x) paths (posix-style, repo-relative).
+function walkTs(dir) {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = path.posix.join(dir, e.name);
+    if (e.isDirectory()) out.push(...walkTs(p));
+    else if (/\.tsx?$/.test(e.name)) out.push(p);
+  }
+  return out;
+}
+
+// Is a source file in mutation scope? (has logic + has a matching test)
+function inScope(f, testBasenames) {
+  if (
+    /\.test\.tsx?$/.test(f) ||
+    /\.d\.ts$/.test(f) ||
+    f.includes("__tests__") ||
+    f.includes("/types/") ||
+    /\/types\.ts$/.test(f) ||
+    /\/index\.ts$/.test(f) ||
+    f.includes("/supabase/")
+  ) {
+    return false;
+  }
+  const base = path.posix.basename(f).replace(/\.tsx?$/, "");
+  return testBasenames.has(base);
+}
+
+// AUTO: discover every in-scope source file that has a matching test.
+function autoDiscover() {
+  const all = SCAN_ROOTS.flatMap(walkTs);
+  const testBasenames = new Set(
+    all
+      .filter((f) => /\.test\.tsx?$/.test(f))
+      .map((f) => path.posix.basename(f).replace(/\.test\.tsx?$/, "")),
+  );
+  // also pick up tests living under a top-level tests/ dir
+  for (const f of walkTs("tests")) {
+    if (/\.test\.tsx?$/.test(f)) {
+      testBasenames.add(path.posix.basename(f).replace(/\.test\.tsx?$/, ""));
+    }
+  }
+  return all.filter((f) => inScope(f, testBasenames)).sort();
 }
 
 // ── 1. Resolve which files to mutate ────────────────────────────────────────
@@ -34,29 +91,34 @@ function targetFiles(argv) {
   const explicit = argv.filter((a) => !a.startsWith("--"));
   if (explicit.length) return explicit;
 
-  let changed = "";
-  try {
-    if (flags.has("--staged")) {
-      changed = sh("git diff --name-only --cached");
-    } else {
-      // default --diff: unstaged + staged + vs merge-base with main
-      const base = sh("git merge-base HEAD main").trim();
-      changed = sh(`git diff --name-only ${base}`) + "\n" + sh("git diff --name-only");
+  // Git-diff modes (fast, daily use).
+  if (flags.has("--diff") || flags.has("--staged")) {
+    let changed = "";
+    try {
+      if (flags.has("--staged")) {
+        changed = sh("git diff --name-only --cached");
+      } else {
+        const base = sh("git merge-base HEAD main").trim();
+        changed = sh(`git diff --name-only ${base}`) + "\n" + sh("git diff --name-only");
+      }
+    } catch {
+      /* not a git repo / no main — fall through to empty */
     }
-  } catch {
-    /* not a git repo / no main — fall through to empty */
+    return [...new Set(changed.split(/\r?\n/))]
+      .map((f) => f.trim())
+      .filter(
+        (f) =>
+          f &&
+          /^src\/.+\.tsx?$/.test(f) &&
+          !/\.test\.tsx?$/.test(f) &&
+          !/\.d\.ts$/.test(f) &&
+          !f.includes("__tests__") &&
+          existsSync(f),
+      );
   }
-  return [...new Set(changed.split(/\r?\n/))]
-    .map((f) => f.trim())
-    .filter(
-      (f) =>
-        f &&
-        /^src\/.+\.tsx?$/.test(f) &&
-        !/\.test\.tsx?$/.test(f) &&
-        !/\.d\.ts$/.test(f) &&
-        !f.includes("__tests__") &&
-        existsSync(f),
-    );
+
+  // AUTO (no args or --all): every in-scope source file that has a test.
+  return autoDiscover();
 }
 
 // ── 2. Run Stryker scoped to those files ────────────────────────────────────
@@ -126,15 +188,29 @@ function showMoles() {
 }
 
 // ── main ────────────────────────────────────────────────────────────────────
-const files = targetFiles(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const isAuto = !argv.some((a) => !a.startsWith("--")) && !argv.includes("--diff") && !argv.includes("--staged");
+const files = targetFiles(argv);
 if (!files.length) {
   console.error(
-    "whack-a-mole: no target files.\n" +
-      "  node scripts/whack-a-mole.mjs <file> [...]   # specific files\n" +
-      "  node scripts/whack-a-mole.mjs --diff         # changed vs main\n" +
-      "  node scripts/whack-a-mole.mjs --staged       # staged only",
+    "whack-a-mole: no target files found.\n" +
+      "  npm run whack                      # AUTO: all files with a test\n" +
+      "  npm run whack -- <file> [...]      # specific files\n" +
+      "  npm run whack -- --diff            # changed vs main\n" +
+      "  npm run whack -- --staged          # staged only",
   );
   process.exit(1);
+}
+if (argv.includes("--list")) {
+  console.log(`\nwhack-a-mole would mutate ${files.length} file(s):\n` + files.map((f) => "   • " + f).join("\n") + "\n");
+  process.exit(0);
+}
+if (isAuto) {
+  console.log(
+    `\n⚠ AUTO mode: ${files.length} file(s) discovered (every source file with a matching test).\n` +
+      `  This is SLOW — a full sweep re-runs the suite per mutant. For daily work\n` +
+      `  use \`npm run whack -- <file>\` or \`--diff\`. Continuing…\n`,
+  );
 }
 runStryker(files);
 showMoles();

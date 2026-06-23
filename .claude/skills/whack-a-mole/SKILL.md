@@ -30,7 +30,16 @@ unit tests — mutation just produces noise there).
 ## How to run
 
 ```bash
-# a specific file (fastest)
+# AUTO — every source file that has a matching test (self-maintaining).
+# Discovers the file set at runtime, so files added later are picked up
+# automatically — there is no list to maintain. SLOW (full sweep); for CI /
+# periodic hardening, not daily use.
+npm run whack
+
+# see what AUTO would mutate, without running (fast)
+npm run whack -- --list
+
+# a specific file (fastest — daily use)
 npm run whack -- src/lib/utils/markdown-detect.ts
 
 # everything you changed on this branch vs main
@@ -39,6 +48,12 @@ npm run whack -- --diff
 # only what's staged
 npm run whack -- --staged
 ```
+
+**AUTO mode is self-maintaining.** A source file under `src/{lib,hooks,app/api/mcp}`
+is in scope when a `*.test.ts` with the same basename exists (anywhere in `src/`
+or `tests/`). Type-only, generated, `index.ts`, and `supabase/` wrappers are
+skipped (no logic to mutate). Add a new file **with a test** and it joins the
+sweep automatically — nothing to edit.
 
 Output lists each file's remaining **moles** grouped by line, e.g.:
 
