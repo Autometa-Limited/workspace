@@ -540,3 +540,25 @@
 .bn-container[data-color-scheme="dark"] .bn-block:has(> .bn-block-content[data-background-color="pink"]) {
   background-color: rgba(232, 142, 191, 0.35) !important;
 }
+
+/* ---------- Theme-aware text-selection highlight ----------
+   BlockNote marks a shown / non-focused selection with
+   `[data-show-selection] { background-color: highlight }` — `highlight` is the
+   CSS system colour (the OS selection tint), which is LIGHT. On our dark editor
+   that paints a near-white box behind white text → unreadable (the reported
+   bug). Browser ::selection has the same problem when unthemed. Route both
+   through a translucent blue (matching BlockNote's own selected-node accent,
+   rgb(100,160,255)) so the selected text stays legible in either scheme. */
+.bn-container [data-show-selection] {
+  background-color: rgba(100, 160, 255, 0.4) !important;
+}
+.bn-container[data-color-scheme="light"] [data-show-selection] {
+  background-color: rgba(100, 160, 255, 0.25) !important;
+}
+.bn-container ::selection,
+.bn-container[data-color-scheme="dark"] ::selection {
+  background-color: rgba(100, 160, 255, 0.4);
+}
+.bn-container[data-color-scheme="light"] ::selection {
+  background-color: rgba(100, 160, 255, 0.25);
+}
