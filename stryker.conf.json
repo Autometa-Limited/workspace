@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
-  "_comment": "Mutation-test gate for TEST_BASELINE_FRAMEWORK Step 3 (Zero False-Positives). Stryker mutates the code, re-runs vitest, and a SURVIVING mutant means a test that passes on broken logic. Scoped to well-tested core modules so the mutation score is meaningful; expand `mutate` as more areas get real tests. Run: npx stryker run",
+  "_comment": "Mutation-test gate for TEST_BASELINE_FRAMEWORK Step 3 (Zero False-Positives). Stryker mutates the code, re-runs vitest, and a SURVIVING mutant means a test that passes on broken logic. NOTE: the whole core (~83 files / 17k mutants) is NOT mutated here — that takes ~95h with this suite (every mutant re-runs vitest, fileParallelism off). The ALL-FILES safety net is the 80% vitest coverage gate; mutation is a curated false-positive check on the highest-value pure-logic modules. Add a file here once it has strong unit tests. Run: npx stryker run",
   "packageManager": "npm",
   "testRunner": "vitest",
   "vitest": {
