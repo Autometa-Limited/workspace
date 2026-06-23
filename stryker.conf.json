@@ -16,8 +16,7 @@
     "src/lib/utils/markdown-frontmatter.ts",
     "src/lib/utils/markdown-detect.ts",
     "src/lib/permissions.ts",
-    "src/lib/rate-limit.ts",
-    "src/lib/tag-color.ts"
+    "src/lib/rate-limit.ts"
   ],
   "thresholds": {
     "high": 80,

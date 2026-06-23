@@ -209,8 +209,8 @@ describe("markdownToBlockNote — multi-paragraph blockquote", () => {
     const quote = out.find((b) => b.type === "quote");
     expect(quote).toBeDefined();
     const flat = (quote?.content ?? []).map((c) => c.text ?? "").join("");
-    expect(flat).toContain("first para");
-    expect(flat).toContain("second para");
+    // Exact blank-line separator between the two paragraphs.
+    expect(flat).toBe("first para\n\nsecond para");
   });
 });
 
@@ -220,5 +220,145 @@ describe("markdownToBlockNote — raw HTML block", () => {
     const para = out.find((b) => b.type === "paragraph");
     expect(para).toBeDefined();
     expect(para?.content?.[0]?.text).toContain("raw html");
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// Mutation-hardened: exact assertions + previously-uncovered branches.
+// These exist to KILL surviving mutants (line coverage was 100% but the
+// assertions were too loose to catch broken logic).
+// ────────────────────────────────────────────────────────────────────────────
+describe("markdownToBlockNote — heading depth is clamped to 1..3", () => {
+  it("h4/h5/h6 all clamp to level 3 (Math.min(3, …))", () => {
+    expect(markdownToBlockNote("#### four")[0].props?.level).toBe(3);
+    expect(markdownToBlockNote("###### six")[0].props?.level).toBe(3);
+  });
+
+  it("each valid depth maps exactly (no off-by-one)", () => {
+    expect(markdownToBlockNote("# a")[0].props?.level).toBe(1);
+    expect(markdownToBlockNote("## a")[0].props?.level).toBe(2);
+    expect(markdownToBlockNote("### a")[0].props?.level).toBe(3);
+  });
+});
+
+describe("markdownToBlockNote — exact inline shapes", () => {
+  it("plain text run carries an empty styles object, not bold/italic", () => {
+    const run = markdownToBlockNote("plain")[0].content?.[0];
+    expect(run?.type).toBe("text");
+    expect(run?.text).toBe("plain");
+    expect(run?.styles).toEqual({});
+  });
+
+  it("inline code sets ONLY code: true", () => {
+    const run = markdownToBlockNote("`x`")[0].content?.[0];
+    expect(run?.styles).toEqual({ code: true });
+  });
+
+  it("strikethrough sets ONLY strike: true", () => {
+    const run = markdownToBlockNote("~~x~~")[0].content?.find((c) => c.text === "x");
+    expect(run?.styles).toEqual({ strike: true });
+  });
+
+  it("link node has type link, exact href, and inline text child", () => {
+    const link = markdownToBlockNote("[label](https://e.com)")[0].content?.find(
+      (c) => c.type === "link",
+    );
+    expect(link?.href).toBe("https://e.com");
+    expect(link?.content?.[0]?.text).toBe("label");
+  });
+
+  it("escaped markdown char is preserved as literal text", () => {
+    // `\*` → marked emits an `escape` token; the literal asterisk must survive.
+    const out = markdownToBlockNote("a \\* b");
+    const text = (out[0].content ?? []).map((c) => c.text ?? "").join("");
+    expect(text).toContain("*");
+  });
+
+  it("hard line break emits a newline-bearing text run", () => {
+    // Two trailing spaces before the newline → marked `br` token.
+    const out = markdownToBlockNote("line1  \nline2");
+    const text = (out[0].content ?? []).map((c) => c.text ?? "").join("");
+    expect(text).toContain("\n");
+  });
+
+  it("inline (mid-paragraph) image degrades to a link with alt text", () => {
+    const out = markdownToBlockNote("see ![alt](https://e.com/i.png) end");
+    expect(out[0].type).toBe("paragraph");
+    const link = out[0].content?.find((c) => c.type === "link");
+    expect(link?.href).toBe("https://e.com/i.png");
+    expect(link?.content?.[0]?.text).toBe("alt");
+  });
+
+  it("inline image without alt falls back to the href as link text", () => {
+    // Exercises the `t.text || t.href` fallback.
+    const out = markdownToBlockNote("see ![](https://e.com/i.png) end");
+    const link = out[0].content?.find((c) => c.type === "link");
+    expect(link?.content?.[0]?.text).toBe("https://e.com/i.png");
+  });
+
+  it("inline raw HTML is preserved verbatim as text runs", () => {
+    // Exercises the inline `html` case (was previously uncovered).
+    const out = markdownToBlockNote("see <sub>x</sub> end");
+    const text = (out[0].content ?? []).map((c) => c.text ?? "").join("");
+    expect(text).toContain("<sub>");
+    expect(text).toContain("</sub>");
+    expect(text).toContain("x");
+  });
+});
+
+describe("markdownToBlockNote — code block exact props", () => {
+  it("captures the fence language verbatim", () => {
+    const code = markdownToBlockNote("```typescript\nconst x = 1;\n```").find(
+      (b) => b.type === "codeBlock",
+    );
+    expect(code?.props?.language).toBe("typescript");
+    expect(code?.content?.[0]?.text).toBe("const x = 1;");
+  });
+
+  it("no language → empty-string language, not undefined", () => {
+    const code = markdownToBlockNote("```\nplain\n```").find((b) => b.type === "codeBlock");
+    expect(code?.props?.language).toBe("");
+  });
+});
+
+describe("markdownToBlockNote — list item types are exact", () => {
+  it("checkbox items report their checked state precisely", () => {
+    const items = markdownToBlockNote("- [ ] todo\n- [x] done").filter(
+      (b) => b.type === "checkListItem",
+    );
+    expect(items).toHaveLength(2);
+    expect(items[0].props?.checked).toBe(false);
+    expect(items[1].props?.checked).toBe(true);
+  });
+
+  it("ordered list items are numberedListItem, not bullet", () => {
+    const out = markdownToBlockNote("1. a\n2. b");
+    expect(out.map((b) => b.type)).toEqual(["numberedListItem", "numberedListItem"]);
+  });
+
+  it("plain bullet items have no checked prop", () => {
+    const item = markdownToBlockNote("- a")[0];
+    expect(item.type).toBe("bulletListItem");
+    expect(item.props).toBeUndefined();
+  });
+});
+
+describe("markdownToBlockNote — horizontal rule + unknown blocks", () => {
+  it("--- emits an actual horizontalRule block", () => {
+    const out = markdownToBlockNote("a\n\n---\n\nb");
+    expect(out.some((b) => b.type === "horizontalRule")).toBe(true);
+  });
+
+  it("an unsupported block (GFM table) degrades to a paragraph, never dropped", () => {
+    const md = "| h1 | h2 |\n| --- | --- |\n| a | b |";
+    const out = markdownToBlockNote(md);
+    expect(out.length).toBeGreaterThan(0);
+    const text = out
+      .flatMap((b) => b.content ?? [])
+      .map((c) => c.text ?? "")
+      .join(" ");
+    // Data survives even though tables aren't a native block type.
+    expect(text).toContain("h1");
+    expect(text).toContain("a");
   });
 });
