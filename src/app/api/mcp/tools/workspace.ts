@@ -180,30 +180,43 @@ export function normalizeBlock(raw: unknown): Record<string, unknown> {
   if (type === "heading" && props.level == null) props.level = 1;
   if (type === "checkListItem" && props.checked == null) props.checked = false;
 
-  let content: unknown[];
-  if (Array.isArray(b.content)) content = b.content as unknown[];
-  else if (typeof b.content === "string")
+  // Inline content. Most blocks carry an inline array; BlockNote *table*
+  // blocks instead carry a structured object ({ type: "tableContent",
+  // rows: [...] }). Preserve such objects verbatim — emptying them to []
+  // silently wipes the entire table body. Only a string gets wrapped into a
+  // single text run.
+  let content: unknown;
+  if (Array.isArray(b.content)) {
+    // Self-heal a bad inline page-link href shape seen in imported content:
+    // `/workspace/page/<id>` is a dead route (the page route is
+    // `/workspace/<id>`) and 404s on click. Rewrite it so imported links
+    // resolve.
+    content = (b.content as unknown[]).map((inline) => {
+      if (inline && typeof inline === "object") {
+        const it = inline as Record<string, unknown>;
+        if (
+          it.type === "link" &&
+          typeof it.href === "string" &&
+          it.href.includes("/workspace/page/")
+        ) {
+          return {
+            ...it,
+            href: it.href.replace("/workspace/page/", "/workspace/"),
+          };
+        }
+      }
+      return inline;
+    });
+  } else if (typeof b.content === "string") {
     content = b.content
       ? [{ type: "text", text: b.content, styles: {} }]
       : [];
-  else content = [];
-
-  // Self-heal a bad inline page-link href shape seen in imported content:
-  // `/workspace/page/<id>` is a dead route (the page route is `/workspace/<id>`)
-  // and 404s on click. Rewrite it so imported links resolve.
-  content = content.map((inline) => {
-    if (inline && typeof inline === "object") {
-      const it = inline as Record<string, unknown>;
-      if (
-        it.type === "link" &&
-        typeof it.href === "string" &&
-        it.href.includes("/workspace/page/")
-      ) {
-        return { ...it, href: it.href.replace("/workspace/page/", "/workspace/") };
-      }
-    }
-    return inline;
-  });
+  } else if (b.content && typeof b.content === "object") {
+    // Structured non-array content (e.g. a table) — keep it intact.
+    content = b.content;
+  } else {
+    content = [];
+  }
 
   const children = Array.isArray(b.children)
     ? (b.children as unknown[]).map(normalizeBlock)
