@@ -124,6 +124,31 @@ async function filterPagesByTeamspaceAccess<
   return pages.filter((p) => canView(p.id));
 }
 
+// Apply the same teamspace ACL that list/get use to a set of search results.
+// Search results are heterogeneous (page vs row) and key the workspace_pages
+// id under `page_id` (rows are mirrored into workspace_pages, so a row id
+// resolves up to its database page's teamspace). We reuse
+// filterPagesByTeamspaceAccess verbatim — no separate ACL logic — by running
+// it over just the ids, then keeping the originals whose id was allowed.
+async function filterSearchResultsByAccess<T>(
+  supabase: SupabaseClient,
+  ctx: UserContext,
+  results: T[],
+  getId: (r: T) => string | null | undefined,
+): Promise<T[]> {
+  if (ctx.role === "org_owner" || results.length === 0) return results;
+  const idObjs = results
+    .map((r) => getId(r))
+    .filter((id): id is string => typeof id === "string" && id.length > 0)
+    .map((id) => ({ id }));
+  const allowed = await filterPagesByTeamspaceAccess(supabase, ctx, idObjs);
+  const allowedSet = new Set(allowed.map((a) => a.id));
+  return results.filter((r) => {
+    const id = getId(r);
+    return typeof id === "string" && allowedSet.has(id);
+  });
+}
+
 // Push a realtime "changed" event for a database row AND its parent database,
 // so anonymous /share viewers of either update live when an MCP agent edits.
 // Best-effort; never throws into the tool result.
@@ -1137,7 +1162,13 @@ async function searchWorkspaceImpl(
     );
 
     if (!rpcError) {
-      return { data: rpcData ?? [] };
+      const filtered = await filterSearchResultsByAccess(
+        supabase,
+        ctx,
+        (rpcData ?? []) as Array<Record<string, unknown>>,
+        (r) => (r.page_id ?? r.id) as string | undefined,
+      );
+      return { data: filtered };
     }
 
     // RPC not deployed yet — fall back to dual ILIKE queries
@@ -1181,7 +1212,14 @@ async function searchWorkspaceImpl(
         page_icon: p.icon,
         snippet: "",
       }));
-      return { data: [...pages, ...rows].slice(0, limit) };
+      const combined = [...pages, ...rows];
+      const filtered = await filterSearchResultsByAccess(
+        supabase,
+        ctx,
+        combined,
+        (r) => r.page_id as string | undefined,
+      );
+      return { data: filtered.slice(0, limit) };
     }
   }
 
@@ -1194,7 +1232,13 @@ async function searchWorkspaceImpl(
     .ilike("title", `%${escaped}%`)
     .limit(limit);
   if (error) return { error: error.message };
-  return { data };
+  const filtered = await filterSearchResultsByAccess(
+    supabase,
+    ctx,
+    (data ?? []) as Array<Record<string, unknown>>,
+    (r) => r.id as string | undefined,
+  );
+  return { data: filtered };
 }
 
 // ============================================================
