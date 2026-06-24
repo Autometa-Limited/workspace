@@ -40,13 +40,8 @@ export default async function WorkspaceLayout({
       scanAndCountStrays(orgId),
     ]);
 
-  // Link the strays toast to the Strays teamspace if one exists.
-  const straysTeamspace = teamspaces.find((t) =>
-    /stray/i.test((t.name as string) ?? ""),
-  );
-  const straysHref = straysTeamspace
-    ? `/workspace/teamspace/${straysTeamspace.id as string}`
-    : undefined;
+  // Strays live on a dedicated, built-in route — no per-org teamspace needed.
+  const straysHref = "/workspace/strays";
 
   // Per-user workspace theme — applied as a wsp-theme-<id> class on the main
   // content (globals.css defines the palette/font overrides). "auto" inherits
@@ -146,6 +141,7 @@ export default async function WorkspaceLayout({
                     ).map((o) => ({ id: o.id, name: o.name, slug: o.slug }))}
                     currentOrgId={orgId}
                     canRenameCurrent={user?.role === "org_owner"}
+                    strayCount={strayCount}
                   />
                 </div>
                 <main
