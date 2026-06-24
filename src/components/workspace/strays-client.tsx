@@ -67,7 +67,7 @@ export function StraysClient({ strays: initial }: Props) {
       <div className="border-b px-6 py-4">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Unlink className="h-5 w-5 text-amber-500" />
+            <Unlink className="h-5 w-5 text-warning" />
             <h1 className="text-xl font-semibold">Strays</h1>
             <span className="text-sm text-muted-foreground">
               {strays.length} {strays.length === 1 ? "item" : "items"}
@@ -92,8 +92,8 @@ export function StraysClient({ strays: initial }: Props) {
                 key={s.id}
                 className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40 transition-colors"
               >
-                <span className="shrink-0 inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-500/15">
-                  <Unlink className="h-4 w-4 text-amber-500" />
+                <span className="shrink-0 inline-flex h-7 w-7 items-center justify-center rounded-full bg-warning/10">
+                  <Unlink className="h-4 w-4 text-warning" />
                 </span>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm truncate">
