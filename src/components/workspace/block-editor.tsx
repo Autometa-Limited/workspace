@@ -814,6 +814,10 @@ export function BlockEditor({
       // must pass them through unmodified — converting them to paragraph
       // (the previous fallback) is what was breaking embedded databases,
       // callouts, PDFs, and bookmarks on existing pages.
+      // Every custom block registered with mentionSchema that uses
+      // `content: "none"`. Any registered type missing here is silently
+      // degraded to an empty paragraph (data loss), so this MUST list them
+      // all — keep it in sync when adding a no-content block to the schema.
       const knownNoContentTypes = new Set([
         "databaseEmbed",
         "callout",
@@ -823,6 +827,14 @@ export function BlockEditor({
         "embed",
         "breadcrumb",
         "actionButton",
+        "equation",
+        "numberChart",
+        "tableOfContents",
+        "formBlock",
+        "barChart",
+        "lineChart",
+        "donutChart",
+        "linkedView",
       ]);
       if (
         typeof block.type === "string" &&
