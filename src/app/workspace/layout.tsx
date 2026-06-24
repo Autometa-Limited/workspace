@@ -149,14 +149,17 @@ export default async function WorkspaceLayout({
                 >
                   {children}
                 </main>
+                {/* Toast nudging the user to orphaned/malformed pages captured
+                    in workspace_strays. Kept INSIDE the wsp-theme wrapper so its
+                    patch/accent inherits the active theme's --primary (e.g.
+                    green) instead of the base palette. Fixed-position, so DOM
+                    placement here doesn't affect layout. */}
+                <StrayAlert count={strayCount} href={straysHref} />
               </div>
               {/* First-run guided tour (welcome card → dashed spotlight).
                   Mounted once for the whole workspace; self-gates on
                   localStorage so it only auto-opens on the first visit. */}
               <WorkspaceTour />
-              {/* One-time toast nudging the user to orphaned/malformed pages
-                  captured in workspace_strays. */}
-              <StrayAlert count={strayCount} href={straysHref} />
              </ConfirmProvider>
             </WorkspaceLiveblocksRoot>
           </MobileNavProvider>

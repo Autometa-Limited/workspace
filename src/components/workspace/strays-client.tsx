@@ -7,6 +7,7 @@ import { ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { Check } from "@phosphor-icons/react/dist/csr/Check";
 import { Button } from "@/components/ui/button";
 import { RefreshButton } from "@/components/ui/refresh-button";
+import { DashedCard } from "@/components/ui/dashed-card";
 import { resolveStrayAction } from "@/lib/actions/strays";
 import type { StrayRow } from "@/lib/data/strays";
 
@@ -86,7 +87,7 @@ export function StraysClient({ strays: initial }: Props) {
         {strays.length === 0 ? (
           <EmptyState />
         ) : (
-          <div className="rounded-2xl border-2 border-dashed border-border divide-y divide-border/50 overflow-hidden">
+          <DashedCard className="divide-y divide-border/50 overflow-hidden">
             {strays.map((s) => (
               <div
                 key={s.id}
@@ -133,7 +134,7 @@ export function StraysClient({ strays: initial }: Props) {
                 </div>
               </div>
             ))}
-          </div>
+          </DashedCard>
         )}
       </div>
     </div>
