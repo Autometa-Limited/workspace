@@ -293,7 +293,10 @@ function CellValue({
     return <span className="text-sm text-muted-foreground">{name}</span>;
   }
 
-  if (value === null || value === undefined) {
+  // Formula cells have no stored value — they compute from other columns
+  // at render time — so they must reach their switch case even when the
+  // raw cell value is empty. Every other type renders nothing when unset.
+  if ((value === null || value === undefined) && property.type !== "formula") {
     return null;
   }
 
