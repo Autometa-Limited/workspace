@@ -1203,9 +1203,9 @@ export function WorkspaceSidebar({
               href="/workspace/strays"
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-muted"
             >
-              <Unlink className="h-4 w-4 text-warning" />
+              <Unlink className="h-4 w-4 text-primary" />
               <span className="flex-1">Strays</span>
-              <span className="rounded-full bg-warning/10 px-1.5 text-xs font-medium text-warning">
+              <span className="rounded-full bg-primary/10 px-1.5 text-xs font-medium text-primary">
                 {strayCount}
               </span>
             </Link>
