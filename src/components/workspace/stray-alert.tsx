@@ -20,22 +20,19 @@ export function StrayAlert({
 
   useEffect(() => {
     if (count <= 0 || fired.current) return;
+    // Fire once per full page load (this component mounts fresh on every hard
+    // load, incl. the post-login redirect, and persists across client-side
+    // navigation — so it nudges on login/refresh but never nags mid-session).
+    // We deliberately DON'T persist a "seen" flag in sessionStorage: that
+    // survived logout→login in the same tab and silently swallowed the nudge.
     fired.current = true;
-
-    const SEEN_KEY = "ws-strays-toast-seen";
-    try {
-      if (sessionStorage.getItem(SEEN_KEY)) return;
-      sessionStorage.setItem(SEEN_KEY, "1");
-    } catch {
-      /* private mode — just show it */
-    }
 
     const plural = count === 1 ? "" : "s";
     toast(
       `🧹 You have ${count} stray${plural} — page${plural} that lost their home. Check your Strays.`,
       {
         className: "rounded-2xl border-2 border-dashed border-border",
-        duration: 8000,
+        duration: 10000,
         action: href
           ? { label: "View", onClick: () => router.push(href) }
           : undefined,
