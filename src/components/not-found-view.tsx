@@ -157,10 +157,21 @@ function PatchworkShirt({ className }: { className?: string }) {
 // Themed 404 view. notion-clone shipped without a custom not-found.tsx, so any
 // unknown route fell back to Next.js's bare "This page could not be found".
 // Rendered by the app-level not-found.tsx — deliberately OUTSIDE the workspace
-// layout, so the 404 is a clean full-screen takeover with no sidebar.
-export function NotFoundView({ href = "/workspace" }: { href?: string }) {
+// layout, so the 404 is a clean full-screen takeover with no sidebar. Because
+// it sits outside that layout it doesn't inherit the per-user wsp-theme wrapper,
+// so the caller passes `themeClass` (wsp-theme-<id> [dark]) to re-apply the
+// active workspace palette — keeping --primary etc. on-theme.
+export function NotFoundView({
+  href = "/workspace",
+  themeClass = "",
+}: {
+  href?: string;
+  themeClass?: string;
+}) {
   return (
-    <div className="flex min-h-svh items-center justify-center bg-background px-6 py-12 text-foreground">
+    <div
+      className={`${themeClass} flex min-h-svh items-center justify-center bg-background px-6 py-12 text-foreground`}
+    >
       <div className="grid w-full max-w-3xl items-center gap-10 sm:grid-cols-2">
         <div className="flex justify-center">
           <PatchworkShirt className="w-56 sm:w-64" />
