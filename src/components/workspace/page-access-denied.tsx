@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Lock } from "lucide-react";
 import { DashedCard } from "@/components/ui/dashed-card";
 
@@ -30,12 +29,12 @@ export function PageAccessDenied({ orphan = false }: { orphan?: boolean }) {
             ? "It’s a stray — a page that lost its home. Only the workspace owner can open it to file it back. Ask them to share or restore it."
             : "It’s restricted to a teamspace or person you’re not part of. Ask the workspace owner to share it with you."}
         </p>
-        <Link
+        <a
           href="/workspace"
           className="mt-7 inline-flex items-center rounded-xl border-2 border-dashed border-border px-5 py-2.5 text-sm font-medium transition-colors hover:bg-muted"
         >
           Back to workspace
-        </Link>
+        </a>
       </DashedCard>
     </div>
   );

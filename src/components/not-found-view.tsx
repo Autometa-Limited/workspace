@@ -1,5 +1,3 @@
-import Link from "next/link";
-
 // One woven cloth patch: a base colour, a cross-hatch thread weave on top (so it
 // reads as fabric, not a flat block), and an inset stitched (dashed) border so
 // it looks hand-sewn onto the shirt. `weave` is the id of a <pattern> defined
@@ -187,12 +185,14 @@ export function NotFoundView({
             This page slipped through the seams — it doesn’t exist, was moved, or
             lost its way. Let’s stitch you back to where you belong.
           </p>
-          <Link
+          {/* plain anchor (not next/link): guarantees navigation even from a
+              not-found boundary where the client router context can be absent */}
+          <a
             href={href}
             className="mt-6 inline-flex items-center rounded-xl border-2 border-dashed border-border px-5 py-2.5 text-sm font-medium transition-colors hover:bg-muted"
           >
             Back to workspace
-          </Link>
+          </a>
         </div>
       </div>
     </div>
