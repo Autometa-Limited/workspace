@@ -23,6 +23,10 @@
 
 import { Fragment } from "react";
 import { workspacePageHref } from "@/lib/utils/page-slug";
+import {
+  ShareDatabaseTable,
+  type EmbeddedShareDb,
+} from "./share-database-table";
 
 interface InlineNode {
   type?: string;
@@ -48,6 +52,11 @@ interface Props {
   // typically the first ~3 paragraphs/heading; cap at 30 so we never
   // pay to render an entire 500-block page just to throw it away.
   maxBlocks?: number;
+  // Pre-fetched read-only data for databases EMBEDDED in the page, keyed by
+  // databaseId. Supplied by the public share route so an embedded database
+  // renders as a read-only table instead of being dropped. Omitted for the
+  // first-paint preview (the live editor takes over there).
+  embeddedDatabases?: Record<string, EmbeddedShareDb>;
 }
 
 function renderInline(
@@ -173,6 +182,7 @@ function renderBlock(
   b: BlockNode,
   orgSlug: string | undefined,
   idx: number,
+  embeddedDatabases?: Record<string, EmbeddedShareDb>,
 ): React.ReactNode {
   const k = b.id ?? `b${idx}`;
   // Standalone page-mention → draw the card (matches the live editor) so the
@@ -281,6 +291,23 @@ function renderBlock(
         </a>
       );
     }
+    case "databaseEmbed":
+    case "linkedView": {
+      // A database embedded in the page. On the public share surface we get
+      // its pre-fetched read-only data; render it as a table instead of
+      // dropping the block (the old behaviour → a blank page body).
+      const dbId = (b.props as { databaseId?: string } | undefined)?.databaseId;
+      const db = dbId ? embeddedDatabases?.[dbId] : undefined;
+      if (!db) return null;
+      return (
+        <ShareDatabaseTable
+          key={k}
+          title={db.title}
+          properties={db.properties}
+          rows={db.rows}
+        />
+      );
+    }
     default:
       // Render the inline content as a paragraph fallback so we don't
       // skip text-bearing blocks we forgot to enumerate (e.g. future
@@ -298,6 +325,7 @@ export function StaticBlocksPreview({
   content,
   orgSlug,
   maxBlocks = 30,
+  embeddedDatabases,
 }: Props) {
   if (!Array.isArray(content) || content.length === 0) return null;
   const blocks = (content as BlockNode[]).slice(0, maxBlocks);
@@ -310,7 +338,7 @@ export function StaticBlocksPreview({
       // ready. Until then this is what the user sees + the LCP probe
       // measures.
     >
-      {blocks.map((b, i) => renderBlock(b, orgSlug, i))}
+      {blocks.map((b, i) => renderBlock(b, orgSlug, i, embeddedDatabases))}
     </div>
   );
 }

@@ -45,7 +45,7 @@ function DatabasePicker({
 
   if (databases === null) {
     return (
-      <div className="text-sm text-gray-400 dark:text-gray-500 italic px-3 py-2">
+      <div className="text-sm text-muted-foreground italic px-3 py-2">
         Loading databases…
       </div>
     );
@@ -58,8 +58,8 @@ function DatabasePicker({
     : databases;
 
   return (
-    <div className="flex flex-col gap-2 p-3 rounded-md border border-dashed border-gray-300 dark:border-gray-700">
-      <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
+    <div className="flex flex-col gap-2 p-3 rounded-md border border-dashed border-border">
+      <div className="text-sm font-medium text-foreground">
         Pick a database to display:
       </div>
       <input
@@ -67,10 +67,10 @@ function DatabasePicker({
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search databases…"
-        className="px-2 py-1 text-sm rounded border border-gray-200 dark:border-gray-700 bg-transparent"
+        className="px-2 py-1 text-sm rounded border border-border bg-background text-foreground placeholder:text-muted-foreground"
       />
       {filtered.length === 0 ? (
-        <div className="text-sm text-gray-400 dark:text-gray-500 italic px-1 py-2">
+        <div className="text-sm text-muted-foreground italic px-1 py-2">
           {databases.length === 0
             ? "No databases in this workspace yet. Create one with /database first."
             : "No databases match your search."}
@@ -82,7 +82,7 @@ function DatabasePicker({
               key={db.id}
               type="button"
               onClick={() => onPick(db)}
-              className="text-left text-sm px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 flex items-center gap-2"
+              className="text-left text-sm px-2 py-1.5 rounded hover:bg-muted flex items-center gap-2"
             >
               <span>{db.icon || "🗂️"}</span>
               <span className="truncate">{db.title}</span>
@@ -145,7 +145,7 @@ export const LinkedViewBlock = createReactBlockSpec(
           return (
             <div
               contentEditable={false}
-              className="text-sm text-gray-400 dark:text-gray-500 italic px-3 py-2 my-1 border border-dashed border-gray-200 dark:border-gray-800 rounded-md"
+              className="text-sm text-muted-foreground italic px-3 py-2 my-1 border border-dashed border-border rounded-md"
             >
               Linked view — no database selected
             </div>
@@ -173,10 +173,14 @@ export const LinkedViewBlock = createReactBlockSpec(
           contentEditable={false}
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
-          className="my-1"
+          // min-w-0 + max-w-full: the BlockNote node-view wrapper is a flex
+          // item, which without min-w-0 grows to its content width — so a wide
+          // board pushed the whole page wide instead of scrolling inside its own
+          // overflow-x-auto. Constraining here lets the board scroll-x in place.
+          className="my-1 min-w-0 max-w-full"
         >
           <div className="flex items-center justify-between gap-2 mb-1">
-            <span className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               ↗ Linked: {databaseTitle || "database"}
             </span>
             {editable && (
@@ -186,7 +190,7 @@ export const LinkedViewBlock = createReactBlockSpec(
                   onChange={(e) =>
                     update({ viewType: e.target.value as LinkedViewType })
                   }
-                  className="text-xs px-1.5 py-0.5 rounded border border-gray-200 dark:border-gray-700 bg-transparent"
+                  className="text-xs px-1.5 py-0.5 rounded border border-border bg-background text-foreground [&>option]:bg-popover [&>option]:text-popover-foreground"
                   aria-label="Linked view type"
                 >
                   <option value="">Source views</option>
@@ -199,7 +203,7 @@ export const LinkedViewBlock = createReactBlockSpec(
                   value={titleFilter}
                   onChange={(e) => update({ titleFilter: e.target.value })}
                   placeholder="Filter by title…"
-                  className="text-xs px-1.5 py-0.5 rounded border border-gray-200 dark:border-gray-700 bg-transparent w-36"
+                  className="text-xs px-1.5 py-0.5 rounded border border-border bg-background text-foreground placeholder:text-muted-foreground w-36"
                   aria-label="Title filter"
                 />
                 <button
@@ -212,7 +216,7 @@ export const LinkedViewBlock = createReactBlockSpec(
                       titleFilter: "",
                     })
                   }
-                  className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                  className="text-xs text-muted-foreground hover:text-foreground"
                 >
                   Change
                 </button>

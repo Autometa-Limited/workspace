@@ -8,7 +8,12 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { loadPageContentFromBlocks } from "@/lib/utils/blocks-to-content";
 import { StaticBlocksPreview } from "@/components/workspace/static-blocks-preview";
 import { RenderStoredIcon } from "@/components/workspace/render-stored-icon";
-import { parsePropertyOptions } from "@/components/workspace/property-utils";
+import {
+  ShareDatabaseTable,
+  formatShareValue,
+  type EmbeddedShareDb,
+  type ShareDbRow,
+} from "@/components/workspace/share-database-table";
 import type { DatabaseProperty } from "@/lib/actions/workspace";
 import { SharePasswordForm } from "./share-password-form";
 import { ShareLiveRefresh } from "./share-live-refresh";
@@ -61,42 +66,26 @@ function MessageState({
   );
 }
 
-// Best-effort, read-only stringifier for a property value. Mirrors the CSV
-// exporter's formatter (which is module-private) for the common types.
-function formatValue(prop: DatabaseProperty, value: unknown): string {
-  if (value == null || value === "") return "";
-  switch (prop.type) {
-    case "select":
-    case "status": {
-      const opts = parsePropertyOptions(prop);
-      const str = String(value);
-      return opts.find((o) => o.id === str || o.label === str)?.label ?? str;
-    }
-    case "multi_select": {
-      const items = Array.isArray(value)
-        ? value.map(String)
-        : String(value)
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
-      const opts = parsePropertyOptions(prop);
-      return items
-        .map((id) => opts.find((o) => o.id === id || o.label === id)?.label ?? id)
-        .join(", ");
-    }
-    case "date": {
-      if (typeof value === "string") return value.slice(0, 10);
-      if (typeof value === "object" && value && "start" in value) {
-        const start = (value as { start?: unknown }).start;
-        return typeof start === "string" ? start.slice(0, 10) : "";
+// Collect the databaseIds of every embedded database / linked view in a
+// BlockNote document (walks nested children too), so the share route can
+// pre-fetch their read-only data and render real tables.
+function collectEmbeddedDbIds(content: unknown): string[] {
+  const ids = new Set<string>();
+  const walk = (arr: unknown) => {
+    if (!Array.isArray(arr)) return;
+    for (const b of arr) {
+      const block = b as { type?: string; props?: { databaseId?: string }; children?: unknown };
+      if (
+        (block?.type === "databaseEmbed" || block?.type === "linkedView") &&
+        block.props?.databaseId
+      ) {
+        ids.add(block.props.databaseId);
       }
-      return "";
+      if (block?.children) walk(block.children);
     }
-    case "checkbox":
-      return value ? "✓" : "";
-    default:
-      return typeof value === "string" ? value : JSON.stringify(value);
-  }
+  };
+  walk(content);
+  return [...ids];
 }
 
 function PageHeader({
@@ -222,54 +211,13 @@ export default async function SharePage({ params }: PageProps) {
         .order("position"),
     ]);
     const properties = (propsResult.data ?? []) as DatabaseProperty[];
-    const rows = rowsResult.data ?? [];
-    const titleProp = properties.find((p) => p.type === "title");
-    const otherProps = properties.filter((p) => p.type !== "title");
+    const rows = (rowsResult.data ?? []) as ShareDbRow[];
 
     return (
       <ShareShell>
         {live}
         <PageHeader icon={icon} cover={cover} title={title} />
-        {rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">This database is empty.</p>
-        ) : (
-          <div className="overflow-x-auto rounded-lg border">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b bg-muted/40 text-left">
-                  <th className="px-3 py-2 font-medium">
-                    {titleProp?.name ?? "Name"}
-                  </th>
-                  {otherProps.map((p) => (
-                    <th key={p.id} className="px-3 py-2 font-medium whitespace-nowrap">
-                      {p.name}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const values = (r.properties as Record<string, unknown>) ?? {};
-                  return (
-                    <tr key={r.id as string} className="border-b last:border-0">
-                      <td className="px-3 py-2 font-medium">
-                        {(r.title as string) || "Untitled"}
-                      </td>
-                      {otherProps.map((p) => (
-                        <td
-                          key={p.id}
-                          className="px-3 py-2 text-muted-foreground align-top"
-                        >
-                          {formatValue(p, values[p.id] ?? values[p.name])}
-                        </td>
-                      ))}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <ShareDatabaseTable properties={properties} rows={rows} />
       </ShareShell>
     );
   }
@@ -306,9 +254,47 @@ export default async function SharePage({ params }: PageProps) {
       .filter((p) => p.type !== "title")
       .map((p) => ({
         name: p.name,
-        value: formatValue(p, values[p.id] ?? values[p.name]),
+        value: formatShareValue(p, values[p.id] ?? values[p.name]),
       }))
       .filter((r) => r.value !== "");
+  }
+
+  // Pre-fetch read-only data for any databases EMBEDDED in this page, so the
+  // static renderer paints them as tables instead of dropping the block (which
+  // left the body blank). Token already authorised the page; the embeds belong
+  // to the same page, so no extra access check is needed.
+  const embeddedDbIds = collectEmbeddedDbIds(content);
+  const embeddedDatabases: Record<string, EmbeddedShareDb> = {};
+  if (embeddedDbIds.length > 0) {
+    const { data: dbPages } = await supabase
+      .from("workspace_pages")
+      .select("id, title")
+      .in("id", embeddedDbIds);
+    const titleById = new Map(
+      (dbPages ?? []).map((p) => [p.id as string, (p.title as string) ?? ""]),
+    );
+    await Promise.all(
+      embeddedDbIds.map(async (dbId) => {
+        const [propsR, rowsR] = await Promise.all([
+          supabase
+            .from("database_properties")
+            .select("*")
+            .eq("database_id", dbId)
+            .order("position"),
+          supabase
+            .from("database_rows")
+            .select("id, title, properties, position")
+            .eq("database_id", dbId)
+            .eq("is_archived", false)
+            .order("position"),
+        ]);
+        embeddedDatabases[dbId] = {
+          title: titleById.get(dbId) ?? "",
+          properties: (propsR.data ?? []) as DatabaseProperty[],
+          rows: (rowsR.data ?? []) as ShareDbRow[],
+        };
+      }),
+    );
   }
 
   return (
@@ -330,7 +316,11 @@ export default async function SharePage({ params }: PageProps) {
         // internal page-mention links would bounce to /login. StaticBlocksPreview
         // renders mentions as plain text when orgSlug is undefined.
         <div className="bn-static-preview-wrap text-[15px] leading-relaxed">
-          <StaticBlocksPreview content={content} maxBlocks={100000} />
+          <StaticBlocksPreview
+            content={content}
+            maxBlocks={100000}
+            embeddedDatabases={embeddedDatabases}
+          />
         </div>
       ) : (
         rowValueRows.length === 0 && (

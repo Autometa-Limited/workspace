@@ -91,6 +91,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
+import { useConfirm } from "./confirm-dialog";
 import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
 import { WorkspaceSearchDialog } from "./workspace-search-dialog";
 import { WorkspaceSwitcher } from "./workspace-switcher";
@@ -310,6 +311,11 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
   const [loading, setLoading] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(node.title);
+  // Shown title. Tracks the server-refreshed prop, but a rename updates it
+  // optimistically so the new name appears the instant the user commits —
+  // not only after the (possibly cache-delayed) router.refresh() lands.
+  const [displayTitle, setDisplayTitle] = useState(node.title);
+  useEffect(() => setDisplayTitle(node.title), [node.title]);
   const [, startTransition] = useTransition();
 
   // Pre-connect this page's Liveblocks room on hover so its editor reveals
@@ -356,7 +362,8 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
   const handleRename = () => {
     const next = renameValue.trim();
     setRenaming(false);
-    if (!next || next === node.title) return;
+    if (!next || next === displayTitle) return;
+    setDisplayTitle(next); // optimistic — show the new name immediately
     startTransition(async () => {
       await updatePageTitle(node.id, next);
       broadcastWorkspaceTreeChanged();
@@ -460,7 +467,7 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
               ) : (
                 pageIcon(node.page_type)
               )}
-              <span className="truncate">{node.title || "Untitled"}</span>
+              <span className="truncate">{displayTitle || "Untitled"}</span>
             </Link>
 
             <DropdownMenu>
@@ -474,7 +481,7 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
               <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuItem
                   onClick={() => {
-                    setRenameValue(node.title);
+                    setRenameValue(displayTitle);
                     setRenaming(true);
                   }}
                 >
@@ -741,11 +748,21 @@ export function WorkspaceSidebar({
       return next;
     });
 
-  // Instant delete → Trash, with an Undo toast (Notion-native). Optimistically
-  // hides the row, archives on the server, and offers a one-click restore.
+  // Confirm first (themed alert-card, not a hardcoded box), then delete →
+  // Trash with an Undo toast (Notion-native). Optimistically hides the row,
+  // archives on the server, and offers a one-click restore.
+  const confirm = useConfirm();
   const deletePage = useCallback(
-    (node: PageNode) => {
+    async (node: PageNode) => {
       const label = node.title || "Untitled";
+      const confirmed = await confirm({
+        title: "Are you sure you want to delete this?",
+        description: `"${label}" and any sub-pages will be moved to Trash. You can restore it later from Bin & Restore.`,
+        confirmLabel: "Delete",
+        cancelLabel: "Cancel",
+        destructive: true,
+      });
+      if (!confirmed) return;
       hide(node.id);
       startTransition(async () => {
         const ok = await archivePage(node.id);
@@ -774,7 +791,7 @@ export function WorkspaceSidebar({
         });
       });
     },
-    [router],
+    [router, confirm],
   );
 
   const treeCtx: SidebarTreeCtx = {

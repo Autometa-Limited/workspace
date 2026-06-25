@@ -19,7 +19,9 @@ import {
   getRowValues,
   getThreadsState,
   getDatabaseRowsFirstPage,
+  workspacePageExists,
 } from "@/lib/actions/workspace";
+import { PageAccessDenied } from "@/components/workspace/page-access-denied";
 import { WorkspacePageClient } from "@/components/workspace/workspace-page-client";
 import { WorkspacePageLayout } from "@/components/workspace/workspace-page-layout";
 import { DatabaseRowDetail } from "@/components/workspace/database-row-detail";
@@ -51,7 +53,15 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
       getTeamspaces(orgId),
       getWorkspaceTree(orgId),
     ]);
-  if (!page) notFound();
+  if (!page) {
+    // getWorkspacePage returns null for BOTH "no such page" and "exists but
+    // you're not allowed". Distinguish them: if the row exists in this org the
+    // viewer just lacks access (most often a stray they don't own) → show a
+    // friendly access-denied page instead of a bare 404.
+    const probe = await workspacePageExists(pageId, orgId);
+    if (probe.exists) return <PageAccessDenied orphan={probe.isOrphan} />;
+    notFound();
+  }
 
   // Ancestors come depth-ascending (self first); reverse so the breadcrumb
   // reads root → … → current.

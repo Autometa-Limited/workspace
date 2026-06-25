@@ -37,7 +37,11 @@ export default async function WorkspaceLayout({
       getTeamspaces(orgId),
       getFavoritePages(orgId),
       getMyWorkspacePreferences(),
-      scanAndCountStrays(orgId),
+      // Members are nudged only about strays they authored; owners about all.
+      scanAndCountStrays(
+        orgId,
+        user ? { role: user.role, personId: user.id } : undefined,
+      ),
     ]);
 
   // Strays live on a dedicated, built-in route — no per-org teamspace needed.

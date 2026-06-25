@@ -7,7 +7,9 @@ import { StraysClient } from "@/components/workspace/strays-client";
 // Reachable directly and from the sidebar entry (which only shows when the
 // unresolved count is > 0).
 export default async function StraysPage() {
-  const { id: orgId, slug: orgSlug } = await resolveWorkspaceOrg();
-  const strays = await listWorkspaceStrays(orgId);
+  const { id: orgId, slug: orgSlug, user } = await resolveWorkspaceOrg();
+  // Members see only the strays they authored; owners see the whole org.
+  const viewer = user ? { role: user.role, personId: user.id } : undefined;
+  const strays = await listWorkspaceStrays(orgId, viewer);
   return <StraysClient strays={strays} orgSlug={orgSlug} />;
 }

@@ -36,6 +36,9 @@ vi.mock("@/lib/actions/workspace", () => ({
   reorderWorkspacePages: vi.fn(),
 }));
 vi.mock("../use-room-prefetch", () => ({ useRoomPrefetch: () => {} }));
+// The sidebar now calls useConfirm() (delete confirmation) at render — without
+// a ConfirmProvider it would throw, so stub it to a no-op approve.
+vi.mock("../confirm-dialog", () => ({ useConfirm: () => async () => true }));
 // Stub the heavy child surfaces — we only care about the header's Home tab.
 vi.mock("../workspace-inbox", () => ({ WorkspaceInboxPanel: () => null }));
 vi.mock("../workspace-search-panel", () => ({ WorkspaceSearchPanel: () => null }));

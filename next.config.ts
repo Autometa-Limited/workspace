@@ -45,6 +45,46 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // Security headers on every response. These are the low-risk, non-breaking
+  // ones (they don't restrict scripts/connections, so the editor, Liveblocks
+  // realtime and Supabase keep working). They harden against clickjacking,
+  // MIME-sniffing, referrer leakage, base-tag/plugin injection, and force HTTPS.
+  //
+  // NOTE: a full anti-XSS Content-Security-Policy (a scoped script-src/
+  // connect-src allowlist, ideally nonce-based) is the real defence against the
+  // "steal the auth cookie via injected JS" vector — but it must be tuned to
+  // Supabase / Liveblocks / Google and tested, or it breaks the app. Tracked as
+  // a follow-up; not enabled blindly here.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          {
+            key: "Strict-Transport-Security",
+            value: "max-age=63072000; includeSubDomains; preload",
+          },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          {
+            key: "Referrer-Policy",
+            value: "strict-origin-when-cross-origin",
+          },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=()",
+          },
+          // Low-risk CSP directives only: clickjacking + base-tag + plugin
+          // hardening. Deliberately NO default-/script-/connect-src here so
+          // nothing is blocked at runtime.
+          {
+            key: "Content-Security-Policy",
+            value: "object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
+          },
+        ],
+      },
+    ];
+  },
   // Enable gzip compression at the edge — typically a 60-70% size cut
   // on the JS/CSS bundles since they're mostly text.
   compress: true,
