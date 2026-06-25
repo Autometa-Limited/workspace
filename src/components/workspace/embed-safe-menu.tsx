@@ -131,7 +131,10 @@ export function EmbedSafeMenu({
               onPointerDown={keepEditorFocus}
               onMouseDown={keepEditorFocus}
               className={cn(
-                "min-w-[8rem] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
+                // Cap the height and scroll-y so a long list (e.g. the column
+                // colour picker, a big group-by list) never runs off the
+                // viewport with no way to reach the items below the fold.
+                "min-w-[8rem] max-h-[min(20rem,calc(100vh-4rem))] overflow-y-auto overflow-x-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
                 contentClassName,
               )}
             >
@@ -235,7 +238,7 @@ export function EmbedSafeSelect({
   return (
     <EmbedSafeMenu
       align={align}
-      contentClassName={cn("max-h-72 overflow-y-auto", contentClassName)}
+      contentClassName={contentClassName}
       trigger={
         <button
           type="button"
