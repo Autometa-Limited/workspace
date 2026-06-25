@@ -91,6 +91,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ImportMarkdownDialog } from "./import-markdown-dialog";
+import { useConfirm } from "./confirm-dialog";
 import { CreateTeamspaceDialog } from "./create-teamspace-dialog";
 import { WorkspaceSearchDialog } from "./workspace-search-dialog";
 import { WorkspaceSwitcher } from "./workspace-switcher";
@@ -741,11 +742,21 @@ export function WorkspaceSidebar({
       return next;
     });
 
-  // Instant delete → Trash, with an Undo toast (Notion-native). Optimistically
-  // hides the row, archives on the server, and offers a one-click restore.
+  // Confirm first (themed alert-card, not a hardcoded box), then delete →
+  // Trash with an Undo toast (Notion-native). Optimistically hides the row,
+  // archives on the server, and offers a one-click restore.
+  const confirm = useConfirm();
   const deletePage = useCallback(
-    (node: PageNode) => {
+    async (node: PageNode) => {
       const label = node.title || "Untitled";
+      const confirmed = await confirm({
+        title: "Are you sure you want to delete this?",
+        description: `"${label}" and any sub-pages will be moved to Trash. You can restore it later from Bin & Restore.`,
+        confirmLabel: "Delete",
+        cancelLabel: "Cancel",
+        destructive: true,
+      });
+      if (!confirmed) return;
       hide(node.id);
       startTransition(async () => {
         const ok = await archivePage(node.id);
@@ -774,7 +785,7 @@ export function WorkspaceSidebar({
         });
       });
     },
-    [router],
+    [router, confirm],
   );
 
   const treeCtx: SidebarTreeCtx = {
