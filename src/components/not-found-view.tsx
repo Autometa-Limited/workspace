@@ -1,87 +1,160 @@
 import Link from "next/link";
 
-// A little garment illustration: a plain shirt (neutral, card-toned, stitched
-// outline) with a CONTRASTING patch sewn onto the chest — the patch is the
-// theme accent (--primary), deliberately a different colour from the shirt, and
-// carries the "404". A literal nod to the app's mending/stitch motif: a worn
-// hole patched over. Theme-token based, so it adapts to the active theme.
-function ShirtWithPatch({ className }: { className?: string }) {
+// One small reusable patch: a rounded, slightly-rotated cloth square with an
+// inset stitched (dashed) border so it reads as hand-sewn onto the shirt.
+function Patch({
+  x,
+  y,
+  w,
+  h,
+  rot = 0,
+  fill,
+  fillOpacity = 1,
+  stitch = "stroke-foreground/45",
+  children,
+}: {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot?: number;
+  fill: string;
+  fillOpacity?: number;
+  stitch?: string;
+  children?: React.ReactNode;
+}) {
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  return (
+    <g transform={`rotate(${rot} ${cx} ${cy})`}>
+      <rect
+        x={x}
+        y={y}
+        width={w}
+        height={h}
+        rx={3.5}
+        className={fill}
+        fillOpacity={fillOpacity}
+      />
+      <rect
+        x={x + 3}
+        y={y + 3}
+        width={w - 6}
+        height={h - 6}
+        rx={2}
+        fill="none"
+        className={stitch}
+        strokeWidth={1.2}
+        strokeDasharray="3 4"
+      />
+      {children}
+    </g>
+  );
+}
+
+// An anime-style patchwork shirt: a soft tee built up from a few mismatched
+// cloth patches stitched together, and ONE patch in the standout accent colour
+// (--primary, unmistakably different from the rest) carrying the "404". A
+// literal take on the app's mending motif. All theme-token based.
+function PatchworkShirt({ className }: { className?: string }) {
+  const SHIRT_D =
+    "M104 34 C96 38 90 41 84 47 L48 66 C44 69 44 74 47 78 L66 92 " +
+    "C70 95 76 93 78 88 L86 80 L86 196 C86 200 89 203 93 203 L147 203 " +
+    "C151 203 154 200 154 196 L154 80 L162 88 C166 93 172 95 176 92 " +
+    "L193 78 C196 74 196 69 192 66 L156 47 C150 41 144 38 136 34 " +
+    "C130 45 110 45 104 34 Z";
+
   return (
     <svg
-      viewBox="0 0 220 210"
+      viewBox="0 0 240 232"
       className={className}
       fill="none"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
     >
-      {/* shirt body — neutral fill + stitched dashed outline */}
+      <defs>
+        <clipPath id="shirtClip">
+          <path d={SHIRT_D} />
+        </clipPath>
+      </defs>
+
+      {/* base cloth */}
+      <path d={SHIRT_D} className="fill-card" />
+
+      {/* patchwork — clipped to the shirt so patches never spill over the edge.
+          Neutral cloth patches are varied grey tints (foreground over the card
+          base) so each is clearly visible; only the 404 patch is the accent
+          colour, making it the unmistakable odd-one-out. */}
+      <g clipPath="url(#shirtClip)">
+        <Patch x={50} y={58} w={26} h={24} rot={-13} fill="fill-foreground" fillOpacity={0.14} />
+        <Patch x={86} y={70} w={32} h={30} rot={-6} fill="fill-foreground" fillOpacity={0.08} />
+        <Patch x={92} y={150} w={40} h={30} rot={4} fill="fill-foreground" fillOpacity={0.18} />
+        <Patch x={96} y={108} w={22} h={20} rot={-9} fill="fill-foreground" fillOpacity={0.11} />
+
+        {/* the odd one out: accent-coloured 404 patch */}
+        <Patch
+          x={122}
+          y={74}
+          w={40}
+          h={32}
+          rot={8}
+          fill="fill-primary"
+          stitch="stroke-background"
+        >
+          <g transform="rotate(8 142 90)">
+            <text
+              x={142}
+              y={91}
+              textAnchor="middle"
+              dominantBaseline="central"
+              className="fill-background"
+              fontSize="17"
+              fontWeight="800"
+              fontFamily="system-ui, sans-serif"
+              letterSpacing="0.04em"
+            >
+              404
+            </text>
+          </g>
+        </Patch>
+
+        {/* soft fabric folds for an anime-ish read */}
+        <path
+          d="M104 150 C112 168 112 186 108 200 M150 120 C150 150 148 178 144 198"
+          className="stroke-muted-foreground/25"
+          strokeWidth={1.4}
+        />
+      </g>
+
+      {/* stitched outline over everything */}
       <path
-        d="M96 30 C90 34 84 37 78 42 L44 60 L62 86 L82 74 L82 188 L138 188
-           L138 74 L158 86 L176 60 L142 42 C136 37 130 34 124 30
-           C118 42 102 42 96 30 Z"
-        className="fill-card stroke-muted-foreground/55"
+        d={SHIRT_D}
+        className="stroke-muted-foreground/60"
         strokeWidth={2}
         strokeDasharray="5 6"
       />
       {/* neckline rib */}
       <path
-        d="M97 33 C103 43 117 43 123 33"
-        className="stroke-muted-foreground/45"
+        d="M97 33 C103 44 117 44 123 33"
+        className="stroke-muted-foreground/50"
         strokeWidth={1.6}
         strokeDasharray="4 5"
       />
-
-      {/* the patch — contrasting accent colour, sewn on at an angle */}
-      <g transform="rotate(-8 110 120)">
-        <rect
-          x="83"
-          y="100"
-          width="54"
-          height="40"
-          rx="4"
-          className="fill-primary"
-        />
-        {/* tacking stitches around the patch (white thread) */}
-        <rect
-          x="87"
-          y="104"
-          width="46"
-          height="32"
-          rx="2"
-          fill="none"
-          className="stroke-background"
-          strokeWidth={1.4}
-          strokeDasharray="3 4"
-        />
-        <text
-          x="110"
-          y="121"
-          textAnchor="middle"
-          dominantBaseline="central"
-          className="fill-background"
-          fontSize="19"
-          fontWeight="800"
-          fontFamily="system-ui, sans-serif"
-          letterSpacing="0.04em"
-        >
-          404
-        </text>
-      </g>
     </svg>
   );
 }
 
 // Themed 404 view. notion-clone shipped without a custom not-found.tsx, so any
 // unknown route fell back to Next.js's bare "This page could not be found".
-// Clean two-up layout: the patched shirt on one side, the message on the other.
-// Rendered by both not-found.tsx files.
+// Two-up: the patchwork shirt on one side, the message on the other. Rendered
+// by both not-found.tsx files.
 export function NotFoundView({ href = "/workspace" }: { href?: string }) {
   return (
     <div className="flex min-h-svh items-center justify-center bg-background px-6 py-12 text-foreground">
       <div className="grid w-full max-w-3xl items-center gap-10 sm:grid-cols-2">
         <div className="flex justify-center">
-          <ShirtWithPatch className="w-52 sm:w-60" />
+          <PatchworkShirt className="w-52 sm:w-60" />
         </div>
         <div className="text-center sm:text-left">
           <p className="font-mono text-[11px] tracking-[0.2em] text-muted-foreground">
