@@ -40,7 +40,11 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
   const confirm = useConfirm();
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [keyName, setKeyName] = useState("");
+  // "org": scoped to this one org (role frozen). "personal": a PAT bound to your
+  // identity — one key for ALL your orgs, role resolved per org on each call.
+  const [keyMode, setKeyMode] = useState<"org" | "personal">("org");
   const [newKey, setNewKey] = useState<string | null>(null);
+  const [newKeyMode, setNewKeyMode] = useState<"org" | "personal">("org");
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -58,9 +62,14 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
     setIsCreating(true);
     setCreateError(null);
     try {
-      const result = await createApiKey(keyName.trim() || "Workspace key");
+      const isPersonal = keyMode === "personal";
+      const result = await createApiKey(
+        keyName.trim() || (isPersonal ? "Claude Code (all orgs)" : "Workspace key"),
+        isPersonal,
+      );
       if (result.success && result.key) {
         setNewKey(result.key);
+        setNewKeyMode(keyMode);
         setKeyName("");
         router.refresh();
       } else {
@@ -211,24 +220,80 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
         </CardHeader>
         <CardContent>
           {/* New-key form */}
-          <div className="mb-6 flex flex-wrap items-end gap-3 rounded-lg border p-4">
-            <div className="flex-1 space-y-1.5 min-w-[200px]">
-              <p className="text-xs font-medium text-muted-foreground">
-                Key name (optional)
+          <div className="mb-6 space-y-3 rounded-lg border p-4">
+            {/* Scope toggle: single org vs PAT across all your orgs */}
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-muted-foreground">
+                Access
               </p>
-              <Input
-                placeholder="e.g. Claude Desktop"
-                value={keyName}
-                onChange={(e) => setKeyName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleCreateKey();
-                }}
-              />
+              <div className="inline-flex rounded-lg border p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setKeyMode("org")}
+                  className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                    keyMode === "org"
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  This org only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKeyMode("personal")}
+                  className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                    keyMode === "personal"
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  All my orgs (PAT)
+                </button>
+              </div>
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                {keyMode === "org" ? (
+                  <>
+                    Scoped to this one organization, with your current role
+                    frozen into the key.
+                  </>
+                ) : (
+                  <>
+                    One key for <span className="font-medium text-foreground">every</span>{" "}
+                    organization you belong to. Your access matches each org —
+                    owner where you&apos;re an owner, member where you&apos;re a
+                    member. Claude picks (or asks) which org per task. Expires in
+                    90 days.
+                  </>
+                )}
+              </p>
             </div>
-            <Button onClick={handleCreateKey} disabled={isCreating} size="sm">
-              <Plus className="mr-1 h-4 w-4" />
-              {isCreating ? "Creating..." : "Create key"}
-            </Button>
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="flex-1 space-y-1.5 min-w-[200px]">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Key name (optional)
+                </p>
+                <Input
+                  placeholder={
+                    keyMode === "personal"
+                      ? "e.g. Claude Code (all orgs)"
+                      : "e.g. Claude Desktop"
+                  }
+                  value={keyName}
+                  onChange={(e) => setKeyName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleCreateKey();
+                  }}
+                />
+              </div>
+              <Button onClick={handleCreateKey} disabled={isCreating} size="sm">
+                <Plus className="mr-1 h-4 w-4" />
+                {isCreating
+                  ? "Creating..."
+                  : keyMode === "personal"
+                    ? "Create PAT"
+                    : "Create key"}
+              </Button>
+            </div>
           </div>
 
           {createError && (
@@ -239,7 +304,9 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
           {newKey && (
             <div className="mb-4 rounded-lg border border-primary/40 bg-primary/5 p-4">
               <p className="mb-2 text-sm font-medium text-foreground">
-                New key created — copy it now. It won&apos;t be shown again.
+                {newKeyMode === "personal"
+                  ? "New PAT created — works across all your orgs. Copy it now; it won't be shown again."
+                  : "New key created — copy it now. It won't be shown again."}
               </p>
               <div className="flex items-center gap-2">
                 <code className="flex-1 overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-sm">
@@ -279,6 +346,11 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
                         <span className="truncate text-sm font-medium">
                           {key.name || "Workspace key"}
                         </span>
+                        {key.is_personal && (
+                          <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+                            All orgs
+                          </span>
+                        )}
                         <code className="font-mono text-xs text-muted-foreground">
                           {key.key_prefix}…
                         </code>
@@ -370,6 +442,16 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
               Replace{" "}
               <code className="rounded bg-muted px-1">YOUR_API_KEY</code> with
               the key above (or create one first).
+              {newKeyMode === "personal" && newKey && (
+                <>
+                  {" "}
+                  <span className="font-medium text-foreground">
+                    This PAT covers all your orgs
+                  </span>{" "}
+                  — register it once; Claude resolves the org per task (and asks
+                  you when it&apos;s ambiguous).
+                </>
+              )}
             </p>
             <div className="relative">
               <pre className="overflow-auto rounded-md bg-muted p-4 font-mono text-xs">
