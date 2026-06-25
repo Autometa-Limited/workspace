@@ -1,0 +1,17 @@
+#!/bin/sh
+# whack-a-mole / test-baseline pre-push gate — "no work without a test".
+# 1. every changed logic file must have a dedicated test, and
+# 2. the test suite must pass.
+# Emergency bypass: git push --no-verify
+set -e
+
+echo "▶ pre-push: checking every changed logic file has a test…"
+node scripts/require-tests.mjs || exit 1
+
+echo "▶ pre-push: running test suite…"
+npm run test:run --silent || {
+  echo "\n✗ push blocked — tests failed. Fix them or: git push --no-verify"
+  exit 1
+}
+
+echo "✔ pre-push gate passed."

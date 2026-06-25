@@ -49,6 +49,11 @@ const STEPS: Step[] = [
     title: "Invite your team",
     body: "Click your workspace name up here → Settings → Invite to add people by email. Everyone you invite gets access to this workspace.",
   },
+  {
+    selector: '[data-tour="strays"]',
+    title: "Your strays live here 🧹",
+    body: "Pages that lost their home — orphaned or duplicate imports — get swept into Strays. So before you go yelling at the admin, check your strays first. 😄",
+  },
 ];
 
 type Phase = "off" | "welcome" | "running";

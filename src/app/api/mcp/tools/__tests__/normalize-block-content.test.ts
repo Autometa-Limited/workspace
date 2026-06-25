@@ -62,6 +62,25 @@ describe("normalizeBlockContent", () => {
     expect(normalizeBlockContent([])).toEqual({ blocks: [] });
   });
 
+  it("preserves a table block's structured object content (does not wipe it to [])", () => {
+    const tableContent = {
+      type: "tableContent",
+      columnWidths: [null, null],
+      rows: [
+        { cells: [[{ type: "text", text: "A", styles: {} }], []] },
+        { cells: [[{ type: "text", text: "B", styles: {} }], []] },
+      ],
+    };
+    const result = normalizeBlockContent([
+      { type: "table", content: tableContent },
+    ]);
+    const [b] = (result as { blocks: Record<string, unknown>[] }).blocks;
+    expect(b.type).toBe("table");
+    // The whole table body survives intact — previously this object hit the
+    // `else` branch and was silently replaced with an empty [].
+    expect(b.content).toEqual(tableContent);
+  });
+
   it("parses a JSON string of an array and normalizes it (the reported bug)", () => {
     const result = normalizeBlockContent(
       JSON.stringify([{ type: "heading", content: "Title" }]),

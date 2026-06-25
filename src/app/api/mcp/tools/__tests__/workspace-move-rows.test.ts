@@ -75,6 +75,10 @@ function makeSeqSupabase(
       captured?.push({ table, op: "insert", payload });
       return chain;
     };
+    chain.upsert = (payload: unknown) => {
+      captured?.push({ table, op: "upsert", payload });
+      return chain;
+    };
     chain.update = (payload: unknown) => {
       captured?.push({ table, op: "update", payload });
       return chain;
@@ -310,6 +314,84 @@ describe("createDatabaseRow", () => {
       p_property_id: "prop-1",
       p_value: "x",
     });
+  });
+
+  it("with a fresh client_token: claims it, creates the row, binds row_id", async () => {
+    const captured: Captured[] = [];
+    const supabase = makeSeqSupabase(
+      {
+        workspace_pages: [
+          { data: { teamspace_id: "ts-1", org_id: "org-1" } }, // parent lookup
+          { data: [] }, // max-position probe
+          { data: { id: "row-1", title: "New Row" } }, // insert result
+        ],
+        mcp_idempotency_keys: [
+          { data: [{ database_id: "db-page-1" }] }, // upsert → claimed (non-empty)
+          { data: null }, // bind row_id update result
+        ],
+      },
+      { captured },
+    );
+
+    const res = await createDatabaseRow(
+      { database_id: "db-page-1", title: "New Row", client_token: "tok-abc" },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    expect((res.data as { id: string }).id).toBe("row-1");
+
+    // Token claimed via upsert, then bound to the created row.
+    const upsert = captured.find(
+      (c) => c.op === "upsert" && c.table === "mcp_idempotency_keys",
+    );
+    expect(upsert?.payload).toMatchObject({
+      database_id: "db-page-1",
+      client_token: "tok-abc",
+      org_id: "org-1",
+    });
+    const bind = captured.find(
+      (c) => c.op === "update" && c.table === "mcp_idempotency_keys",
+    );
+    expect(bind?.payload).toMatchObject({ row_id: "row-1" });
+    // The row was actually inserted.
+    expect(
+      captured.some((c) => c.op === "insert" && c.table === "workspace_pages"),
+    ).toBe(true);
+  });
+
+  it("with a used client_token: replays the prior row and does NOT insert", async () => {
+    const captured: Captured[] = [];
+    const supabase = makeSeqSupabase(
+      {
+        workspace_pages: [
+          { data: { teamspace_id: "ts-1", org_id: "org-1" } }, // parent lookup
+        ],
+        mcp_idempotency_keys: [
+          { data: [] }, // upsert → conflict (empty)
+          { data: { row_id: "row-prior" } }, // resolve prior row_id
+        ],
+        database_rows: [
+          { data: { id: "row-prior", title: "Prior", properties: { p1: 1 } } },
+        ],
+      },
+      { captured },
+    );
+
+    const res = await createDatabaseRow(
+      { database_id: "db-page-1", title: "Dup Attempt", client_token: "tok-abc" },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+    expect((res.data as { id: string }).id).toBe("row-prior");
+    expect((res.data as { idempotent_replay?: boolean }).idempotent_replay).toBe(
+      true,
+    );
+    // No duplicate row created.
+    expect(
+      captured.some((c) => c.op === "insert" && c.table === "workspace_pages"),
+    ).toBe(false);
   });
 });
 

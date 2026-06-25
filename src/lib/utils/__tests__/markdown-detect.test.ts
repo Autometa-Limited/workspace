@@ -45,3 +45,46 @@ describe("looksLikeMarkdown — leaves ordinary text alone", () => {
     expect(looksLikeMarkdown(undefined)).toBe(false);
   });
 });
+
+// ────────────────────────────────────────────────────────────────────────────
+// Mutation-hardened: anchor + quantifier boundaries. Each marker is anchored to
+// the start of a line (^) and uses specific whitespace quantifiers; these cases
+// pin those exact boundaries so a loosened regex (drop ^, \s+→\s, \s*→\S*, drop
+// $) is caught instead of silently passing.
+// ────────────────────────────────────────────────────────────────────────────
+describe("looksLikeMarkdown — markers must be line-anchored (^), not mid-line", () => {
+  it.each([
+    ["hash mid-line is not a heading", "text # here"],
+    ["angle mid-line is not a blockquote", "a > b"],
+    ["dashes after a char are not a rule", "x---"],
+    ["pipe table must start the line", "x |a|"],
+  ])("returns false: %s", (_label, input) => {
+    expect(looksLikeMarkdown(input)).toBe(false);
+  });
+});
+
+describe("looksLikeMarkdown — rule/table must span the whole line ($)", () => {
+  it.each([
+    ["dashes with trailing text are not a rule", "--- text"],
+    ["pipes with trailing text are not a table", "|a| text"],
+  ])("returns false: %s", (_label, input) => {
+    expect(looksLikeMarkdown(input)).toBe(false);
+  });
+});
+
+describe("looksLikeMarkdown — whitespace quantifiers are exact", () => {
+  it.each([
+    ["bullet with two spaces", "-  item"],
+    ["ordered with two spaces", "1.  item"],
+    ["multi-digit ordered list", "12. item"],
+    ["leading-indented ordered list", "  1. item"],
+    ["leading-indented blockquote", "  > quote"],
+    ["leading-indented rule", "  ---"],
+    ["rule with a trailing space", "--- "],
+    ["leading-indented table row", "  |a|"],
+    ["table row with a trailing space", "|a| "],
+    ["inline code at the very start", "`code`"],
+  ])("returns true: %s", (_label, input) => {
+    expect(looksLikeMarkdown(input)).toBe(true);
+  });
+});

@@ -81,6 +81,7 @@ function makeSeqSupabase(
       "ilike",
       "order",
       "limit",
+      "range",
     ]) {
       chain[m] = () => chain;
     }

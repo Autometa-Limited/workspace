@@ -56,6 +56,9 @@ export function preprocessNotionMarkdown(md: string): string {
 
 // ── 2. BlockNote block builders (editor-native shapes) ──────────────────────
 
+// Pure environment detection: the non-crypto branch is unreachable in the test
+// runtime (crypto.randomUUID always exists), so mutations here are equivalent
+// (untestable) — don't chase them in mutation testing.
 const uuid = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()

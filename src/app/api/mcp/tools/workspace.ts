@@ -2,6 +2,7 @@ import { SupabaseClient } from "@supabase/supabase-js";
 import { UserContext, ToolResult, ToolDefinition } from "../types";
 import { isFlagEnabled, trackMigrationCall } from "@/lib/migration-flags";
 import { deleteLiveblocksRoomsForPage } from "@/lib/workspace/liveblocks-rooms";
+import { recordStray } from "@/lib/workspace/strays";
 import { broadcastPageUpdate } from "@/lib/realtime/broadcast";
 import { getViewerAccessForPage } from "@/lib/actions/workspace";
 // Shared with the central normalize-args boundary layer (see normalize-args.ts).
@@ -124,6 +125,31 @@ async function filterPagesByTeamspaceAccess<
   return pages.filter((p) => canView(p.id));
 }
 
+// Apply the same teamspace ACL that list/get use to a set of search results.
+// Search results are heterogeneous (page vs row) and key the workspace_pages
+// id under `page_id` (rows are mirrored into workspace_pages, so a row id
+// resolves up to its database page's teamspace). We reuse
+// filterPagesByTeamspaceAccess verbatim — no separate ACL logic — by running
+// it over just the ids, then keeping the originals whose id was allowed.
+async function filterSearchResultsByAccess<T>(
+  supabase: SupabaseClient,
+  ctx: UserContext,
+  results: T[],
+  getId: (r: T) => string | null | undefined,
+): Promise<T[]> {
+  if (ctx.role === "org_owner" || results.length === 0) return results;
+  const idObjs = results
+    .map((r) => getId(r))
+    .filter((id): id is string => typeof id === "string" && id.length > 0)
+    .map((id) => ({ id }));
+  const allowed = await filterPagesByTeamspaceAccess(supabase, ctx, idObjs);
+  const allowedSet = new Set(allowed.map((a) => a.id));
+  return results.filter((r) => {
+    const id = getId(r);
+    return typeof id === "string" && allowedSet.has(id);
+  });
+}
+
 // Push a realtime "changed" event for a database row AND its parent database,
 // so anonymous /share viewers of either update live when an MCP agent edits.
 // Best-effort; never throws into the tool result.
@@ -180,30 +206,43 @@ export function normalizeBlock(raw: unknown): Record<string, unknown> {
   if (type === "heading" && props.level == null) props.level = 1;
   if (type === "checkListItem" && props.checked == null) props.checked = false;
 
-  let content: unknown[];
-  if (Array.isArray(b.content)) content = b.content as unknown[];
-  else if (typeof b.content === "string")
+  // Inline content. Most blocks carry an inline array; BlockNote *table*
+  // blocks instead carry a structured object ({ type: "tableContent",
+  // rows: [...] }). Preserve such objects verbatim — emptying them to []
+  // silently wipes the entire table body. Only a string gets wrapped into a
+  // single text run.
+  let content: unknown;
+  if (Array.isArray(b.content)) {
+    // Self-heal a bad inline page-link href shape seen in imported content:
+    // `/workspace/page/<id>` is a dead route (the page route is
+    // `/workspace/<id>`) and 404s on click. Rewrite it so imported links
+    // resolve.
+    content = (b.content as unknown[]).map((inline) => {
+      if (inline && typeof inline === "object") {
+        const it = inline as Record<string, unknown>;
+        if (
+          it.type === "link" &&
+          typeof it.href === "string" &&
+          it.href.includes("/workspace/page/")
+        ) {
+          return {
+            ...it,
+            href: it.href.replace("/workspace/page/", "/workspace/"),
+          };
+        }
+      }
+      return inline;
+    });
+  } else if (typeof b.content === "string") {
     content = b.content
       ? [{ type: "text", text: b.content, styles: {} }]
       : [];
-  else content = [];
-
-  // Self-heal a bad inline page-link href shape seen in imported content:
-  // `/workspace/page/<id>` is a dead route (the page route is `/workspace/<id>`)
-  // and 404s on click. Rewrite it so imported links resolve.
-  content = content.map((inline) => {
-    if (inline && typeof inline === "object") {
-      const it = inline as Record<string, unknown>;
-      if (
-        it.type === "link" &&
-        typeof it.href === "string" &&
-        it.href.includes("/workspace/page/")
-      ) {
-        return { ...it, href: it.href.replace("/workspace/page/", "/workspace/") };
-      }
-    }
-    return inline;
-  });
+  } else if (b.content && typeof b.content === "object") {
+    // Structured non-array content (e.g. a table) — keep it intact.
+    content = b.content;
+  } else {
+    content = [];
+  }
 
   const children = Array.isArray(b.children)
     ? (b.children as unknown[]).map(normalizeBlock)
@@ -437,13 +476,19 @@ export const workspaceTools: ToolDefinition[] = [
     name: "list_database_rows",
     category: "Workspace",
     description:
-      "List all rows in a database with their values (database_id required)",
+      "List rows in a database with their values (database_id required). " +
+      "Paginated: optional limit (default 100, max 500) and offset (default 0). " +
+      "The response includes has_more — when true, fetch the next page with " +
+      "offset += limit.",
   },
   {
     name: "create_database_row",
     category: "Workspace",
     description:
-      "Create a new row in a database (database_id, title required, optional: values as [{property_id, value}])",
+      "Create a new row in a database (database_id, title required, optional: " +
+      "values as [{property_id, value}]). Optional client_token: pass a unique " +
+      "token to make the call idempotent — a retry with the same token returns " +
+      "the original row instead of creating a duplicate.",
   },
   {
     name: "update_row_value",
@@ -857,6 +902,21 @@ export async function createWorkspacePage(
     }
   }
 
+  // Stray instrumentation: a top-level page with neither a parent NOR a
+  // teamspace can't resolve a governing teamspace and 404s on open. Record it
+  // (non-destructive) so the UI can nudge the user instead of leaving dead
+  // data around. Best-effort; never blocks the create.
+  if (data && !parentId && !teamspaceId && (pageType === "page" || pageType === "database")) {
+    await recordStray(supabase, {
+      orgId: ctx.orgId,
+      pageId: data.id as string,
+      entityType: pageType,
+      reason: "orphan_no_parent",
+      detail: { title: (args.title as string) ?? null },
+      source: "mcp",
+    });
+  }
+
   return { data };
 }
 
@@ -1121,7 +1181,13 @@ async function searchWorkspaceImpl(
     );
 
     if (!rpcError) {
-      return { data: rpcData ?? [] };
+      const filtered = await filterSearchResultsByAccess(
+        supabase,
+        ctx,
+        (rpcData ?? []) as Array<Record<string, unknown>>,
+        (r) => (r.page_id ?? r.id) as string | undefined,
+      );
+      return { data: filtered };
     }
 
     // RPC not deployed yet — fall back to dual ILIKE queries
@@ -1165,7 +1231,14 @@ async function searchWorkspaceImpl(
         page_icon: p.icon,
         snippet: "",
       }));
-      return { data: [...pages, ...rows].slice(0, limit) };
+      const combined = [...pages, ...rows];
+      const filtered = await filterSearchResultsByAccess(
+        supabase,
+        ctx,
+        combined,
+        (r) => r.page_id as string | undefined,
+      );
+      return { data: filtered.slice(0, limit) };
     }
   }
 
@@ -1178,7 +1251,13 @@ async function searchWorkspaceImpl(
     .ilike("title", `%${escaped}%`)
     .limit(limit);
   if (error) return { error: error.message };
-  return { data };
+  const filtered = await filterSearchResultsByAccess(
+    supabase,
+    ctx,
+    (data ?? []) as Array<Record<string, unknown>>,
+    (r) => r.id as string | undefined,
+  );
+  return { data: filtered };
 }
 
 // ============================================================
@@ -1463,6 +1542,14 @@ export async function listDatabaseRows(
     return { data: [] };
   }
 
+  // Pagination. Previously this returned every row up to PostgREST's implicit
+  // max-rows cap (~1000) with no way for a caller to page or even detect that
+  // the list was truncated — a database with >1000 rows silently lost rows.
+  // Expose limit/offset and a has_more flag instead. We fetch one extra row
+  // (limit + 1) to compute has_more without a separate count query.
+  const limit = Math.min(Math.max(Number(args.limit) || 100, 1), 500);
+  const offset = Math.max(Number(args.offset) || 0, 0);
+
   // One round-trip — properties is a JSONB blob keyed by property_id, so
   // there's no separate values join. Replaces the legacy two-query pattern
   // that hit the now-frozen database_row_values table.
@@ -1471,10 +1558,14 @@ export async function listDatabaseRows(
     .select("id, title, icon, position, properties, created_at, updated_at")
     .eq("database_id", wsdb.id)
     .eq("is_archived", false)
-    .order("position");
+    .order("position")
+    .range(offset, offset + limit); // inclusive → fetches limit + 1
+
   if (error) return { error: error.message };
 
-  const result = (rows || []).map((row) => ({
+  const page = rows || [];
+  const hasMore = page.length > limit;
+  const result = page.slice(0, limit).map((row) => ({
     id: row.id,
     title: row.title,
     icon: row.icon,
@@ -1484,7 +1575,7 @@ export async function listDatabaseRows(
     values: (row.properties as Record<string, unknown>) ?? {},
   }));
 
-  return { data: result };
+  return { data: result, has_more: hasMore, limit, offset };
 }
 
 // Parse a select/status/multi_select property's stored options into a flat
@@ -1585,6 +1676,73 @@ async function normalizeRowValueForWrite(
   return toLabel(value);
 }
 
+// Idempotency for create_database_row. A socket close after the row commits
+// but before the response returns makes an agent retry the same call →
+// duplicate row. The caller supplies client_token; we claim it via a unique
+// (database_id, client_token) row. A conflict means a prior call already
+// created the row, so we return that one instead of inserting again.
+//
+// Returns { proceed: true } when the caller should go on to create the row
+// (token freshly claimed, OR the idempotency table is unavailable — e.g. the
+// migration hasn't been applied yet — in which case we never block the write),
+// or { result } with the ToolResult to return directly (the prior row, or an
+// in-progress / stale error).
+async function claimIdempotencyToken(
+  supabase: SupabaseClient,
+  ctx: UserContext,
+  databaseId: string,
+  clientToken: string,
+): Promise<{ proceed: true } | { result: ToolResult }> {
+  const { data: inserted, error } = await supabase
+    .from("mcp_idempotency_keys")
+    .upsert(
+      { database_id: databaseId, client_token: clientToken, org_id: ctx.orgId },
+      { onConflict: "database_id,client_token", ignoreDuplicates: true },
+    )
+    .select("database_id");
+
+  if (error) {
+    // Table missing (pre-migration) or any other failure — don't block the
+    // write; fall through to a normal create.
+    console.error(
+      "[create_database_row] idempotency claim skipped:",
+      error.message,
+    );
+    return { proceed: true };
+  }
+  // Freshly claimed (ignoreDuplicates returns the inserted rows; empty on
+  // conflict) → safe to create.
+  if (inserted && inserted.length > 0) return { proceed: true };
+
+  // Token already used — resolve the row the prior call created.
+  const { data: prior } = await supabase
+    .from("mcp_idempotency_keys")
+    .select("row_id")
+    .eq("database_id", databaseId)
+    .eq("client_token", clientToken)
+    .maybeSingle();
+  const priorRowId = (prior as { row_id: string | null } | null)?.row_id ?? null;
+  if (!priorRowId) {
+    return {
+      result: {
+        error:
+          "A create_database_row with this client_token is already in progress; retry shortly.",
+      },
+    };
+  }
+  const { data: existingRow } = await supabase
+    .from("database_rows")
+    .select("id, title, icon, position, properties, created_at, updated_at")
+    .eq("id", priorRowId)
+    .maybeSingle();
+  if (!existingRow) {
+    return {
+      result: { error: "The row for this client_token no longer exists." },
+    };
+  }
+  return { result: { data: { ...existingRow, idempotent_replay: true } } };
+}
+
 export async function createDatabaseRow(
   args: Record<string, unknown>,
   ctx: UserContext,
@@ -1605,6 +1763,22 @@ export async function createDatabaseRow(
     .single();
   if (!parent || (parent as { org_id: string }).org_id !== ctx.orgId) {
     return { error: ORG_GATE_ERROR };
+  }
+
+  // Idempotency: if the caller supplies a client_token, claim it (or replay
+  // the prior row) before doing any inserting. No token → unchanged behaviour.
+  const clientToken =
+    typeof args.client_token === "string" && args.client_token
+      ? args.client_token
+      : null;
+  if (clientToken) {
+    const claim = await claimIdempotencyToken(
+      supabase,
+      ctx,
+      args.database_id as string,
+      clientToken,
+    );
+    if ("result" in claim) return claim.result;
   }
 
   // Get max position
@@ -1636,6 +1810,15 @@ export async function createDatabaseRow(
     .select()
     .single();
   if (error) return { error: error.message };
+
+  // Bind the claimed idempotency token to the new row so a retry replays it.
+  if (clientToken && row) {
+    await supabase
+      .from("mcp_idempotency_keys")
+      .update({ row_id: row.id })
+      .eq("database_id", args.database_id as string)
+      .eq("client_token", clientToken);
+  }
 
   // Initial values land in database_rows.properties (the JSONB blob the
   // mirror reads from). Previous code wrote to a non-existent

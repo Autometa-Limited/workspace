@@ -54,6 +54,27 @@ describe("preprocessNotionMarkdown", () => {
     expect(out).toContain("- Terminal-based. | Claude Code lives in your terminal.");
   });
 
+  it("strips cell attributes and nested inline tags from a table", () => {
+    // Notion emits attribute-laden <tr>/<td> and inline markup inside cells.
+    const md = `<table header-row="true">
+<tr class="r"><td colspan="2"><strong>Wrong</strong></td><td>Right</td></tr>
+</table>`;
+    const out = preprocessNotionMarkdown(md);
+    expect(out).toContain("- Wrong | Right");
+    expect(out).not.toContain("<td");
+    expect(out).not.toContain("colspan");
+    expect(out).not.toContain("<strong");
+  });
+
+  it("drops <empty-block /> even with internal whitespace", () => {
+    expect(preprocessNotionMarkdown("a<empty-block />b")).toBe("ab");
+  });
+
+  it("strips span tags exactly, injecting nothing", () => {
+    // toBe (not toContain) so a replacement that injects text is caught.
+    expect(preprocessNotionMarkdown('a<span x="1">b</span>c')).toBe("abc");
+  });
+
   it("is a no-op on plain markdown", () => {
     const md = "# Title\n\nSome **bold** text.\n\n- a\n- b";
     expect(preprocessNotionMarkdown(md)).toBe(md);
@@ -121,6 +142,36 @@ describe("addBlockIds", () => {
     expect(ids.every((id) => typeof id === "string" && id.length > 0)).toBe(true);
     expect(new Set(ids).size).toBe(ids.length); // all unique
   });
+
+  it("defaults a missing props field to an empty object", () => {
+    const blocks = [{ type: "paragraph" }] as never[];
+    addBlockIds(blocks);
+    // Guards the `if (!b.props) b.props = {}` branch — without it the editor
+    // chokes on a prop-less block.
+    expect((blocks[0] as { props?: unknown }).props).toEqual({});
+  });
+
+  it("recurses so a nested block actually receives its own id", () => {
+    const blocks = [
+      { type: "columnList", children: [{ type: "column", children: [{ type: "paragraph" }] }] },
+    ] as never[];
+    addBlockIds(blocks);
+    const col = (blocks[0] as { children: Array<{ id: string; children: Array<{ id: string }> }> })
+      .children[0];
+    const para = col.children[0];
+    // If recursion is skipped, these stay undefined.
+    expect(typeof col.id).toBe("string");
+    expect(col.id.length).toBeGreaterThan(0);
+    expect(typeof para.id).toBe("string");
+    expect(para.id.length).toBeGreaterThan(0);
+  });
+
+  it("drops an empty children array so the editor treats the block as a leaf", () => {
+    const blocks = [{ type: "paragraph", children: [] }] as never[];
+    addBlockIds(blocks);
+    // Guards the `else if (b.children) delete b.children` branch.
+    expect("children" in (blocks[0] as object)).toBe(false);
+  });
 });
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -161,6 +212,21 @@ Some text.
     expect(imgs).toHaveLength(1);
     expect(props(imgs[0]).url).toBe("https://example.com/img.png");
     expect(props(imgs[0]).caption).toBe("Visual first example");
+  });
+
+  it("collects an image nested inside columns (recursive walk)", () => {
+    const blocks = [
+      {
+        type: "columnList",
+        children: [
+          { type: "column", children: [{ type: "image", props: { url: "https://x/nested.png" } }] },
+        ],
+      },
+    ] as never[];
+    const imgs = collectImageBlocks(blocks);
+    // If the recursion guard is broken, this returns 0.
+    expect(imgs).toHaveLength(1);
+    expect(props(imgs[0]).url).toBe("https://x/nested.png");
   });
 
   it("strips a discussion-anchored span into clean paragraph text", () => {

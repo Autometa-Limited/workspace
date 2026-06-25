@@ -63,6 +63,7 @@ import { UserCircle } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { Function as FunctionIcon } from "@phosphor-icons/react/dist/csr/Function";
 import { cn } from "@/lib/utils";
 import { normalizeExternalUrl } from "@/lib/utils/external-url";
+import { evaluateFormula } from "@/lib/utils/formula-eval";
 import {
   parsePropertyOptions,
   getStatusBadgeColor,
@@ -1424,13 +1425,50 @@ export function DatabaseRowDetail({
           <AutoPropertyCell property={prop} row={page} people={people || []} />
         );
 
-      case "formula":
-        // Evaluator deferred — show stored expression read-only.
-        return (
-          <span className="text-sm text-muted-foreground italic">
-            {val ? String(val) : "—"}
-          </span>
-        );
+      case "formula": {
+        // Notion-style formula: the expression lives on the property
+        // (options.expression); evaluate per-row by resolving prop("Name")
+        // against this row's stored values. Mirrors the table-view cell.
+        const opts = (prop.options ?? {}) as Record<string, unknown>;
+        const expression =
+          typeof opts.expression === "string" ? opts.expression : "";
+        if (!expression) {
+          return (
+            <span className="text-sm text-muted-foreground italic">
+              (no formula)
+            </span>
+          );
+        }
+        const result = evaluateFormula(expression, {
+          prop: (name) => {
+            const target = properties.find((p) => p.name === name);
+            if (!target) return null;
+            return values[target.id] ?? null;
+          },
+        });
+        if (!result.ok) {
+          return (
+            <span
+              className="text-sm text-destructive italic"
+              title={result.error}
+            >
+              ⚠ formula error
+            </span>
+          );
+        }
+        const out = result.value;
+        if (out == null || out === "")
+          return <span className="text-sm text-muted-foreground">—</span>;
+        if (typeof out === "boolean")
+          return <span className="text-sm">{out ? "✓" : "✗"}</span>;
+        if (typeof out === "number")
+          return (
+            <span className="text-sm tabular-nums">
+              {Number.isFinite(out) ? out : "—"}
+            </span>
+          );
+        return <span className="text-sm">{String(out)}</span>;
+      }
 
       case "file":
       case "files": {

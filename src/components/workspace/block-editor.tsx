@@ -86,6 +86,7 @@ import { Bookmark } from "@phosphor-icons/react/dist/csr/Bookmark";
 import { VideoCamera } from "@phosphor-icons/react/dist/csr/VideoCamera";
 import { CaretRight as CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { CursorClick } from "@phosphor-icons/react/dist/csr/CursorClick";
+import { MathOperations } from "@phosphor-icons/react/dist/csr/MathOperations";
 import { SyncedBlockPickerDialog } from "./synced-block-picker-dialog";
 import { ImagePickerDialog } from "./image-picker-dialog";
 import { SyncedStatusDialog } from "./synced-status-dialog";
@@ -813,6 +814,10 @@ export function BlockEditor({
       // must pass them through unmodified — converting them to paragraph
       // (the previous fallback) is what was breaking embedded databases,
       // callouts, PDFs, and bookmarks on existing pages.
+      // Every custom block registered with mentionSchema that uses
+      // `content: "none"`. Any registered type missing here is silently
+      // degraded to an empty paragraph (data loss), so this MUST list them
+      // all — keep it in sync when adding a no-content block to the schema.
       const knownNoContentTypes = new Set([
         "databaseEmbed",
         "callout",
@@ -822,6 +827,14 @@ export function BlockEditor({
         "embed",
         "breadcrumb",
         "actionButton",
+        "equation",
+        "numberChart",
+        "tableOfContents",
+        "formBlock",
+        "barChart",
+        "lineChart",
+        "donutChart",
+        "linkedView",
       ]);
       if (
         typeof block.type === "string" &&
@@ -2271,8 +2284,24 @@ export function BlockEditor({
           );
         },
       } as (typeof defaults)[number];
+      // /equation — block-level LaTeX rendered with KaTeX (lazy-loaded).
+      const equationItem = {
+        key: "equation" as any,
+        title: "Equation",
+        aliases: ["equation", "latex", "math", "formula", "katex", "tex"],
+        group: "Basic blocks" as const,
+        icon: <MathOperations className="h-4 w-4" />,
+        onItemClick: () => {
+          editor.insertBlocks(
+            [{ type: "equation" as any, props: { latex: "" } }],
+            editor.getTextCursorPosition().block,
+            "after",
+          );
+        },
+      } as (typeof defaults)[number];
       const allItems = [
         ...defaults,
+        equationItem,
         pageItem,
         databaseItem,
         databaseFullPageItem,

@@ -108,6 +108,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -156,7 +157,7 @@ const PROPERTY_TYPES = [
   { value: "last_edited_time", label: "Last edited time" },
   { value: "created_by", label: "Created by" },
   { value: "last_edited_by", label: "Last edited by" },
-  { value: "formula", label: "Formula (coming soon)" },
+  { value: "formula", label: "Formula" },
 ];
 
 function PropertyIcon({
@@ -292,7 +293,10 @@ function CellValue({
     return <span className="text-sm text-muted-foreground">{name}</span>;
   }
 
-  if (value === null || value === undefined) {
+  // Formula cells have no stored value — they compute from other columns
+  // at render time — so they must reach their switch case even when the
+  // raw cell value is empty. Every other type renders nothing when unset.
+  if ((value === null || value === undefined) && property.type !== "formula") {
     return null;
   }
 
@@ -1268,6 +1272,7 @@ function ColumnHeaderMenu({
   const [name, setName] = useState(property.name);
   const [rollupConfigOpen, setRollupConfigOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [formulaConfigOpen, setFormulaConfigOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
   const isOptionType =
     property.type === "select" ||
@@ -1358,6 +1363,12 @@ function ColumnHeaderMenu({
             Configure rollup
           </EmbedSafeMenuItem>
         )}
+        {property.type === "formula" && (
+          <EmbedSafeMenuItem onSelect={() => setFormulaConfigOpen(true)}>
+            <PropertyIcon type="formula" className="h-4 w-4 mr-2" />
+            Edit formula
+          </EmbedSafeMenuItem>
+        )}
         {isOptionType && (
           <EmbedSafeMenuItem onSelect={() => setOptionsOpen(true)}>
             <PropertyIcon type={property.type} className="h-4 w-4 mr-2" />
@@ -1439,6 +1450,15 @@ function ColumnHeaderMenu({
           open={optionsOpen}
           onOpenChange={setOptionsOpen}
           property={property}
+          onSaved={onDeleted}
+        />
+      )}
+      {property.type === "formula" && (
+        <EditFormulaDialog
+          open={formulaConfigOpen}
+          onOpenChange={setFormulaConfigOpen}
+          property={property}
+          properties={properties}
           onSaved={onDeleted}
         />
       )}
@@ -1805,6 +1825,118 @@ function EditOptionsDialog({
   );
 }
 
+// Edit the expression for a formula property. The expression lives at
+// property.options.expression and is evaluated per-row at render time
+// (see the "formula" case in CellDisplay). We validate the syntax here
+// with a stub resolver so a broken formula is caught before it's saved.
+function EditFormulaDialog({
+  open,
+  onOpenChange,
+  property,
+  properties,
+  onSaved,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  property: DatabaseProperty;
+  properties: DatabaseProperty[];
+  onSaved: () => void;
+}) {
+  const [expression, setExpression] = useState("");
+  const [isPending, startTransition] = useTransition();
+
+  useEffect(() => {
+    if (!open) return;
+    const opts = (property.options ?? {}) as Record<string, unknown>;
+    setExpression(typeof opts.expression === "string" ? opts.expression : "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, property.id]);
+
+  // Live syntax check: evaluate against a resolver that returns null for
+  // every prop, so we only surface parse/structure errors (not value ones).
+  const validation = useMemo(() => {
+    if (!expression.trim()) return { ok: true as const };
+    const res = evaluateFormula(expression, { prop: () => null });
+    return res.ok ? { ok: true as const } : { ok: false as const, error: res.error };
+  }, [expression]);
+
+  // Other property names the formula can reference via prop("Name").
+  const refNames = properties
+    .filter((p) => p.id !== property.id && p.type !== "formula")
+    .map((p) => p.name)
+    .filter(Boolean);
+
+  const handleSave = () => {
+    startTransition(async () => {
+      const existingOpts = (property.options ?? {}) as Record<string, unknown>;
+      await updateDatabaseProperty(property.id, {
+        options: { ...existingOpts, expression: expression.trim() },
+      });
+      onOpenChange(false);
+      onSaved();
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange} modal={false}>
+      <DialogContent className="sm:max-w-[440px]">
+        <DialogHeader>
+          <DialogTitle>Edit formula — {property.name}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3 py-2">
+          <Textarea
+            value={expression}
+            onChange={(e) => setExpression(e.target.value)}
+            placeholder={'prop("Price") * prop("Qty")'}
+            className="font-mono text-sm min-h-[88px]"
+            spellCheck={false}
+            autoFocus
+          />
+          {!validation.ok && (
+            <p className="text-xs text-destructive">⚠ {validation.error}</p>
+          )}
+          <div className="text-xs text-muted-foreground space-y-1">
+            <p>
+              Reference a column with{" "}
+              <code className="rounded bg-muted px-1">prop(&quot;Name&quot;)</code>.
+              Functions: if, concat, round, floor, ceil, abs, min, max, upper,
+              lower, contains, length, empty.
+            </p>
+            {refNames.length > 0 && (
+              <div className="flex flex-wrap gap-1 pt-1">
+                {refNames.slice(0, 12).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() =>
+                      setExpression((cur) => `${cur}prop("${n}")`)
+                    }
+                    className="rounded border border-dashed border-border px-1.5 py-0.5 hover:bg-muted/40"
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        <DialogFooter>
+          <Button
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            disabled={isPending}
+          >
+            Cancel
+          </Button>
+          <Button onClick={handleSave} disabled={isPending || !validation.ok}>
+            {isPending ? "Saving…" : "Save"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function AddPropertyButton({
   databaseId,
   properties,
@@ -1832,6 +1964,9 @@ function AddPropertyButton({
   >([]);
   const [rollupTargetPropId, setRollupTargetPropId] = useState("");
   const [rollupAggregation, setRollupAggregation] = useState("count_all");
+
+  // Formula config
+  const [formulaExpr, setFormulaExpr] = useState("");
 
   const relationProperties = properties.filter((p) => p.type === "relation");
 
@@ -1909,6 +2044,12 @@ function AddPropertyButton({
           type,
           options,
         });
+      } else if (type === "formula") {
+        await createDatabaseProperty(databaseId, {
+          name: name.trim(),
+          type,
+          options: { expression: formulaExpr.trim() },
+        });
       } else {
         await createDatabaseProperty(databaseId, {
           name: name.trim(),
@@ -1922,6 +2063,7 @@ function AddPropertyButton({
       setRelatedDbId("");
       setRollupRelationId("");
       setRollupTargetPropId("");
+      setFormulaExpr("");
       setOpen(false);
       onAdded();
     });
@@ -2041,6 +2183,26 @@ function AddPropertyButton({
                   </SelectContent>
                 </Select>
               </>
+            )}
+
+            {/* Formula: write an expression referencing other columns */}
+            {type === "formula" && (
+              <div className="space-y-1">
+                <Textarea
+                  value={formulaExpr}
+                  onChange={(e) => setFormulaExpr(e.target.value)}
+                  placeholder={'prop("Price") * prop("Qty")'}
+                  className="font-mono text-sm min-h-[72px]"
+                  spellCheck={false}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Reference a column with{" "}
+                  <code className="rounded bg-muted px-1">
+                    prop(&quot;Name&quot;)
+                  </code>
+                  . You can refine it later from the column menu.
+                </p>
+              </div>
             )}
           </div>
           <DialogFooter>

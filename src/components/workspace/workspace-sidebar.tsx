@@ -34,6 +34,7 @@ import {
   Search,
   Inbox,
   House,
+  Unlink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -531,6 +532,7 @@ export function WorkspaceSidebar({
   organizations = [],
   currentOrgId = "",
   canRenameCurrent = false,
+  strayCount = 0,
 }: {
   pages: PageNode[];
   teamspaces: TeamspaceNode[];
@@ -540,6 +542,7 @@ export function WorkspaceSidebar({
   organizations?: { id: string; name: string; slug: string }[];
   currentOrgId?: string;
   canRenameCurrent?: boolean;
+  strayCount?: number;
 }) {
   const router = useRouter();
   const userCtx = useUserSafe();
@@ -1120,7 +1123,7 @@ export function WorkspaceSidebar({
 
           {teamspaces.map((ts) => {
             const items = topFor(ts.id);
-            return (
+            const group = (
               <CollapsibleGroup
                 key={ts.id}
                 label={ts.name}
@@ -1153,6 +1156,14 @@ export function WorkspaceSidebar({
                 )}
               </CollapsibleGroup>
             );
+            // Tag the Strays teamspace so the onboarding tour can spotlight it.
+            return ts.name === "Strays" ? (
+              <div key={ts.id} data-tour="strays">
+                {group}
+              </div>
+            ) : (
+              group
+            );
           })}
 
           <CollapsibleGroup
@@ -1183,6 +1194,22 @@ export function WorkspaceSidebar({
         )}
 
         <div className="space-y-1 border-t px-2 py-3">
+          {/* Strays — a hidden, built-in surface in every workspace. Only
+              appears once something breaks (an orphaned/malformed entity gets
+              logged into workspace_strays); stays out of sight when the count
+              is zero so it never clutters a healthy workspace. */}
+          {strayCount > 0 && (
+            <Link
+              href="/workspace/strays"
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-muted"
+            >
+              <Unlink className="h-4 w-4 text-primary" />
+              <span className="flex-1">Strays</span>
+              <span className="rounded-full bg-primary/10 px-1.5 text-xs font-medium text-primary">
+                {strayCount}
+              </span>
+            </Link>
+          )}
           {/* Bin & Restore — deleted pages live here and are restored from this
               page. Pulled out of the Settings menu into its own entry so it's
               one click away. */}

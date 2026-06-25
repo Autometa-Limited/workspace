@@ -22,6 +22,7 @@ import { SyncedBlock } from "./synced-block";
 import { EmbedBlock } from "./embed-block";
 import { BreadcrumbBlock } from "./breadcrumb-block";
 import { ButtonBlock } from "./button-block";
+import { EquationBlock } from "./equation-block";
 import { withMultiColumn } from "@blocknote/xl-multi-column";
 import { RenderStoredIcon } from "./render-stored-icon";
 import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
@@ -427,6 +428,7 @@ const baseSchema = BlockNoteSchema.create({
     embed: EmbedBlock(),
     breadcrumb: BreadcrumbBlock(),
     actionButton: ButtonBlock(),
+    equation: EquationBlock(),
   },
   inlineContentSpecs: {
     ...defaultInlineContentSpecs,
