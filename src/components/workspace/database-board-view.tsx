@@ -28,6 +28,7 @@ import { Trash } from "@phosphor-icons/react/dist/csr/Trash";
 import type { DatabaseTemplate } from "@/lib/actions/workspace";
 import { TemplatePicker } from "./template-picker";
 import { notifyDbMutated } from "./db-events";
+import { OptionsGuide } from "./options-guide";
 import type { SimplePerson } from "@/lib/types/people";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -1123,6 +1124,15 @@ export function DatabaseBoardView({
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
     >
+      {/* Guide: a board grouped by an option-less select/status has no columns
+          to show. Walk the user to adding options; it self-hides once one
+          exists (groupOptions becomes non-empty). */}
+      {groupByProp && groupOptions.length === 0 && (
+        <OptionsGuide
+          propName={groupByProp.name}
+          onAddOption={() => setShowNewGroup(true)}
+        />
+      )}
       {/* Column render extracted so the body can run twice: once for
           flat columns (no status groups configured), once per lane
           when status groups are present. The lane wrapper adds a
