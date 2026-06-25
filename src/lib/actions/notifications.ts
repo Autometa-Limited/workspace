@@ -250,6 +250,9 @@ export async function testWebhookUrl(url: string): Promise<ActionResult<void>> {
 export interface GetNotificationsOptions {
   type?: string;
   unreadOnly?: boolean;
+  // Explicit read-status filter for the Inbox tabs: true → read only,
+  // false → unread only, undefined → all. Takes precedence over unreadOnly.
+  isRead?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -264,7 +267,7 @@ export async function getNotifications(
   if (!user) return { notifications: [], total: 0 };
 
   const supabase = await createAdminClient();
-  const { type, unreadOnly, limit = 20, offset = 0 } = options;
+  const { type, unreadOnly, isRead, limit = 20, offset = 0 } = options;
 
   let query = supabase
     .from("notifications")
@@ -273,7 +276,10 @@ export async function getNotifications(
     .eq("org_id", user.org_id)
     .order("created_at", { ascending: false });
 
-  if (unreadOnly) {
+  // Explicit read-status filter (Inbox tabs) wins; fall back to unreadOnly.
+  if (isRead !== undefined) {
+    query = query.eq("is_read", isRead);
+  } else if (unreadOnly) {
     query = query.eq("is_read", false);
   }
 
