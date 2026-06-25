@@ -325,7 +325,7 @@ export const workspaceTools: ToolDefinition[] = [
     description:
       "Create a new page (title required; optional: parent_id, page_type 'page'|'database', teamspace_id). " +
       "PLACEMENT — decide WHERE it lives before creating: pass parent_id for a nested child page (teamspace is inherited from the parent), OR teamspace_id for a top-level page inside a teamspace, OR neither ONLY for a deliberate org-level page. " +
-      "IMPORTANT (ask first): if the user hasn't said where it should go, do NOT guess — FIRST call list_teamspaces, then ASK the user which teamspace (or confirm 'org-level / no teamspace'). Never send an empty parent_id/teamspace_id: a page with NO parent AND NO teamspace becomes an unfiled top-level 'stray' that's hard to find. The org is taken from your connection — never pass an org id.",
+      "IMPORTANT (ask first): if the user hasn't said where it should go, do NOT guess — FIRST call list_teamspaces, then ASK the user which teamspace (or confirm 'org-level / no teamspace'). Never send an empty parent_id/teamspace_id: a page with NO parent AND NO teamspace becomes an unfiled top-level 'stray' that's hard to find. ORG — the org comes from your connection; do NOT invent an org id. If your connection covers multiple orgs the call returns the list of orgs: ASK the user which one and retry with org=<slug> (never default to the first one).",
   },
   {
     name: "update_workspace_page",
@@ -491,7 +491,9 @@ export const workspaceTools: ToolDefinition[] = [
       "values as [{property_id, value}]). " +
       "database_id is REQUIRED — if you're not sure which database, list candidates " +
       "(list_workspace_pages with page_type 'database') and ASK the user; don't guess " +
-      "or send a blank id. The org is taken from your connection — never pass an org id. " +
+      "or send a blank id. ORG — comes from your connection; never invent an org id. If " +
+      "your connection covers multiple orgs the call returns the org list: ASK the user " +
+      "which one and retry with org=<slug>, never defaulting to the first. " +
       "Optional client_token: pass a unique " +
       "token to make the call idempotent — a retry with the same token returns " +
       "the original row instead of creating a duplicate.",

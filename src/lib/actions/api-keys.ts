@@ -399,7 +399,12 @@ async function validateApiKeyUncached(
       .then(() => {});
   };
 
-  // ── Personal token: resolve identity only; org is per-call ──────────────
+  // ── Personal token: resolve identity only; the org is chosen per call ────────
+  // A personal ("all orgs") token deliberately carries NO org — the MCP
+  // dispatcher (tools/index.ts executeTool) resolves which org each call runs
+  // against: it auto-picks when the identity has exactly one org, and otherwise
+  // makes the agent ASK the user and pass `org`. We never silently default to
+  // one org here, so a multi-org user's pages don't all land in the wrong place.
   if (keyData.is_personal) {
     if (!keyData.auth_user_id) {
       return { valid: false, error: "Malformed personal token" };
