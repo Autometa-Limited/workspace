@@ -60,6 +60,7 @@ import {
   EmbedSafeSelect,
 } from "./embed-safe-menu";
 import { notifyDbMutated } from "./db-events";
+import { OptionsGuide } from "./options-guide";
 import { FileCellDisplay, FileCellEditor } from "./file-property-cell";
 import type { SimplePerson } from "@/lib/types/people";
 import { Badge } from "@/components/ui/badge";
@@ -3051,6 +3052,23 @@ export function DatabaseTableView({
           })}
         </div>
       )}
+
+      {/* Guide: grouped by an option-less select/status → rows all fall into
+          "(no value)". Tell the user to add options (informational; the table
+          adds options from the column ⋯ menu, not a board-style flow). Cheap:
+          one find over the small properties array, only while grouped. */}
+      {(() => {
+        if (!groupByPropId) return null;
+        const gp = properties.find((p) => p.id === groupByPropId);
+        if (!gp || (gp.type !== "select" && gp.type !== "status")) return null;
+        if (parsePropertyOptions(gp).length > 0) return null;
+        return (
+          <OptionsGuide
+            propName={gp.name}
+            hint="Add options from the column’s ⋯ menu → Edit options — each becomes a group."
+          />
+        );
+      })()}
 
       {/* Table — Notion-style: outer border, compact rows, gray header */}
       <DndContext

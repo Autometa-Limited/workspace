@@ -13,9 +13,15 @@ import { X } from "@phosphor-icons/react/dist/csr/X";
 export function OptionsGuide({
   propName,
   onAddOption,
+  hint,
 }: {
   propName: string;
-  onAddOption: () => void;
+  // When provided, an "Add an option" CTA is shown (e.g. the board wires it to
+  // its New-group flow). Omit it to show the guide as a plain hint (e.g. the
+  // table view, where options are added from the column menu).
+  onAddOption?: () => void;
+  // Optional extra line, e.g. telling the table user where to add options.
+  hint?: string;
 }) {
   const [dismissed, setDismissed] = useState(false);
   if (dismissed) return null;
@@ -34,13 +40,18 @@ export function OptionsGuide({
           <span className="font-medium text-foreground">Done</span> — each one
           becomes a column here.
         </p>
-        <button
-          type="button"
-          onClick={onAddOption}
-          className="mt-2 inline-flex items-center rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-        >
-          + Add an option
-        </button>
+        {hint && (
+          <p className="mt-1 text-xs italic text-muted-foreground">{hint}</p>
+        )}
+        {onAddOption && (
+          <button
+            type="button"
+            onClick={onAddOption}
+            className="mt-2 inline-flex items-center rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            + Add an option
+          </button>
+        )}
       </div>
       <button
         type="button"
