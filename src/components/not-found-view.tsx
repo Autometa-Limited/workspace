@@ -1,7 +1,9 @@
 import Link from "next/link";
 
-// One small reusable patch: a rounded, slightly-rotated cloth square with an
-// inset stitched (dashed) border so it reads as hand-sewn onto the shirt.
+// One woven cloth patch: a base colour, a cross-hatch thread weave on top (so it
+// reads as fabric, not a flat block), and an inset stitched (dashed) border so
+// it looks hand-sewn onto the shirt. `weave` is the id of a <pattern> defined
+// once in the parent svg.
 function Patch({
   x,
   y,
@@ -10,6 +12,7 @@ function Patch({
   rot = 0,
   fill,
   fillOpacity = 1,
+  weave,
   stitch = "stroke-foreground/45",
   children,
 }: {
@@ -20,6 +23,7 @@ function Patch({
   rot?: number;
   fill: string;
   fillOpacity?: number;
+  weave: string;
   stitch?: string;
   children?: React.ReactNode;
 }) {
@@ -27,15 +31,8 @@ function Patch({
   const cy = y + h / 2;
   return (
     <g transform={`rotate(${rot} ${cx} ${cy})`}>
-      <rect
-        x={x}
-        y={y}
-        width={w}
-        height={h}
-        rx={3.5}
-        className={fill}
-        fillOpacity={fillOpacity}
-      />
+      <rect x={x} y={y} width={w} height={h} rx={3.5} className={fill} fillOpacity={fillOpacity} />
+      <rect x={x} y={y} width={w} height={h} rx={3.5} fill={`url(#${weave})`} />
       <rect
         x={x + 3}
         y={y + 3}
@@ -52,21 +49,22 @@ function Patch({
   );
 }
 
-// An anime-style patchwork shirt: a soft tee built up from a few mismatched
-// cloth patches stitched together, and ONE patch in the standout accent colour
-// (--primary, unmistakably different from the rest) carrying the "404". A
-// literal take on the app's mending motif. All theme-token based.
+// An anime-style BAGGY tee (oversized, dropped shoulders, boxy relaxed body)
+// built from several woven cloth patches stitched together — and ONE patch in
+// the standout accent colour (--primary, unmistakably different) carrying the
+// "404". A literal take on the app's mending motif. All theme-token based.
 function PatchworkShirt({ className }: { className?: string }) {
+  // Baggy drop-shoulder tee: wide neck, low oversized sleeves, boxy body.
   const SHIRT_D =
-    "M104 34 C96 38 90 41 84 47 L48 66 C44 69 44 74 47 78 L66 92 " +
-    "C70 95 76 93 78 88 L86 80 L86 196 C86 200 89 203 93 203 L147 203 " +
-    "C151 203 154 200 154 196 L154 80 L162 88 C166 93 172 95 176 92 " +
-    "L193 78 C196 74 196 69 192 66 L156 47 C150 41 144 38 136 34 " +
-    "C130 45 110 45 104 34 Z";
+    "M106 46 C100 47 95 49 90 52 L48 74 C42 78 41 85 46 90 L82 108 " +
+    "C87 110 93 108 95 102 L95 118 L90 214 C90 219 94 223 100 223 " +
+    "L172 223 C178 223 182 219 182 214 L177 118 L177 102 " +
+    "C179 108 185 110 190 108 L226 90 C231 85 230 78 224 74 " +
+    "L182 52 C177 49 172 47 166 46 C156 60 116 60 106 46 Z";
 
   return (
     <svg
-      viewBox="0 0 240 232"
+      viewBox="0 0 272 250"
       className={className}
       fill="none"
       strokeLinecap="round"
@@ -77,39 +75,55 @@ function PatchworkShirt({ className }: { className?: string }) {
         <clipPath id="shirtClip">
           <path d={SHIRT_D} />
         </clipPath>
+        {/* cross-hatch thread weave for the neutral cloth patches */}
+        <pattern id="weaveNeutral" width="6" height="6" patternUnits="userSpaceOnUse">
+          <path
+            d="M0 1.5 H6 M0 4.5 H6 M1.5 0 V6 M4.5 0 V6"
+            className="stroke-foreground"
+            strokeOpacity={0.22}
+            strokeWidth={0.8}
+          />
+        </pattern>
+        {/* lighter weave for the dark/accent 404 patch (white-ish thread) */}
+        <pattern id="weaveLight" width="6" height="6" patternUnits="userSpaceOnUse">
+          <path
+            d="M0 1.5 H6 M0 4.5 H6 M1.5 0 V6 M4.5 0 V6"
+            className="stroke-background"
+            strokeOpacity={0.45}
+            strokeWidth={0.8}
+          />
+        </pattern>
       </defs>
 
       {/* base cloth */}
       <path d={SHIRT_D} className="fill-card" />
 
-      {/* patchwork — clipped to the shirt so patches never spill over the edge.
-          Neutral cloth patches are varied grey tints (foreground over the card
-          base) so each is clearly visible; only the 404 patch is the accent
-          colour, making it the unmistakable odd-one-out. */}
+      {/* woven patchwork, clipped to the shirt */}
       <g clipPath="url(#shirtClip)">
-        <Patch x={50} y={58} w={26} h={24} rot={-13} fill="fill-foreground" fillOpacity={0.14} />
-        <Patch x={86} y={70} w={32} h={30} rot={-6} fill="fill-foreground" fillOpacity={0.08} />
-        <Patch x={92} y={150} w={40} h={30} rot={4} fill="fill-foreground" fillOpacity={0.18} />
-        <Patch x={96} y={108} w={22} h={20} rot={-9} fill="fill-foreground" fillOpacity={0.11} />
+        <Patch x={54} y={78} w={28} h={26} rot={-13} fill="fill-foreground" fillOpacity={0.13} weave="weaveNeutral" />
+        <Patch x={92} y={74} w={34} h={32} rot={-6} fill="fill-foreground" fillOpacity={0.08} weave="weaveNeutral" />
+        <Patch x={100} y={158} w={44} h={32} rot={4} fill="fill-foreground" fillOpacity={0.17} weave="weaveNeutral" />
+        <Patch x={102} y={116} w={24} h={22} rot={-9} fill="fill-foreground" fillOpacity={0.11} weave="weaveNeutral" />
 
-        {/* the odd one out: accent-coloured 404 patch */}
+        {/* the odd one out: accent-coloured WOVEN 404 patch */}
         <Patch
-          x={122}
-          y={74}
-          w={40}
-          h={32}
+          x={132}
+          y={78}
+          w={44}
+          h={34}
           rot={8}
           fill="fill-primary"
+          weave="weaveLight"
           stitch="stroke-background"
         >
-          <g transform="rotate(8 142 90)">
+          <g transform="rotate(8 154 95)">
             <text
-              x={142}
-              y={91}
+              x={154}
+              y={96}
               textAnchor="middle"
               dominantBaseline="central"
               className="fill-background"
-              fontSize="17"
+              fontSize="18"
               fontWeight="800"
               fontFamily="system-ui, sans-serif"
               letterSpacing="0.04em"
@@ -119,24 +133,18 @@ function PatchworkShirt({ className }: { className?: string }) {
           </g>
         </Patch>
 
-        {/* soft fabric folds for an anime-ish read */}
+        {/* soft baggy folds */}
         <path
-          d="M104 150 C112 168 112 186 108 200 M150 120 C150 150 148 178 144 198"
+          d="M112 158 C120 178 120 198 116 218 M164 128 C164 160 162 190 158 216"
           className="stroke-muted-foreground/25"
           strokeWidth={1.4}
         />
       </g>
 
-      {/* stitched outline over everything */}
+      {/* stitched outline + neckline */}
+      <path d={SHIRT_D} className="stroke-muted-foreground/60" strokeWidth={2} strokeDasharray="5 6" />
       <path
-        d={SHIRT_D}
-        className="stroke-muted-foreground/60"
-        strokeWidth={2}
-        strokeDasharray="5 6"
-      />
-      {/* neckline rib */}
-      <path
-        d="M97 33 C103 44 117 44 123 33"
+        d="M107 45 C114 57 158 57 165 45"
         className="stroke-muted-foreground/50"
         strokeWidth={1.6}
         strokeDasharray="4 5"
@@ -147,14 +155,13 @@ function PatchworkShirt({ className }: { className?: string }) {
 
 // Themed 404 view. notion-clone shipped without a custom not-found.tsx, so any
 // unknown route fell back to Next.js's bare "This page could not be found".
-// Two-up: the patchwork shirt on one side, the message on the other. Rendered
-// by both not-found.tsx files.
+// Two-up: the baggy patchwork shirt on one side, the message on the other.
 export function NotFoundView({ href = "/workspace" }: { href?: string }) {
   return (
     <div className="flex min-h-svh items-center justify-center bg-background px-6 py-12 text-foreground">
       <div className="grid w-full max-w-3xl items-center gap-10 sm:grid-cols-2">
         <div className="flex justify-center">
-          <PatchworkShirt className="w-52 sm:w-60" />
+          <PatchworkShirt className="w-56 sm:w-64" />
         </div>
         <div className="text-center sm:text-left">
           <p className="font-mono text-[11px] tracking-[0.2em] text-muted-foreground">
