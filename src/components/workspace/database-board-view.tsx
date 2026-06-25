@@ -37,11 +37,7 @@ import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
 import { Plus } from "@phosphor-icons/react/dist/csr/Plus";
 import { DotsThree } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { Check } from "@phosphor-icons/react/dist/csr/Check";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { EmbedSafeMenu, EmbedSafeMenuItem } from "./embed-safe-menu";
 import {
   parsePropertyOptions,
   parseStatusGroups,
@@ -97,16 +93,14 @@ function ColumnColorMenu({
   property: DatabaseProperty;
   onChanged: (newColor: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   const setColor = (color: string) => {
     // Fire the optimistic update first so the UI flips colors now, then
     // the DB write runs inside the transition. If the write fails, the
     // next router.refresh() will reconcile the optimistic override back
-    // to the server state.
+    // to the server state. (EmbedSafeMenuItem closes the menu itself.)
     onChanged(color);
-    setOpen(false);
     startTransition(async () => {
       const raw = (property.options || {}) as Record<string, unknown>;
       const existing = parsePropertyOptions(property);
@@ -129,43 +123,47 @@ function ColumnColorMenu({
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    // EmbedSafeMenu (not Radix Popover): a Popover auto-focuses its content on
+    // open, which inside the inline-DB embed blurs the editor and remounts the
+    // node view — the colour menu would never open. This click-based menu keeps
+    // editor focus, so it works on the full page AND in an embed.
+    <EmbedSafeMenu
+      align="end"
+      contentClassName="w-48"
+      trigger={
         <button
           className="h-6 w-6 flex items-center justify-center text-muted-foreground/50 hover:text-foreground hover:bg-muted/80 rounded transition-colors"
           disabled={isPending}
           title="Column options"
-          onClick={(e) => e.stopPropagation()}
         >
           <DotsThree className="h-4 w-4" weight="bold" />
         </button>
-      </PopoverTrigger>
-      <PopoverContent className="w-48 p-1" align="end" sideOffset={4}>
-        <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground/70 uppercase tracking-wide">
-          Colors
-        </div>
-        {COLUMN_COLORS.map((c) => (
-          <button
-            key={c.value}
-            onClick={() => setColor(c.value)}
-            disabled={isPending}
-            className="flex items-center gap-2 w-full px-2 py-1.5 text-sm rounded-sm hover:bg-muted/80 transition-colors text-left"
-          >
-            <span
-              className={cn(
-                "h-3.5 w-3.5 rounded border",
-                getColumnDotColor(c.value),
-                c.value === "default" && "border-border",
-              )}
-            />
-            <span className="flex-1">{c.label}</span>
-            {c.value === currentColor && (
-              <Check className="h-3.5 w-3.5 text-muted-foreground" />
+      }
+    >
+      <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground/70 uppercase tracking-wide">
+        Colors
+      </div>
+      {COLUMN_COLORS.map((c) => (
+        <EmbedSafeMenuItem
+          key={c.value}
+          onSelect={() => setColor(c.value)}
+          disabled={isPending}
+          className="gap-2"
+        >
+          <span
+            className={cn(
+              "h-3.5 w-3.5 rounded border",
+              getColumnDotColor(c.value),
+              c.value === "default" && "border-border",
             )}
-          </button>
-        ))}
-      </PopoverContent>
-    </Popover>
+          />
+          <span className="flex-1">{c.label}</span>
+          {c.value === currentColor && (
+            <Check className="h-3.5 w-3.5 text-muted-foreground" />
+          )}
+        </EmbedSafeMenuItem>
+      ))}
+    </EmbedSafeMenu>
   );
 }
 
