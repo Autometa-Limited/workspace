@@ -200,6 +200,15 @@ describe("markdownToBlockNote — nested lists", () => {
     expect(outer).toBeDefined();
     expect(outer?.children?.length).toBeGreaterThan(0);
   });
+
+  it("a flat list item has children: undefined, never an empty array", () => {
+    // Pins the `childBlocks.length > 0 ? childBlocks : undefined` contract:
+    // items without nesting must omit children (undefined), not carry `[]`.
+    const out = markdownToBlockNote("- a\n- b\n- c");
+    const items = out.filter((b) => b.type === "bulletListItem");
+    expect(items.length).toBe(3);
+    for (const it of items) expect(it.children).toBeUndefined();
+  });
 });
 
 describe("markdownToBlockNote — multi-paragraph blockquote", () => {
@@ -360,5 +369,95 @@ describe("markdownToBlockNote — horizontal rule + unknown blocks", () => {
     // Data survives even though tables aren't a native block type.
     expect(text).toContain("h1");
     expect(text).toContain("a");
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// Inline-run IDENTITY assertions. Every emitted run must carry the exact
+// `type: "text"` tag (BlockNote rejects an untyped/empty-typed inline run on
+// load). The looser tests above only checked `.text`/`.styles`, so a broken
+// `type` literal slipped through — these pin the type and the exact text for
+// each construct that produces an inline run.
+// ────────────────────────────────────────────────────────────────────────────
+describe("markdownToBlockNote — inline run identity (exact .type + text)", () => {
+  it("escaped char is a literal text run, not the raw backslash sequence", () => {
+    // `\*` → escape token. Dropping the `escape` case would fall back to the
+    // raw token text ("\\*"); the run must be a `text` node holding just "*".
+    const c = markdownToBlockNote("a \\* b")[0].content ?? [];
+    expect(c[1]?.type).toBe("text");
+    expect(c[1]?.text).toBe("*");
+  });
+
+  it("inline code is a text run carrying the code style", () => {
+    const c = markdownToBlockNote("`x`")[0].content ?? [];
+    expect(c[0]?.type).toBe("text");
+    expect(c[0]?.styles).toEqual({ code: true });
+  });
+
+  it("hard break is a text run whose text is exactly one newline", () => {
+    // The `br` token's raw is "  \n" (two spaces + newline); the emitted run
+    // must normalise to a bare "\n" text node, not the raw whitespace.
+    const c = markdownToBlockNote("line1  \nline2")[0].content ?? [];
+    const nl = c.find((r) => r.text === "\n");
+    expect(nl).toBeDefined();
+    expect(nl?.type).toBe("text");
+    expect(nl?.text).toBe("\n");
+  });
+
+  it("inline image degrades to a link whose child is a text run", () => {
+    const link = (markdownToBlockNote("see ![alt](https://e.com/i.png) end")[0]
+      .content ?? []).find((r) => r.type === "link");
+    expect(link?.content?.[0]?.type).toBe("text");
+    expect(link?.content?.[0]?.text).toBe("alt");
+  });
+
+  it("inline raw HTML is emitted as text runs", () => {
+    const c = markdownToBlockNote("see <sub>x</sub> end")[0].content ?? [];
+    const tag = c.find((r) => r.text === "<sub>");
+    expect(tag).toBeDefined();
+    expect(tag?.type).toBe("text");
+  });
+
+  it("multi-paragraph blockquote separator is a text run", () => {
+    const quote = markdownToBlockNote("> first\n>\n> second").find(
+      (b) => b.type === "quote",
+    );
+    const sep = (quote?.content ?? []).find((r) => r.text === "\n\n");
+    expect(sep).toBeDefined();
+    expect(sep?.type).toBe("text");
+  });
+
+  it("code-block content is a text run", () => {
+    const code = markdownToBlockNote("```ts\nconst x = 1;\n```").find(
+      (b) => b.type === "codeBlock",
+    );
+    expect(code?.content?.[0]?.type).toBe("text");
+  });
+
+  it("raw-HTML block content is a text run", () => {
+    const para = markdownToBlockNote("<div>raw html</div>").find(
+      (b) => b.type === "paragraph",
+    );
+    expect(para?.content?.[0]?.type).toBe("text");
+  });
+
+  it("GFM table degrades to a paragraph block holding a text run", () => {
+    const out = markdownToBlockNote("| h1 | h2 |\n| --- | --- |\n| a | b |");
+    const para = out.find((b) => b.type === "paragraph");
+    expect(para).toBeDefined();
+    expect(para?.type).toBe("paragraph");
+    expect(para?.content?.[0]?.type).toBe("text");
+  });
+
+  it("styled item in a LOOSE list keeps its inline style, not flattened to raw", () => {
+    // Loose list items wrap their body in a `paragraph` token. The list walker
+    // must unwrap that paragraph so inline marks survive; mis-routing it emits
+    // the raw "**x**" with no bold run.
+    const items = markdownToBlockNote("- **x**\n\n- y").filter(
+      (b) => b.type === "bulletListItem",
+    );
+    expect(items.length).toBe(2);
+    const bold = items[0].content?.find((r) => r.styles?.bold);
+    expect(bold?.text).toBe("x");
   });
 });
