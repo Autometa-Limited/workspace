@@ -197,7 +197,7 @@ export function WorkspaceInboxPanel({
         ))}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {loading ? (
           <div className="px-2 py-8 text-center text-xs text-muted-foreground">
             Loading…

@@ -171,11 +171,12 @@
   }
 }
 
-/* Always-visible scrollbar — outside @layer for max specificity on macOS */
+/* Always-visible scrollbar — outside @layer for max specificity on macOS.
+   Theme-token based (no hardcoded greys) so it follows the active theme. */
 .scrollbar-visible {
   overflow-x: scroll !important;
   scrollbar-width: auto !important;
-  scrollbar-color: rgba(128, 128, 128, 0.5) rgba(128, 128, 128, 0.1) !important;
+  scrollbar-color: hsl(var(--muted-foreground) / 0.5) hsl(var(--muted) / 0.3) !important;
 }
 
 .scrollbar-visible::-webkit-scrollbar {
@@ -184,19 +185,19 @@
 }
 
 .scrollbar-visible::-webkit-scrollbar-track {
-  background: rgba(128, 128, 128, 0.1) !important;
+  background: hsl(var(--muted) / 0.3) !important;
   border-radius: 6px !important;
 }
 
 .scrollbar-visible::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, 0.45) !important;
+  background: hsl(var(--muted-foreground) / 0.4) !important;
   border-radius: 6px !important;
   border: 2px solid transparent !important;
   background-clip: padding-box !important;
 }
 
 .scrollbar-visible::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 128, 0.65) !important;
+  background: hsl(var(--muted-foreground) / 0.6) !important;
 }
 
 /* Static blocks preview — first-paint stand-in for BlockEditor. Mounted
