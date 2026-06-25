@@ -99,10 +99,26 @@ const TOOL_JSON_ARGS: Record<string, Record<string, JsonArgKind>> = {
  * JSON-string arg to the declared object/array shape; leaves everything else
  * untouched. Returns the same `args` reference for convenience.
  */
+// An empty string is never a valid UUID. Some MCP clients (incl. Claude) send
+// `""` for an id arg they mean to omit (e.g. parent_id / teamspace_id /
+// database_id with no value), which reached a uuid column and made Postgres
+// throw: `invalid input syntax for type uuid: ""`. Matches `id` and any
+// `*_id` key.
+const ID_KEY = /(^id$|_id$)/;
+
 export function normalizeToolArgs(
   tool: string,
   args: Record<string, unknown>,
 ): Record<string, unknown> {
+  // Universal (every tool): drop empty-string id-like args so they read as
+  // "not provided" — optional ids fall back to null, required ids surface a
+  // clean "Missing …" error instead of crashing on the bad uuid.
+  for (const key of Object.keys(args)) {
+    if (args[key] === "" && ID_KEY.test(key)) {
+      delete args[key];
+    }
+  }
+
   const spec = TOOL_JSON_ARGS[tool];
   if (!spec) return args;
   for (const [key, kind] of Object.entries(spec)) {

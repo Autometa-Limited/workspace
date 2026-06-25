@@ -106,3 +106,35 @@ describe("normalizeToolArgs — central conversion boundary", () => {
     expect(normalizeToolArgs("update_workspace_page", args)).toBe(args);
   });
 });
+
+describe("normalizeToolArgs — empty-string id coercion", () => {
+  it("drops an empty-string parent_id / teamspace_id (avoid uuid '' crash)", () => {
+    const out = normalizeToolArgs("create_page", {
+      title: "Goals",
+      parent_id: "",
+      teamspace_id: "",
+    });
+    expect("parent_id" in out).toBe(false);
+    expect("teamspace_id" in out).toBe(false);
+    expect(out.title).toBe("Goals");
+  });
+
+  it("drops an empty-string database_id / row_id / new_parent_id", () => {
+    expect("database_id" in normalizeToolArgs("create_database_row", { database_id: "", values: [] })).toBe(false);
+    expect("new_parent_id" in normalizeToolArgs("move_page", { id: "p1", new_parent_id: "" })).toBe(false);
+  });
+
+  it("works on tools with no declared JSON args too (universal pass)", () => {
+    const out = normalizeToolArgs("get_workspace_page", { id: "" });
+    expect("id" in out).toBe(false);
+  });
+
+  it("keeps a real uuid id and never touches non-id empty strings", () => {
+    const out = normalizeToolArgs("create_page", {
+      parent_id: "11111111-2222-3333-4444-555555555555",
+      title: "",
+    });
+    expect(out.parent_id).toBe("11111111-2222-3333-4444-555555555555");
+    expect(out.title).toBe(""); // an empty title is a valid value, must survive
+  });
+});
