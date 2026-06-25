@@ -71,7 +71,12 @@ export async function updateSession(
     pathname.startsWith("/login") ||
     pathname.startsWith("/auth") ||
     pathname.startsWith("/api") ||
-    pathname.startsWith("/share");
+    pathname.startsWith("/share") ||
+    // OAuth discovery docs (RFC 8414/9728), rewritten to /api/oauth/metadata/*.
+    // Claude's MCP connector fetches these UNauthenticated to find the OAuth
+    // endpoints — without this they 307'd to /login and DCR ("Couldn't
+    // register with …'s sign-in service") failed.
+    pathname.startsWith("/.well-known");
 
   // Protected app routes - redirect unauthenticated visitors to /login.
   // Everything that is not an explicitly public path is protected, which
