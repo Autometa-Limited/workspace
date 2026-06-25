@@ -637,11 +637,17 @@ export function DatabaseBoardView({
     ? undefined
     : groupByPropName
       ? properties.find((p) => p.name === groupByPropName)
-      : properties.find(
+      : // Prefer a select/status that already has options…
+        properties.find(
           (p) =>
             (p.type === "select" || p.type === "status") &&
             parsePropertyOptions(p).length > 0,
-        );
+        ) ??
+        // …else fall back to an option-LESS select/status so the board still
+        // groups by it (showing the "add options" guide + an empty column)
+        // instead of a bare "No group-by configured" message. Cheap: one more
+        // .find over the small properties array, only when the first misses.
+        properties.find((p) => p.type === "select" || p.type === "status");
   const hiddenColumns = new Set((config.hiddenColumns as string[]) || []);
 
   // NOTE: navigation kept OUTSIDE startTransition so loading.tsx renders
