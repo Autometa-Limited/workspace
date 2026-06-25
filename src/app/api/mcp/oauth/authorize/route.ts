@@ -77,7 +77,8 @@ export async function GET(request: NextRequest) {
   const multiOrg = (identity?.orgCount ?? 1) > 1 && !!identity?.authUserId;
   // Default: multi-org users get a personal (all-orgs) grant, single-org users
   // get an org-scoped one — mirrors the API-key UI default. Overridable via
-  // the consent buttons (?personal=1|0).
+  // the consent buttons (?personal=1|0). A personal token does NOT silently
+  // pick an org: the MCP surface makes the agent choose/ask per call.
   const personalParam = p.get("personal");
   const personal = personalParam != null ? personalParam === "1" : multiOrg;
 
@@ -174,7 +175,7 @@ function consentPage(args: {
   if (args.state) cancelUrl.searchParams.set("state", args.state);
 
   // Single-org user: one button (org-scoped). Multi-org user: choose all-orgs
-  // (personal/PAT) or just this org.
+  // (personal/PAT — Claude asks which org per task) or just this org.
   const actions = args.multiOrg
     ? `<a href="${approveUrlFor(true)}" style="display:block;text-align:center;padding:11px;border-radius:9px;background:#4f46e5;color:#fff;text-decoration:none;font-weight:600;margin-bottom:8px">Authorize all my organizations (${args.orgCount})</a>
        <a href="${approveUrlFor(false)}" style="display:block;text-align:center;padding:10px;border-radius:9px;border:1px solid #c7d2fe;color:#4f46e5;text-decoration:none;font-weight:600;margin-bottom:8px">Just ${esc(args.orgName)}</a>
@@ -185,7 +186,7 @@ function consentPage(args: {
        </div>`;
 
   const scopeNote = args.multiOrg
-    ? `<p style="color:#666;margin:0 0 18px;font-size:13px">You belong to <b>${args.orgCount}</b> organizations. "All my organizations" lets Claude work across them (it picks the org per request); "Just this org" limits it to ${esc(args.orgName)}.</p>`
+    ? `<p style="color:#666;margin:0 0 18px;font-size:13px">You belong to <b>${args.orgCount}</b> organizations. "All my organizations" lets Claude work across them — it will <b>ask you which org</b> before creating anything; "Just this org" limits it to ${esc(args.orgName)}.</p>`
     : "";
 
   return htmlResponse(
