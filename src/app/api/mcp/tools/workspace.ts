@@ -323,7 +323,9 @@ export const workspaceTools: ToolDefinition[] = [
     name: "create_workspace_page",
     category: "Workspace",
     description:
-      "Create a new page (title required, optional: parent_id, page_type 'page'|'database', teamspace_id). For a top-level page in a teamspace, pass teamspace_id and leave parent_id null. For a nested child page, pass parent_id (teamspace is inherited from parent).",
+      "Create a new page (title required; optional: parent_id, page_type 'page'|'database', teamspace_id). " +
+      "PLACEMENT — decide WHERE it lives before creating: pass parent_id for a nested child page (teamspace is inherited from the parent), OR teamspace_id for a top-level page inside a teamspace, OR neither ONLY for a deliberate org-level page. " +
+      "IMPORTANT (ask first): if the user hasn't said where it should go, do NOT guess — FIRST call list_teamspaces, then ASK the user which teamspace (or confirm 'org-level / no teamspace'). Never send an empty parent_id/teamspace_id: a page with NO parent AND NO teamspace becomes an unfiled top-level 'stray' that's hard to find. The org is taken from your connection — never pass an org id.",
   },
   {
     name: "update_workspace_page",
@@ -486,7 +488,11 @@ export const workspaceTools: ToolDefinition[] = [
     category: "Workspace",
     description:
       "Create a new row in a database (database_id, title required, optional: " +
-      "values as [{property_id, value}]). Optional client_token: pass a unique " +
+      "values as [{property_id, value}]). " +
+      "database_id is REQUIRED — if you're not sure which database, list candidates " +
+      "(list_workspace_pages with page_type 'database') and ASK the user; don't guess " +
+      "or send a blank id. The org is taken from your connection — never pass an org id. " +
+      "Optional client_token: pass a unique " +
       "token to make the call idempotent — a retry with the same token returns " +
       "the original row instead of creating a duplicate.",
   },
