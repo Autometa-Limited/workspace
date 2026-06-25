@@ -57,6 +57,7 @@ import {
   EmbedSafeMenuItem,
   EmbedSafeMenuSeparator,
   EmbedSafeSubMenu,
+  EmbedSafeSelect,
 } from "./embed-safe-menu";
 import { notifyDbMutated } from "./db-events";
 import { FileCellDisplay, FileCellEditor } from "./file-property-cell";
@@ -109,13 +110,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   parsePropertyOptions,
   getStatusBadgeColor,
@@ -1555,50 +1549,40 @@ function RollupConfigDialog({
         <div className="space-y-3 py-2">
           <div className="space-y-1.5">
             <label className="text-xs text-muted-foreground">Relation</label>
-            <Select value={relationId} onValueChange={handleRelationChange}>
-              <SelectTrigger>
-                <SelectValue placeholder="Select relation..." />
-              </SelectTrigger>
-              <SelectContent>
-                {relationProperties.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <EmbedSafeSelect
+              value={relationId}
+              onValueChange={handleRelationChange}
+              placeholder="Select relation..."
+              options={relationProperties.map((p) => ({
+                value: p.id,
+                label: p.name,
+              }))}
+            />
           </div>
           {targetProps.length > 0 && (
             <div className="space-y-1.5">
               <label className="text-xs text-muted-foreground">Property</label>
-              <Select value={targetPropId} onValueChange={setTargetPropId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select property..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {targetProps.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <EmbedSafeSelect
+                value={targetPropId}
+                onValueChange={setTargetPropId}
+                placeholder="Select property..."
+                options={targetProps.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                }))}
+              />
             </div>
           )}
           <div className="space-y-1.5">
             <label className="text-xs text-muted-foreground">Calculate</label>
-            <Select value={aggregation} onValueChange={setAggregation}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {ROLLUP_AGGREGATIONS.map((a) => (
-                  <SelectItem key={a.value} value={a.value}>
-                    {a.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <EmbedSafeSelect
+              value={aggregation}
+              onValueChange={setAggregation}
+              options={ROLLUP_AGGREGATIONS.map((a) => ({
+                value: a.value,
+                label: a.label,
+              }))}
+            />
           </div>
         </div>
         <DialogFooter>
@@ -2103,85 +2087,59 @@ function AddPropertyButton({
                   handleCreate();
               }}
             />
-            <Select value={type} onValueChange={handleTypeChange}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PROPERTY_TYPES.map((t) => (
-                  <SelectItem key={t.value} value={t.value}>
-                    {t.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <EmbedSafeSelect
+              value={type}
+              onValueChange={handleTypeChange}
+              options={PROPERTY_TYPES.map((t) => ({
+                value: t.value,
+                label: t.label,
+              }))}
+            />
 
             {/* Relation: pick target database */}
             {type === "relation" && (
-              <Select value={relatedDbId} onValueChange={setRelatedDbId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select database..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {databases.map((db) => (
-                    <SelectItem key={db.id} value={db.id}>
-                      {db.title || "Untitled"}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <EmbedSafeSelect
+                value={relatedDbId}
+                onValueChange={setRelatedDbId}
+                placeholder="Select database..."
+                options={databases.map((db) => ({
+                  value: db.id,
+                  label: db.title || "Untitled",
+                }))}
+              />
             )}
 
             {/* Rollup: pick relation, target property, aggregation */}
             {type === "rollup" && (
               <>
-                <Select
+                <EmbedSafeSelect
                   value={rollupRelationId}
                   onValueChange={handleRollupRelationChange}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select relation..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {relationProperties.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder="Select relation..."
+                  options={relationProperties.map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                  }))}
+                />
                 {rollupTargetProps.length > 0 && (
-                  <Select
+                  <EmbedSafeSelect
                     value={rollupTargetPropId}
                     onValueChange={setRollupTargetPropId}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select property..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {rollupTargetProps.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>
-                          {p.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    placeholder="Select property..."
+                    options={rollupTargetProps.map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                    }))}
+                  />
                 )}
-                <Select
+                <EmbedSafeSelect
                   value={rollupAggregation}
                   onValueChange={setRollupAggregation}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ROLLUP_AGGREGATIONS.map((a) => (
-                      <SelectItem key={a.value} value={a.value}>
-                        {a.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  options={ROLLUP_AGGREGATIONS.map((a) => ({
+                    value: a.value,
+                    label: a.label,
+                  }))}
+                />
               </>
             )}
 

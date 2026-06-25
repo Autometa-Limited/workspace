@@ -125,13 +125,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { EmbedSafeSelect } from "./embed-safe-menu";
 import { Table as Table2 } from "@phosphor-icons/react/dist/csr/Table";
 import { Columns as Columns3 } from "@phosphor-icons/react/dist/csr/Columns";
 import { Calendar } from "@phosphor-icons/react/dist/csr/Calendar";
@@ -399,7 +393,7 @@ function AddViewDialog({
               if (e.key === "Enter") handleCreate();
             }}
           />
-          <Select
+          <EmbedSafeSelect
             value={type}
             onValueChange={(v) =>
               setType(
@@ -412,79 +406,56 @@ function AddViewDialog({
                   | "timeline",
               )
             }
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="table">Table</SelectItem>
-              <SelectItem value="board">Board</SelectItem>
-              <SelectItem value="calendar">Calendar</SelectItem>
-              <SelectItem value="gallery">Gallery</SelectItem>
-              <SelectItem value="list">List</SelectItem>
-              <SelectItem value="timeline">Timeline</SelectItem>
-            </SelectContent>
-          </Select>
+            options={[
+              { value: "table", label: "Table" },
+              { value: "board", label: "Board" },
+              { value: "calendar", label: "Calendar" },
+              { value: "gallery", label: "Gallery" },
+              { value: "list", label: "List" },
+              { value: "timeline", label: "Timeline" },
+            ]}
+          />
           {type === "board" && groupByProps.length > 0 && (
-            <Select value={groupByProperty} onValueChange={setGroupByProperty}>
-              <SelectTrigger>
-                <SelectValue placeholder="Group by (optional)" />
-              </SelectTrigger>
-              <SelectContent>
-                {groupByProps.map((p) => (
-                  <SelectItem key={p.id} value={p.name}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <EmbedSafeSelect
+              value={groupByProperty}
+              onValueChange={setGroupByProperty}
+              placeholder="Group by (optional)"
+              options={groupByProps.map((p) => ({
+                value: p.name,
+                label: p.name,
+              }))}
+            />
           )}
           {type === "calendar" && dateProps.length > 0 && (
-            <Select value={dateProperty} onValueChange={setDateProperty}>
-              <SelectTrigger>
-                <SelectValue placeholder="Select date property" />
-              </SelectTrigger>
-              <SelectContent>
-                {dateProps.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <EmbedSafeSelect
+              value={dateProperty}
+              onValueChange={setDateProperty}
+              placeholder="Select date property"
+              options={dateProps.map((p) => ({ value: p.id, label: p.name }))}
+            />
           )}
           {type === "timeline" && dateProps.length > 0 && (
             <>
-              <Select value={dateProperty} onValueChange={setDateProperty}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Start date property" />
-                </SelectTrigger>
-                <SelectContent>
-                  {dateProps.map((p) => (
-                    <SelectItem key={p.id} value={p.name}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Select
+              <EmbedSafeSelect
+                value={dateProperty}
+                onValueChange={setDateProperty}
+                placeholder="Start date property"
+                options={dateProps.map((p) => ({
+                  value: p.name,
+                  label: p.name,
+                }))}
+              />
+              <EmbedSafeSelect
                 value={groupByProperty || "__none__"}
                 onValueChange={(v) =>
                   setGroupByProperty(v === "__none__" ? "" : v)
                 }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="End date property (optional)" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">None</SelectItem>
-                  {dateProps.map((p) => (
-                    <SelectItem key={p.id} value={p.name}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="End date property (optional)"
+                options={[
+                  { value: "__none__", label: "None" },
+                  ...dateProps.map((p) => ({ value: p.name, label: p.name })),
+                ]}
+              />
             </>
           )}
         </div>

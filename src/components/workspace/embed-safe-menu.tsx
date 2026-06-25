@@ -184,6 +184,115 @@ export function EmbedSafeMenuSeparator() {
   return <div role="separator" className="-mx-1 my-1 h-px bg-muted" />;
 }
 
+/**
+ * Focus-safe drop-in for shadcn/Radix `<Select>` inside the inline-DB embed.
+ *
+ * A Radix Select opens its listbox on pointerdown and grabs focus, which —
+ * inside the ProseMirror editor — blurs the editor, resets the selection and
+ * remounts the embed node view (so the dialog/menu holding it closes before you
+ * can pick a value: "add property / add view doesn't work"). This renders a
+ * value-showing trigger over the same focus-safe EmbedSafeMenu, so it behaves
+ * identically on the full page AND inside an embed. Same API surface as the bits
+ * of Radix Select we use: `value`, `onValueChange`, `options`, `placeholder`.
+ */
+export function EmbedSafeSelect({
+  value,
+  onValueChange,
+  options,
+  placeholder = "Select…",
+  className,
+  contentClassName,
+  align = "start",
+  disabled,
+}: {
+  value: string;
+  onValueChange: (value: string) => void;
+  options: { value: string; label: string }[];
+  placeholder?: string;
+  className?: string;
+  contentClassName?: string;
+  align?: "start" | "end";
+  disabled?: boolean;
+}) {
+  const selected = options.find((o) => o.value === value);
+  if (disabled) {
+    return (
+      <button
+        type="button"
+        disabled
+        className={cn(
+          "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-1 text-sm opacity-50",
+          className,
+        )}
+      >
+        <span className={cn("truncate", !selected && "text-muted-foreground")}>
+          {selected ? selected.label : placeholder}
+        </span>
+        <Chevron />
+      </button>
+    );
+  }
+  return (
+    <EmbedSafeMenu
+      align={align}
+      contentClassName={cn("max-h-72 overflow-y-auto", contentClassName)}
+      trigger={
+        <button
+          type="button"
+          className={cn(
+            "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm hover:bg-muted/40",
+            className,
+          )}
+        >
+          <span className={cn("truncate", !selected && "text-muted-foreground")}>
+            {selected ? selected.label : placeholder}
+          </span>
+          <Chevron />
+        </button>
+      }
+    >
+      {options.map((o) => (
+        <EmbedSafeMenuItem key={o.value} onSelect={() => onValueChange(o.value)}>
+          <span className="flex w-full items-center justify-between gap-2">
+            <span className="truncate">{o.label}</span>
+            {o.value === value ? (
+              <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0" aria-hidden>
+                <path
+                  d="M13 4.5 6.5 11 3 7.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : null}
+          </span>
+        </EmbedSafeMenuItem>
+      ))}
+    </EmbedSafeMenu>
+  );
+}
+
+function Chevron() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className="h-4 w-4 shrink-0 opacity-50"
+      aria-hidden
+    >
+      <path
+        d="M4 6l4 4 4-4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 /** Inline-expandable submenu: clicking the label toggles a nested, indented
  *  list below it. Avoids a second floating layer (and its own positioning /
  *  outside-click handling) while keeping the menu fully focus-safe. */
