@@ -3855,13 +3855,22 @@ export async function createDatabaseRow(
 
   const supabase = await createAdminClient();
 
-  // Inherit org_id from the parent database — see createPage for the
-  // rationale (cross-org users would otherwise produce orphaned rows).
-  const { data: parentDb } = await supabase
-    .from("workspace_pages")
-    .select("org_id")
-    .eq("id", databaseId)
-    .single();
+  // The org_id inherit and the max-position lookup both need only databaseId
+  // and are independent, so fetch them in parallel (one cross-region hop
+  // instead of two). See createPage for why the row inherits the parent's
+  // org_id (cross-org users would otherwise produce orphaned rows).
+  const [parentDbResult, lastRowResult] = await Promise.all([
+    supabase.from("workspace_pages").select("org_id").eq("id", databaseId).single(),
+    supabase
+      .from("workspace_pages")
+      .select("position")
+      .eq("parent_id", databaseId)
+      .eq("page_type", "database_row")
+      .order("position", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  const parentDb = parentDbResult.data;
   if (!parentDb) {
     console.error(
       "Cannot create database row under non-existent database:",
@@ -3870,18 +3879,7 @@ export async function createDatabaseRow(
     return null;
   }
   const targetOrgId = parentDb.org_id;
-
-  // Get max position
-  const { data: lastRow } = await supabase
-    .from("workspace_pages")
-    .select("position")
-    .eq("parent_id", databaseId)
-    .eq("page_type", "database_row")
-    .order("position", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const position = (lastRow?.position ?? 0) + 1;
+  const position = (lastRowResult.data?.position ?? 0) + 1;
 
   const UUID_REGEX =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -4088,17 +4086,20 @@ export async function applyTemplateToPage(
   // without a re-number sweep.
   const childPages =
     (template.child_pages as { title: string; content?: unknown[] }[]) || [];
-  for (let i = 0; i < childPages.length; i++) {
-    const child = childPages[i];
-    await supabase.from("workspace_pages").insert({
-      org_id: targetOrgId,
-      parent_id: pageId,
-      title: child.title,
-      page_type: "page",
-      content: child.content || [],
-      position: (i + 1) * 1000,
-      created_by: user.id,
-    });
+  if (childPages.length > 0) {
+    // Batch the child-page inserts into one multi-row insert — a 6-child
+    // template costs 1 cross-region round-trip instead of 6 sequential ones.
+    await supabase.from("workspace_pages").insert(
+      childPages.map((child, i) => ({
+        org_id: targetOrgId,
+        parent_id: pageId,
+        title: child.title,
+        page_type: "page",
+        content: child.content || [],
+        position: (i + 1) * 1000,
+        created_by: user.id,
+      })),
+    );
   }
 
   const { revalidatePath } = await import("next/cache");
