@@ -49,22 +49,22 @@ function Patch({
   );
 }
 
-// An anime-style BAGGY tee (oversized, dropped shoulders, boxy relaxed body)
-// built from several woven cloth patches stitched together — and ONE patch in
-// the standout accent colour (--primary, unmistakably different) carrying the
-// "404". A literal take on the app's mending motif. All theme-token based.
+// An anime-style VERY BAGGY tee (oversized, dropped shoulders, long boxy relaxed
+// body) built from many woven cloth patches stitched together — and ONE patch in
+// the standout accent colour (--primary) carrying the "404". A literal take on
+// the app's mending motif. All theme-token based.
 function PatchworkShirt({ className }: { className?: string }) {
-  // Baggy drop-shoulder tee: wide neck, low oversized sleeves, boxy body.
   const SHIRT_D =
-    "M106 46 C100 47 95 49 90 52 L48 74 C42 78 41 85 46 90 L82 108 " +
-    "C87 110 93 108 95 102 L95 118 L90 214 C90 219 94 223 100 223 " +
-    "L172 223 C178 223 182 219 182 214 L177 118 L177 102 " +
-    "C179 108 185 110 190 108 L226 90 C231 85 230 78 224 74 " +
-    "L182 52 C177 49 172 47 166 46 C156 60 116 60 106 46 Z";
+    "M112 50 C104 51 97 54 90 58 L44 86 C38 90 37 98 43 103 L88 122 " +
+    "C93 124 99 122 101 115 L101 130 C99 142 96 156 95 176 L92 252 " +
+    "C92 258 97 262 104 262 L176 262 C183 262 188 258 188 252 L185 176 " +
+    "C184 156 181 142 179 130 L179 115 C181 122 187 124 192 122 L237 103 " +
+    "C243 98 242 90 236 86 L190 58 C183 54 176 51 168 50 " +
+    "C158 66 122 66 112 50 Z";
 
   return (
     <svg
-      viewBox="0 0 272 250"
+      viewBox="0 0 280 278"
       className={className}
       fill="none"
       strokeLinecap="round"
@@ -75,7 +75,6 @@ function PatchworkShirt({ className }: { className?: string }) {
         <clipPath id="shirtClip">
           <path d={SHIRT_D} />
         </clipPath>
-        {/* cross-hatch thread weave for the neutral cloth patches */}
         <pattern id="weaveNeutral" width="6" height="6" patternUnits="userSpaceOnUse">
           <path
             d="M0 1.5 H6 M0 4.5 H6 M1.5 0 V6 M4.5 0 V6"
@@ -84,7 +83,6 @@ function PatchworkShirt({ className }: { className?: string }) {
             strokeWidth={0.8}
           />
         </pattern>
-        {/* lighter weave for the dark/accent 404 patch (white-ish thread) */}
         <pattern id="weaveLight" width="6" height="6" patternUnits="userSpaceOnUse">
           <path
             d="M0 1.5 H6 M0 4.5 H6 M1.5 0 V6 M4.5 0 V6"
@@ -98,32 +96,35 @@ function PatchworkShirt({ className }: { className?: string }) {
       {/* base cloth */}
       <path d={SHIRT_D} className="fill-card" />
 
-      {/* woven patchwork, clipped to the shirt */}
+      {/* woven patchwork (more grey patches), clipped to the shirt */}
       <g clipPath="url(#shirtClip)">
-        <Patch x={54} y={78} w={28} h={26} rot={-13} fill="fill-foreground" fillOpacity={0.13} weave="weaveNeutral" />
-        <Patch x={92} y={74} w={34} h={32} rot={-6} fill="fill-foreground" fillOpacity={0.08} weave="weaveNeutral" />
-        <Patch x={100} y={158} w={44} h={32} rot={4} fill="fill-foreground" fillOpacity={0.17} weave="weaveNeutral" />
-        <Patch x={102} y={116} w={24} h={22} rot={-9} fill="fill-foreground" fillOpacity={0.11} weave="weaveNeutral" />
+        <Patch x={50} y={92} w={26} h={24} rot={-14} fill="fill-foreground" fillOpacity={0.13} weave="weaveNeutral" />
+        <Patch x={98} y={80} w={36} h={32} rot={-6} fill="fill-foreground" fillOpacity={0.08} weave="weaveNeutral" />
+        <Patch x={100} y={128} w={24} h={22} rot={-9} fill="fill-foreground" fillOpacity={0.16} weave="weaveNeutral" />
+        <Patch x={108} y={176} w={48} h={36} rot={4} fill="fill-foreground" fillOpacity={0.11} weave="weaveNeutral" />
+        <Patch x={150} y={206} w={30} h={26} rot={7} fill="fill-foreground" fillOpacity={0.17} weave="weaveNeutral" />
+        <Patch x={202} y={94} w={26} h={24} rot={13} fill="fill-foreground" fillOpacity={0.1} weave="weaveNeutral" />
+        <Patch x={96} y={206} w={28} h={24} rot={-7} fill="fill-foreground" fillOpacity={0.14} weave="weaveNeutral" />
 
         {/* the odd one out: accent-coloured WOVEN 404 patch */}
         <Patch
-          x={132}
-          y={78}
-          w={44}
-          h={34}
+          x={142}
+          y={86}
+          w={48}
+          h={36}
           rot={8}
           fill="fill-primary"
           weave="weaveLight"
           stitch="stroke-background"
         >
-          <g transform="rotate(8 154 95)">
+          <g transform="rotate(8 166 104)">
             <text
-              x={154}
-              y={96}
+              x={166}
+              y={105}
               textAnchor="middle"
               dominantBaseline="central"
               className="fill-background"
-              fontSize="18"
+              fontSize="19"
               fontWeight="800"
               fontFamily="system-ui, sans-serif"
               letterSpacing="0.04em"
@@ -135,7 +136,7 @@ function PatchworkShirt({ className }: { className?: string }) {
 
         {/* soft baggy folds */}
         <path
-          d="M112 158 C120 178 120 198 116 218 M164 128 C164 160 162 190 158 216"
+          d="M114 176 C122 200 122 226 118 252 M170 142 C170 184 168 222 164 254"
           className="stroke-muted-foreground/25"
           strokeWidth={1.4}
         />
@@ -144,7 +145,7 @@ function PatchworkShirt({ className }: { className?: string }) {
       {/* stitched outline + neckline */}
       <path d={SHIRT_D} className="stroke-muted-foreground/60" strokeWidth={2} strokeDasharray="5 6" />
       <path
-        d="M107 45 C114 57 158 57 165 45"
+        d="M111 49 C118 61 162 61 169 49"
         className="stroke-muted-foreground/50"
         strokeWidth={1.6}
         strokeDasharray="4 5"
@@ -155,7 +156,8 @@ function PatchworkShirt({ className }: { className?: string }) {
 
 // Themed 404 view. notion-clone shipped without a custom not-found.tsx, so any
 // unknown route fell back to Next.js's bare "This page could not be found".
-// Two-up: the baggy patchwork shirt on one side, the message on the other.
+// Rendered by the app-level not-found.tsx — deliberately OUTSIDE the workspace
+// layout, so the 404 is a clean full-screen takeover with no sidebar.
 export function NotFoundView({ href = "/workspace" }: { href?: string }) {
   return (
     <div className="flex min-h-svh items-center justify-center bg-background px-6 py-12 text-foreground">
@@ -167,12 +169,12 @@ export function NotFoundView({ href = "/workspace" }: { href?: string }) {
           <p className="font-mono text-[11px] tracking-[0.2em] text-muted-foreground">
             404 &middot; PAGE NOT FOUND
           </p>
-          <h1 className="mt-4 text-2xl font-bold leading-tight sm:text-3xl">
-            This page wandered off.
-          </h1>
+          <blockquote className="mt-4 text-2xl font-bold italic leading-snug sm:text-3xl">
+            “If you fit in, it doesn’t mean you belong here.”
+          </blockquote>
           <p className="mx-auto mt-3 max-w-sm text-sm text-muted-foreground sm:mx-0">
-            It doesn’t exist, was moved, or lost its way — so we patched a 404
-            over the hole. Let’s stitch you back to where things make sense.
+            This page slipped through the seams — it doesn’t exist, was moved, or
+            lost its way. Let’s stitch you back to where you belong.
           </p>
           <Link
             href={href}
