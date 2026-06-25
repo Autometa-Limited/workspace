@@ -27,6 +27,7 @@ import {
 import { Trash } from "@phosphor-icons/react/dist/csr/Trash";
 import type { DatabaseTemplate } from "@/lib/actions/workspace";
 import { TemplatePicker } from "./template-picker";
+import { notifyDbMutated } from "./db-events";
 import type { SimplePerson } from "@/lib/types/people";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -1058,6 +1059,11 @@ export function DatabaseBoardView({
           targetColumn,
         );
       }
+      // When this board is an inline/linked embed it holds its own client copy
+      // of the rows and does NOT update on router.refresh() — without this the
+      // dragged card snapped back to its old column after ~1s. Tell any embed of
+      // this database (same tab) to refetch so the move sticks.
+      notifyDbMutated(databaseId);
       // Refresh first, then clear optimistic state so card never snaps back
       router.refresh();
       // Small delay to let refresh data arrive before clearing optimistic state

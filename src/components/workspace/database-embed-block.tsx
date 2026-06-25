@@ -343,7 +343,12 @@ export const DatabaseEmbedRenderer = memo(function DatabaseEmbedRenderer({
         database_id: databaseId,
         name: viewTypeOverride,
         type: viewTypeOverride,
-        config: {},
+        // Inherit the source's stored view config of the SAME type so a board
+        // override renders the real group-by property + column order (an empty
+        // config left the board guessing — stages/columns came out wrong). Fall
+        // back to {} (the view's own sensible defaults) when the source has no
+        // view of this type.
+        config: views.find((v) => v.type === viewTypeOverride)?.config ?? {},
         position: 0,
       } as unknown as DatabaseView)
     : null;
