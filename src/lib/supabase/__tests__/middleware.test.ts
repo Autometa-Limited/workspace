@@ -86,6 +86,15 @@ describe("updateSession — production auth gate", () => {
       const res = await updateSession(makeRequest("/api/anything"));
       expect(res.headers.get("location")).toBeNull();
     });
+
+    it("lets /.well-known OAuth discovery through (so Claude's connector can register)", async () => {
+      setUser(null);
+      const res = await updateSession(
+        makeRequest("/.well-known/oauth-authorization-server"),
+      );
+      // Must NOT 307 to /login — claude.ai fetches this unauthenticated.
+      expect(res.headers.get("location")).toBeNull();
+    });
   });
 
   describe("authenticated", () => {
