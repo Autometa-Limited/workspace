@@ -143,6 +143,63 @@ export function IntegrationsClient({ apiKeys }: IntegrationsClientProps) {
         </div>
       </div>
 
+      {/* Connect to Claude (web & desktop) via OAuth — no API key needed.
+          DCR auto-registers the client, so there's nothing to paste but the
+          URL; the OAuth flow handles sign-in + consent. */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">
+            Connect to Claude (web &amp; desktop)
+          </CardTitle>
+          <CardDescription>
+            Add this workspace as a custom connector in Claude — no API key
+            needed, you sign in once via OAuth. (For the Claude Code CLI, use an
+            API key below instead.)
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <ol className="ml-4 list-decimal space-y-1 text-sm text-muted-foreground">
+            <li>
+              In Claude →{" "}
+              <span className="font-medium text-foreground">
+                Settings → Connectors
+              </span>{" "}
+              →{" "}
+              <span className="font-medium text-foreground">
+                Add custom connector
+              </span>
+              .
+            </li>
+            <li>Paste the URL below and confirm.</li>
+            <li>Sign in + authorize on the workspace consent screen.</li>
+          </ol>
+          <div className="flex items-center gap-2 rounded-lg border bg-muted/30 p-2">
+            <code className="flex-1 truncate px-1 text-sm">{mcpEndpoint}</code>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => copyToClipboard(mcpEndpoint, "oauthUrl")}
+            >
+              {copiedField === "oauthUrl" ? (
+                <>
+                  <Check className="mr-1 h-4 w-4" /> Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="mr-1 h-4 w-4" /> Copy
+                </>
+              )}
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            The connection shows up as a{" "}
+            <span className="font-medium text-foreground">“Claude (OAuth)”</span>{" "}
+            key in the list below — revoke it anytime. No manual OAuth Client ID
+            is needed (the connector registers automatically).
+          </p>
+        </CardContent>
+      </Card>
+
       {/* API keys */}
       <Card>
         <CardHeader>
