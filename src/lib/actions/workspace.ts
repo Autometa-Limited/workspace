@@ -122,19 +122,19 @@ export async function getTeamspaces(
   // under Next.js 16 + Turbopack. Wrap to fail open: when we can't
   // resolve the user we return all rows — page-level enforcement in
   // getWorkspacePage still gates direct page access.
-  let user: Awaited<ReturnType<typeof getCurrentUser>> = null;
-  try {
-    user = await getCurrentUser();
-  } catch {
-    user = null;
-  }
-
   const supabase = await createAdminClient();
-  const { data, error } = await supabase
-    .from("workspace_teamspaces")
-    .select("*")
-    .eq("org_id", orgId)
-    .order("position");
+  // The teamspaces fetch only needs orgId, so run it in parallel with the
+  // (cross-region, multi-query) getCurrentUser resolution instead of after it —
+  // saves a whole round-trip on every sidebar render.
+  const [user, teamspacesResult] = await Promise.all([
+    getCurrentUser().catch(() => null),
+    supabase
+      .from("workspace_teamspaces")
+      .select("*")
+      .eq("org_id", orgId)
+      .order("position"),
+  ]);
+  const { data, error } = teamspacesResult;
 
   if (error) {
     console.error("Error fetching teamspaces:", error);
@@ -1773,21 +1773,24 @@ export async function getViewerAccessForPage(
 
 // Convenience for mutating actions: returns true iff the user can edit
 // (admin/edit) AND the page itself isn't locked. Read/comment/none and
-// locked pages all return false. Locked-page check is its own short-
-// circuit query (single column) so it doesn't compete with the access
-// resolver's RPC + permissions roundtrip.
+// locked pages all return false. The lock check and the access resolution
+// are independent, so they run in parallel (one cross-region round-trip
+// instead of two) — the common unlocked path is the hot one. Worst case we
+// resolve access for a locked page we then reject; cheap vs. a serial hop.
 export async function canEditWorkspacePage(
   pageId: string,
   user: { id: string; role: string; team_ids?: string[]; org_id: string },
 ): Promise<boolean> {
   const supabase = await createAdminClient();
-  const { data: lockRow } = await supabase
-    .from("workspace_pages")
-    .select("is_locked")
-    .eq("id", pageId)
-    .maybeSingle();
-  if (lockRow?.is_locked) return false;
-  const access = await getViewerAccessForPage(pageId, user);
+  const [lockResult, access] = await Promise.all([
+    supabase
+      .from("workspace_pages")
+      .select("is_locked")
+      .eq("id", pageId)
+      .maybeSingle(),
+    getViewerAccessForPage(pageId, user),
+  ]);
+  if (lockResult.data?.is_locked) return false;
   return access === "admin" || access === "edit";
 }
 
