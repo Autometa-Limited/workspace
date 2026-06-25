@@ -1984,6 +1984,37 @@ export async function updateDatabaseRowPosition(
   return true;
 }
 
+// Lightweight existence + restriction probe for the access-denied UX. When
+// getWorkspacePage() returns null we can't tell "no such page" (→ 404) from
+// "the page exists but you're not allowed to open it" (→ friendly
+// access-denied). This answers that without re-running the full ACL: it just
+// checks whether the row exists in the org and whether it's an orphan (no
+// teamspace AND no parent → the canonical stray, openable only by its owner).
+// Admin-scoped to orgId, which the caller already resolved for this viewer, so
+// it never reveals a row outside the viewer's own org.
+export async function workspacePageExists(
+  pageId: string,
+  orgId: string,
+): Promise<{ exists: boolean; isOrphan: boolean }> {
+  try {
+    const supabase = await createAdminClient();
+    const { data } = await supabase
+      .from("workspace_pages")
+      .select("id, teamspace_id, parent_id")
+      .eq("id", pageId)
+      .eq("org_id", orgId)
+      .maybeSingle();
+    if (!data) return { exists: false, isOrphan: false };
+    return {
+      exists: true,
+      isOrphan: !data.teamspace_id && !data.parent_id,
+    };
+  } catch (err) {
+    console.error("[workspacePageExists] failed:", err);
+    return { exists: false, isOrphan: false };
+  }
+}
+
 export async function getWorkspacePage(
   pageId: string,
   orgId?: string,
