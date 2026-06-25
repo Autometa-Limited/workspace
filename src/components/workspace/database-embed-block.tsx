@@ -370,7 +370,7 @@ export const DatabaseEmbedRenderer = memo(function DatabaseEmbedRenderer({
   // through everything as one continuous document (matches Notion's
   // inline database embed, not a card widget pinned in the middle).
   return (
-    <div className="my-3">
+    <div className="my-3 min-w-0 max-w-full">
       {/* Heading-style title — Notion shows the embedded DB's name as a
           page heading, not as a card chrome with an icon. Link to the
           full database page on click. */}
@@ -589,6 +589,7 @@ export const DatabaseEmbed = createReactBlockSpec(
           contentEditable={false}
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
+          className="min-w-0 max-w-full"
         >
           <DatabaseEmbedRenderer databaseId={dbId} />
         </div>

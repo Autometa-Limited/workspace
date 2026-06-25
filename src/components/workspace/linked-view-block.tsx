@@ -173,7 +173,11 @@ export const LinkedViewBlock = createReactBlockSpec(
           contentEditable={false}
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
-          className="my-1"
+          // min-w-0 + max-w-full: the BlockNote node-view wrapper is a flex
+          // item, which without min-w-0 grows to its content width — so a wide
+          // board pushed the whole page wide instead of scrolling inside its own
+          // overflow-x-auto. Constraining here lets the board scroll-x in place.
+          className="my-1 min-w-0 max-w-full"
         >
           <div className="flex items-center justify-between gap-2 mb-1">
             <span className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
