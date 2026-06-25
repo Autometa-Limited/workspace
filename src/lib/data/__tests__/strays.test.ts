@@ -106,6 +106,62 @@ describe("listWorkspaceStrays", () => {
     );
     expect(await listWorkspaceStrays("org-1")).toEqual([]);
   });
+
+  it("a MEMBER sees only strays for pages they authored", async () => {
+    createAdminClient.mockResolvedValue(
+      makeSupabase({
+        workspace_strays: [
+          {
+            data: [
+              { id: "s-mine", page_id: "mine", entity_type: "page", reason: "orphan_no_parent", detail: {}, source: "scan", created_at: "2026-06-24T00:00:00Z", resolved: false },
+              { id: "s-theirs", page_id: "theirs", entity_type: "page", reason: "orphan_no_parent", detail: {}, source: "scan", created_at: "2026-06-24T00:00:00Z", resolved: false },
+              { id: "s-null", page_id: "nullauthor", entity_type: "page", reason: "orphan_no_parent", detail: {}, source: "scan", created_at: "2026-06-24T00:00:00Z", resolved: false },
+            ],
+          },
+        ],
+        workspace_pages: [
+          {
+            data: [
+              { id: "mine", title: "Mine", created_by: "u1" },
+              { id: "theirs", title: "Theirs", created_by: "u2" },
+              { id: "nullauthor", title: "Imported", created_by: null },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const rows = await listWorkspaceStrays("org-1", { role: "member", personId: "u1" });
+    expect(rows.map((r) => r.pageId)).toEqual(["mine"]);
+  });
+
+  it("an ORG_OWNER sees every stray regardless of author (incl. null-author)", async () => {
+    createAdminClient.mockResolvedValue(
+      makeSupabase({
+        workspace_strays: [
+          {
+            data: [
+              { id: "s-mine", page_id: "mine", entity_type: "page", reason: "orphan_no_parent", detail: {}, source: "scan", created_at: "2026-06-24T00:00:00Z", resolved: false },
+              { id: "s-theirs", page_id: "theirs", entity_type: "page", reason: "orphan_no_parent", detail: {}, source: "scan", created_at: "2026-06-24T00:00:00Z", resolved: false },
+              { id: "s-null", page_id: "nullauthor", entity_type: "page", reason: "orphan_no_parent", detail: {}, source: "scan", created_at: "2026-06-24T00:00:00Z", resolved: false },
+            ],
+          },
+        ],
+        workspace_pages: [
+          {
+            data: [
+              { id: "mine", title: "Mine", created_by: "u1" },
+              { id: "theirs", title: "Theirs", created_by: "u2" },
+              { id: "nullauthor", title: "Imported", created_by: null },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const rows = await listWorkspaceStrays("org-1", { role: "org_owner", personId: "owner" });
+    expect(rows).toHaveLength(3);
+  });
 });
 
 describe("scanAndCountStrays", () => {
