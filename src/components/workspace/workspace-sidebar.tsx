@@ -311,6 +311,11 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
   const [loading, setLoading] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(node.title);
+  // Shown title. Tracks the server-refreshed prop, but a rename updates it
+  // optimistically so the new name appears the instant the user commits —
+  // not only after the (possibly cache-delayed) router.refresh() lands.
+  const [displayTitle, setDisplayTitle] = useState(node.title);
+  useEffect(() => setDisplayTitle(node.title), [node.title]);
   const [, startTransition] = useTransition();
 
   // Pre-connect this page's Liveblocks room on hover so its editor reveals
@@ -357,7 +362,8 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
   const handleRename = () => {
     const next = renameValue.trim();
     setRenaming(false);
-    if (!next || next === node.title) return;
+    if (!next || next === displayTitle) return;
+    setDisplayTitle(next); // optimistic — show the new name immediately
     startTransition(async () => {
       await updatePageTitle(node.id, next);
       broadcastWorkspaceTreeChanged();
@@ -461,7 +467,7 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
               ) : (
                 pageIcon(node.page_type)
               )}
-              <span className="truncate">{node.title || "Untitled"}</span>
+              <span className="truncate">{displayTitle || "Untitled"}</span>
             </Link>
 
             <DropdownMenu>
@@ -475,7 +481,7 @@ function TreeItem({ node, depth }: { node: PageNode; depth: number }) {
               <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuItem
                   onClick={() => {
-                    setRenameValue(node.title);
+                    setRenameValue(displayTitle);
                     setRenaming(true);
                   }}
                 >
