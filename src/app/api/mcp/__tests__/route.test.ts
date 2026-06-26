@@ -4,14 +4,24 @@ const h = vi.hoisted(() => ({
   validateApiKey: vi.fn(),
   executeTool: vi.fn(),
   rateCheck: vi.fn(() => ({ allowed: true, remaining: 99, resetMs: 60000 })),
+  logInserts: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@/lib/actions/api-keys", () => ({ validateApiKey: h.validateApiKey }));
 vi.mock("@/lib/supabase/server", () => ({
   createAdminClient: vi.fn(async () => ({
-    from: () => ({ insert: () => Promise.resolve({ error: null }) }),
+    from: (table: string) => ({
+      insert: (payload: Record<string, unknown>) => {
+        if (table === "mcp_call_log") h.logInserts.push(payload);
+        return Promise.resolve({ error: null });
+      },
+    }),
   })),
 }));
+
+// The audit log is fire-and-forget (void logMcpCall) — flush microtasks so the
+// insert lands before we assert on h.logInserts.
+const flush = () => new Promise((r) => setTimeout(r, 0));
 vi.mock("../tools", () => ({
   toolDefinitions: [{ name: "list_pages", category: "Workspace", description: "List pages" }],
   executeTool: h.executeTool,
@@ -48,6 +58,7 @@ const orgValidation = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.logInserts.length = 0;
   h.rateCheck.mockReturnValue({ allowed: true, remaining: 99, resetMs: 60000 });
   h.validateApiKey.mockResolvedValue(orgValidation);
   h.executeTool.mockResolvedValue({ data: [{ id: "pg1" }] });
@@ -160,5 +171,185 @@ describe("POST /api/mcp — JSON-RPC", () => {
       req({ ...ORG_KEY, body: { jsonrpc: "2.0", method: "something" } }),
     );
     expect(await res.json()).toEqual({});
+  });
+});
+
+// ── Exact messages / status codes / headers — pins the response contract so a
+// mutated error string, status number, or rate-limit header is caught. ────────
+describe("POST /api/mcp — exact error contract", () => {
+  it("GET 401 messages (missing header, then invalid-key fallback)", async () => {
+    expect((await (await GET(req({}))).json()).error).toBe(
+      "Missing x-api-key header",
+    );
+    h.validateApiKey.mockResolvedValue({ valid: false }); // no .error → fallback
+    const res = await GET(req(ORG_KEY));
+    expect((await res.json()).error).toBe("Invalid API key");
+    expect(res.headers.get("WWW-Authenticate")).toContain(
+      "oauth-protected-resource",
+    );
+  });
+
+  it("POST 401 messages (missing key, invalid-key fallback)", async () => {
+    const noKey = await POST(req({ body: {} }));
+    expect(noKey.status).toBe(401);
+    expect((await noKey.json()).error).toBe(
+      "Missing API key (use x-api-key or Authorization: Bearer)",
+    );
+    h.validateApiKey.mockResolvedValue({ valid: false });
+    expect((await (await POST(req({ ...ORG_KEY, body: {} }))).json()).error).toBe(
+      "Invalid API key",
+    );
+  });
+
+  it("429 exact message + Retry-After (ceil(resetMs/1000)) + remaining 0", async () => {
+    h.rateCheck.mockReturnValue({ allowed: false, remaining: 0, resetMs: 5000 });
+    const res = await POST(req({ ...ORG_KEY, body: { tool: "list_pages" } }));
+    expect(res.status).toBe(429);
+    expect((await res.json()).error).toBe("Rate limit exceeded. Try again later.");
+    expect(res.headers.get("Retry-After")).toBe("5");
+    expect(res.headers.get("X-RateLimit-Remaining")).toBe("0");
+  });
+
+  it("400 messages (invalid JSON, missing tool)", async () => {
+    expect((await (await POST(req({ ...ORG_KEY }))).json()).error).toBe(
+      "Invalid JSON body",
+    );
+    expect(
+      (await (await POST(req({ ...ORG_KEY, body: { args: {} } }))).json()).error,
+    ).toBe("Missing 'tool' in request body");
+  });
+
+  it("200 success carries remaining-header from the limiter", async () => {
+    const res = await POST(
+      req({ ...ORG_KEY, body: { tool: "list_pages", args: {} } }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-RateLimit-Remaining")).toBe("99");
+  });
+
+  it("500 exact message on tool throw", async () => {
+    h.executeTool.mockRejectedValue(new Error("boom"));
+    const res = await POST(req({ ...ORG_KEY, body: { tool: "list_pages" } }));
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe("Tool execution failed");
+  });
+});
+
+// ── JSON-RPC envelope fields (protocol/version/codes/content type). ──────────
+describe("POST /api/mcp — JSON-RPC envelope", () => {
+  const rpc = (method: string, params?: unknown, id: unknown = 1) =>
+    req({ ...ORG_KEY, body: { jsonrpc: "2.0", id, method, params } });
+
+  it("initialize: protocol + capabilities + serverInfo", async () => {
+    const json = await (await POST(rpc("initialize"))).json();
+    expect(json.jsonrpc).toBe("2.0");
+    expect(json.id).toBe(1);
+    expect(json.result.protocolVersion).toBe("2024-11-05");
+    expect(json.result.capabilities.tools).toEqual({});
+    expect(json.result.serverInfo).toEqual({
+      name: "workspace",
+      version: "1.0.0",
+    });
+  });
+
+  it("tools/list inputSchema is an open object schema", async () => {
+    const t = (await (await POST(rpc("tools/list"))).json()).result.tools[0];
+    expect(t.inputSchema.type).toBe("object");
+    expect(t.inputSchema.additionalProperties).toBe(true);
+  });
+
+  it("tools/call success is a text content block; objects are pretty-printed", async () => {
+    h.executeTool.mockResolvedValue({ data: "hi" });
+    let r = (await (await POST(rpc("tools/call", { name: "x", arguments: {} }))).json())
+      .result;
+    expect(r.content[0].type).toBe("text");
+    expect(r.content[0].text).toBe("hi");
+    expect(r.isError).toBeUndefined();
+
+    h.executeTool.mockResolvedValue({ data: { a: 1 } });
+    r = (await (await POST(rpc("tools/call", { name: "x" }))).json()).result;
+    expect(r.content[0].text).toBe(JSON.stringify({ a: 1 }, null, 2));
+  });
+
+  it("error codes + id fallback (invalid request, method not found, internal)", async () => {
+    expect((await (await POST(rpc("tools/call", {}))).json()).error.code).toBe(
+      -32600,
+    );
+    const unknown = await (await POST(rpc("bogus", undefined, 7))).json();
+    expect(unknown.error.code).toBe(-32601);
+    expect(unknown.error.message).toBe("Unknown method: bogus");
+    expect(unknown.id).toBe(7);
+
+    h.executeTool.mockRejectedValue(new Error("kaboom"));
+    const internal = await (await POST(rpc("tools/call", { name: "x" }))).json();
+    expect(internal.error.code).toBe(-32603);
+    expect(internal.error.message).toBe("kaboom");
+  });
+});
+
+// ── Audit log (mcp_call_log) payload — key id, client IP, UA, status, truncation. ─
+describe("POST /api/mcp — audit logging", () => {
+  it("logs key id, x-forwarded-for first hop, UA, tool, status 200", async () => {
+    await POST(
+      req({
+        headers: {
+          "x-api-key": "amk_valid",
+          "x-forwarded-for": "1.2.3.4, 9.9.9.9",
+          "user-agent": "claude",
+        },
+        body: { tool: "list_pages", args: { a: 1 } },
+      }),
+    );
+    await flush();
+    expect(h.logInserts).toHaveLength(1);
+    expect(h.logInserts[0]).toMatchObject({
+      tool_name: "list_pages",
+      api_key_id: "key1",
+      ip_address: "1.2.3.4",
+      user_agent: "claude",
+      http_status: 200,
+    });
+  });
+
+  it("falls back to x-real-ip when there's no x-forwarded-for", async () => {
+    await POST(
+      req({
+        headers: { "x-api-key": "amk_valid", "x-real-ip": "5.6.7.8" },
+        body: { tool: "list_pages" },
+      }),
+    );
+    await flush();
+    expect(h.logInserts[0].ip_address).toBe("5.6.7.8");
+  });
+
+  it("logs http_status 500 + the thrown message", async () => {
+    h.executeTool.mockRejectedValue(new Error("boom"));
+    await POST(req({ ...ORG_KEY, body: { tool: "list_pages" } }));
+    await flush();
+    expect(h.logInserts[0]).toMatchObject({ http_status: 500, error: "boom" });
+  });
+
+  it("truncates an oversized response payload", async () => {
+    h.executeTool.mockResolvedValue({ data: "x".repeat(20_000) });
+    await POST(req({ ...ORG_KEY, body: { tool: "list_pages" } }));
+    await flush();
+    const logged = h.logInserts[0].response as {
+      _truncated?: boolean;
+      preview?: string;
+    };
+    expect(logged._truncated).toBe(true);
+    expect(logged.preview?.length).toBe(10_000);
+  });
+
+  it("marks a circular response as truncated/circular", async () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    h.executeTool.mockResolvedValue({ data: circular });
+    await POST(req({ ...ORG_KEY, body: { tool: "list_pages" } }));
+    await flush();
+    expect(h.logInserts[0].response).toEqual({
+      _truncated: true,
+      reason: "circular",
+    });
   });
 });
