@@ -14,7 +14,7 @@ round-trip shape).
 
 ---
 
-## ✅ Done (committed, build + tests green)
+## ✅ Done (committed, build + full suite green — 1245 tests)
 
 | Path | Change | Round-trips | Commit | Test |
 |------|--------|-------------|--------|------|
@@ -22,47 +22,26 @@ round-trip shape).
 | `getTeamspaces` (`workspace.ts`) | fetch teamspaces in parallel with `getCurrentUser` | **2 → 1** per sidebar | `2f624bf` | `teamspaces-hot-path.test.ts` ✅ |
 | `canEditWorkspacePage` (`workspace.ts`) | lock-check ∥ access-resolution | **2 → 1** per edit | `2f624bf` | (covered indirectly) |
 | Hot-path test rule | `.claude/rules/HOT_PATH_TESTS.md` | — | `4689e9b` | — |
-| `createDatabaseRow` (`workspace.ts:3856`) | parent-org ∥ max-position lookup | **2 → 1** per row create | `b529b36` | ⏳ TODO |
-| `applyTemplateToPage` (`workspace.ts:4087`) | child pages → one multi-row insert | **N → 1** | `b529b36` | ⏳ TODO |
+| `createDatabaseRow` | parent-org ∥ max-position lookup | **2 → 1** per row create | `b529b36` | — |
+| `applyTemplateToPage` | child pages → one multi-row insert | **N → 1** | `b529b36` | `template-creation-hot-path.test.ts` ✅ |
+| `inviteWorkspaceMembers` | per-email lookup + per-pair upsert + per-row insert → one parallel read + one batched upsert + one batched insert (per-row fallback only on 23505 dup) | **~50 → ~3** per bulk invite | `27951ff` | `workspace-member-actions.test.ts` ✅ |
+| Relation / linked-DB cell titles **(visible "..." bug)** | `DatabaseTableView` resolves unknown ids in ONE batched `getRelatedRowTitles` call (deduped, attempted-guarded) | per-cell → **1** | `f3dd1d9` | `database-table-relation-titles-hot-path.test.ts` ✅ |
+| `createDatabaseRowFromTemplate` | parent-org ∥ template ∥ max-position | **3 → 1** per templated row | `ce2549e` | `template-creation-hot-path.test.ts` ✅ |
+| `applyTemplateToRow` | row ∥ template; narrow row `select` to `icon` | **2 → 1** | `ce2549e` | — |
+| `createTemplateFromRow` | page ∥ canonical row values | **3 → 2** | `ce2549e` | — |
 
-Per-request paths (auth + sidebar + edit gate) now each save ~130–260ms **without**
-the region change.
+Per-request paths (auth + sidebar + edit gate), creation paths, and bulk invite
+now each save real round-trips **without** the region change.
 
 ---
 
-## ⏳ TODO (next session)
+## ⏹️ Evaluated and rejected
 
-Ranked by impact. All file:line refs are in `src/lib/actions/workspace.ts` unless noted.
-
-1. **🔴 `inviteWorkspaceMembers` N+1** (`:1119`) — nested loops: per-email people
-   lookup + per-(email×teamspace) upsert + per-row invite insert. Bulk invite
-   (10 emails × 5 teamspaces) ≈ **~50 sequential hops (~6s)**.
-   **Fix:** one `.in(email)` people lookup → batch `upsert` members → batch
-   `insert` invites = ~3 hops. *Heaviest win, but control-flow refactor —
-   keep `teamspace-invite.test.ts` + `workspace-invite.test.ts` green.*
-
-2. **🟠 Relation / linked-DB cell titles — VISIBLE BUG, not just latency**
-   (`src/components/workspace/database-table-view.tsx:394`). `getRelatedRowTitles`
-   (`workspace.ts:3812`) exists but is **never called**, so `relatedRowTitles`
-   is always undefined → read-only relation cells render **"..."** instead of the
-   related row's title (editable picker survives via its `options` fallback).
-   **Fix:** call `getRelatedRowTitles` once (batched `.in(id)`) in the row loader
-   and thread `relatedRowTitles` through to the table view. Correctness + 1 hop.
-
-3. **🟡 `applyTemplateToRow` (`:4364`) / `createDatabaseRowFromTemplate` (`:4171`)**
-   — independent reads done sequentially (row+template fetch; parent+position),
-   plus a couple `select("*")` that can be narrowed. **Fix:** `Promise.all` the
-   independent pairs; select only used columns.
-
-4. **🟡 Template default-flag writes** — `createTemplate` (`:4546`),
-   `updateTemplate` (`:4773`), `createTemplateFromRow` (`:4650`): "clear other
-   defaults" UPDATE + the insert/update are independent → `Promise.all` (2 → 1).
-   Rare actions, low risk.
-
-5. **⚪ Add tests** for the `b529b36` fixes (createDatabaseRow Promise.all shape;
-   applyTemplateToPage single batched insert).
-
-### Rejected / out of scope
+- **Template default-flag writes** — `createTemplate`, `updateTemplate`,
+  `createTemplateFromRow`: the "clear other defaults" UPDATE matches *every*
+  template in the database (including the just-written default), so running it
+  in parallel with the insert/update would race a default off. **Order-dependent
+  → kept sequential** (correctness over a rare-path micro-opt).
 - **`computeRollups` "switch to `database_row_values`"** — AGAINST the migration
   direction. `database_rows` is canonical post-Phase 4; `*_row_values` is legacy
   and write-frozen. Do **not** repoint reads there.
@@ -70,5 +49,14 @@ Ranked by impact. All file:line refs are in `src/lib/actions/workspace.ts` unles
 
 ---
 
-*Generated 2026-06-26. Audited via 3 parallel passes over creation / template /
-inline-&-linked-DB paths.*
+## Remaining (optional, low priority)
+
+- Wider audit of board / gallery / list / row-detail views for the same
+  relation-title gap (this pass fixed the **table** view, the reported surface).
+- Region co-location (`hnd1` → `bom1`) when infra is ready — the one change that
+  makes every remaining hop cheap.
+
+---
+
+*Updated 2026-06-26. All ranked TODO items from the creation / template /
+inline-&-linked-DB audit are now done or explicitly rejected.*
