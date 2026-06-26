@@ -5272,11 +5272,15 @@ export async function createPage(
   // workspace_pages_mirror_insert_trigger (migration 00102) when
   // page_type='database'. No app-side write needed.
 
-  // Without revalidation the sidebar's page tree keeps serving its cached
-  // version and the new page appears to vanish — client navigates into
-  // the new page fine but the left rail stays stale until hard refresh.
-  const { revalidatePath, updateTag } = await import("next/cache");
-  revalidatePath("/org/[orgSlug]/workspace", "layout");
+  // Bust the data caches the new page must show through (sidebar tree, parent
+  // grid, breadcrumb). The live sidebar refreshes from the client tree-changed
+  // broadcast its callers fire — server revalidation never propagated into that
+  // client component anyway — so we DON'T revalidatePath(..., "layout") here:
+  // that only forced the CURRENT route (e.g. the home the user is creating
+  // from) to refetch its whole layout RSC right before they navigate away — a
+  // wasted heavy round-trip on every create. The tag busts keep every
+  // server-rendered surface fresh on its next read.
+  const { updateTag } = await import("next/cache");
   updateTag("workspace-tree");
   updateTag("workspace-children");
   updateTag("page-ancestors");
