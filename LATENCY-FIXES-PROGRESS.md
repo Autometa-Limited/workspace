@@ -124,6 +124,38 @@ trees. Heavy structural actions (move/bulk-invite) shed dozens of hops.
 
 ---
 
+## ✅ Done — sweep 5 (query-count dedup + region flip)
+
+Post region-flip each query is ~5-15ms, so the focus shifts from latency to raw
+query COUNT / DB load.
+
+| Change | Effect | Commit |
+|--------|--------|--------|
+| **Vercel region `hnd1` → `bom1`** | functions co-located with the Mumbai DB — every round-trip ~130ms → ~5-15ms (takes effect on next deploy from main) | `37d1e84` |
+| **resolveWorkspaceDatabaseId** wrapped in React `cache()` | a database page load resolved the same id 3× (props/views/rows) → now **1 query/request** | `087bfb7` |
+
+---
+
+## 🟰 Diminishing returns — what's left and why we're stopping there
+
+After 5 sweeps the per-request DB cost is dominated by `getWorkspacePage`'s ACL
+chain (page fetch → `get_page_ancestors` RPC → `page_permissions` → teamspace =
+~3-4 sequential queries for a non-owner). Its author already cut it from ~32
+queries to ~3, and the remaining options each have a real downside:
+
+- **Parallelize the ACL queries** (ancestors ∥ page-fetch, or perm ∥ teamspace):
+  breaks the early-exit that skips the teamspace lookup on an explicit
+  grant/revoke, and races the retry loop. Security-sensitive, low confidence —
+  **not worth it**.
+- **Dedupe the route's `getPageAncestors` against getWorkspacePage's internal
+  ancestor RPC**: only helps non-owners (owners skip the ACL), and couples the
+  route to getWorkspacePage's internals. Marginal post-region-flip.
+
+The big lever from here is the **region flip** (already committed), not more
+code-side query shaving.
+
+---
+
 ## ⏹️ Evaluated and rejected
 
 - **Template default-flag writes** — `createTemplate`, `updateTemplate`,
