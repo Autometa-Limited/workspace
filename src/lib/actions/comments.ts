@@ -191,70 +191,73 @@ export async function createPageComment(
   }
 
   try {
-    const orgSlug = await getOrgSlugById(supabase, page.org_id);
+    // Independent reads: the org slug (for the link), the parent comment's
+    // author (the reply target), and every other participant on the page.
+    // Fetch them together — one cross-region round-trip instead of three
+    // sequential ones (the per-hop ~130ms adds up on every comment post).
+    const [orgSlug, parentCommentResult, otherCommentsResult] =
+      await Promise.all([
+        getOrgSlugById(supabase, page.org_id),
+        parentCommentId
+          ? supabase
+              .from("block_comments")
+              .select("author_id")
+              .eq("id", parentCommentId)
+              .single()
+          : Promise.resolve({ data: null as { author_id: string } | null }),
+        supabase
+          .from("block_comments")
+          .select("author_id")
+          .eq("page_id", pageId)
+          .neq("author_id", user.id),
+      ]);
     const link = `/org/${orgSlug}/workspace/${pageId}`;
-    const notifiedIds = new Set<string>();
 
-    if (page.created_by && page.created_by !== user.id) {
-      await createNotification(
-        page.created_by,
-        page.org_id,
-        "workspace_comment",
-        `${user.name} commented on "${page.title}"`,
-        content.slice(0, 120),
-        link,
-      );
-      notifiedIds.add(page.created_by);
+    // Build the deduped recipient list, preserving the original priority:
+    // page author → parent-comment author → other participants. The
+    // parent-comment author reads as "replied"; everyone else "commented" —
+    // but the page author always reads as "commented" even when they also
+    // authored the parent comment (the page-author branch claimed them first).
+    const pageAuthor =
+      page.created_by && page.created_by !== user.id ? page.created_by : null;
+    const parentAuthorRaw = (
+      parentCommentResult.data as { author_id: string } | null
+    )?.author_id;
+    const parentAuthor =
+      parentAuthorRaw && parentAuthorRaw !== user.id ? parentAuthorRaw : null;
+
+    const recipients: string[] = [];
+    const seen = new Set<string>();
+    const addRecipient = (id: string | null) => {
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        recipients.push(id);
+      }
+    };
+    addRecipient(pageAuthor);
+    addRecipient(parentAuthor);
+    for (const c of (otherCommentsResult.data ?? []) as {
+      author_id: string;
+    }[]) {
+      if (c.author_id !== user.id) addRecipient(c.author_id);
     }
 
-    if (parentCommentId) {
-      const { data: parentComment } = await supabase
-        .from("block_comments")
-        .select("author_id")
-        .eq("id", parentCommentId)
-        .single();
-
-      if (
-        parentComment &&
-        parentComment.author_id !== user.id &&
-        !notifiedIds.has(parentComment.author_id)
-      ) {
-        await createNotification(
-          parentComment.author_id,
+    // Each notification is independent and the dedup is already resolved —
+    // fire them concurrently instead of one sequential await per recipient.
+    await Promise.all(
+      recipients.map((rid) =>
+        createNotification(
+          rid,
           page.org_id,
           "workspace_comment",
-          `${user.name} replied to your comment on "${page.title}"`,
+          rid === parentAuthor && rid !== pageAuthor
+            ? `${user.name} replied to your comment on "${page.title}"`
+            : `${user.name} commented on "${page.title}"`,
           content.slice(0, 120),
           link,
-        );
-        notifiedIds.add(parentComment.author_id);
-      }
-    }
-
-    const { data: otherComments } = await supabase
-      .from("block_comments")
-      .select("author_id")
-      .eq("page_id", pageId)
-      .neq("author_id", user.id);
-
-    if (otherComments) {
-      const uniqueParticipants = [
-        ...new Set(otherComments.map((c) => c.author_id)),
-      ];
-      for (const participantId of uniqueParticipants) {
-        if (!notifiedIds.has(participantId)) {
-          await createNotification(
-            participantId,
-            page.org_id,
-            "workspace_comment",
-            `${user.name} commented on "${page.title}"`,
-            content.slice(0, 120),
-            link,
-          );
-          notifiedIds.add(participantId);
-        }
-      }
-    }
+        ),
+      ),
+    );
   } catch (err) {
     console.error("Error sending comment notifications:", err);
   }

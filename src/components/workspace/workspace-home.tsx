@@ -182,7 +182,11 @@ function CreateButton({
 
   if (teamspaces.length === 0) {
     return (
-      <Button variant={variant} onClick={() => onCreate(null)} disabled={disabled}>
+      <Button
+        variant={variant}
+        onClick={() => onCreate(null)}
+        disabled={disabled || busy}
+      >
         {inner}
       </Button>
     );
@@ -191,7 +195,7 @@ function CreateButton({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant={variant} disabled={disabled}>
+        <Button variant={variant} disabled={disabled || busy}>
           {inner}
         </Button>
       </DropdownMenuTrigger>
@@ -385,28 +389,27 @@ export function WorkspaceHome({
   // teamspaceId picks the destination: null = Private, otherwise the chosen
   // teamspace. createPage/createDatabase persist teamspace_id so the new item
   // lands where the user asked instead of always defaulting to Private.
-  const newPage = (teamspaceId: string | null = null) => {
+  const newPage = async (teamspaceId: string | null = null) => {
     setCreating("page");
-    // Optimistic: allocate the id client-side and navigate immediately; the
-    // single-insert create runs in the background with the same id, so the
-    // detail page finds the row when it mounts. Mirrors handleAddRowBlank in
-    // database-table-view — avoids blocking on the cross-region round-trip
-    // (Vercel hnd1 ↔ Supabase ap-south-1) the user used to stare through.
+    // Create FIRST, then navigate. The button shows BusyInline ("Creating… NN%")
+    // during the await, then we push to the page that now EXISTS — so its load
+    // path resolves on the first try. The old optimistic flow navigated before
+    // the row landed, forcing getWorkspacePage's retry loop (up to ~3s of
+    // backoff round-trips) to spin while it raced the background insert — the
+    // bulk of the "12.5s, too many calls" on a fresh page. Plain async (no
+    // startTransition) so the router.push reliably fires after the await.
     const newId = crypto.randomUUID();
-    router.push(workspacePageHref("staging", { id: newId, title: "" }));
-    void createPage(null, "", "page", teamspaceId, newId).then((p) => {
-      if (p) {
-        broadcastWorkspaceTreeChanged();
-      } else {
-        // The optimistic push already moved us to the new URL but the row
-        // never landed — surface it instead of leaving a blank 404-on-reload.
-        toast.error("Couldn't create the page", {
-          id: "page-create-failed",
-          description: "It didn't save. Please try again.",
-        });
-      }
-    });
-    setCreating(null);
+    const p = await createPage(null, "", "page", teamspaceId, newId);
+    if (p) {
+      broadcastWorkspaceTreeChanged();
+      router.push(workspacePageHref("staging", p));
+    } else {
+      setCreating(null);
+      toast.error("Couldn't create the page", {
+        id: "page-create-failed",
+        description: "It didn't save. Please try again.",
+      });
+    }
   };
   const newDatabase = (teamspaceId: string | null = null) => {
     setCreating("db");

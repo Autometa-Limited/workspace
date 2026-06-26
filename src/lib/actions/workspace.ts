@@ -1,5 +1,6 @@
 "use server";
 
+import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/server";
 import { getCurrentUser, getCurrentUserForOrg } from "@/lib/data/common";
@@ -122,19 +123,19 @@ export async function getTeamspaces(
   // under Next.js 16 + Turbopack. Wrap to fail open: when we can't
   // resolve the user we return all rows — page-level enforcement in
   // getWorkspacePage still gates direct page access.
-  let user: Awaited<ReturnType<typeof getCurrentUser>> = null;
-  try {
-    user = await getCurrentUser();
-  } catch {
-    user = null;
-  }
-
   const supabase = await createAdminClient();
-  const { data, error } = await supabase
-    .from("workspace_teamspaces")
-    .select("*")
-    .eq("org_id", orgId)
-    .order("position");
+  // The teamspaces fetch only needs orgId, so run it in parallel with the
+  // (cross-region, multi-query) getCurrentUser resolution instead of after it —
+  // saves a whole round-trip on every sidebar render.
+  const [user, teamspacesResult] = await Promise.all([
+    getCurrentUser().catch(() => null),
+    supabase
+      .from("workspace_teamspaces")
+      .select("*")
+      .eq("org_id", orgId)
+      .order("position"),
+  ]);
+  const { data, error } = teamspacesResult;
 
   if (error) {
     console.error("Error fetching teamspaces:", error);
@@ -1086,17 +1087,6 @@ export async function inviteWorkspaceMembers(
 
   const supabase = await createAdminClient();
 
-  // Keep only teamspace ids that belong to the caller's org.
-  let validTs: string[] = [];
-  if (teamspaceIds.length > 0) {
-    const { data } = await supabase
-      .from("workspace_teamspaces")
-      .select("id")
-      .eq("org_id", user.org_id)
-      .in("id", teamspaceIds);
-    validTs = (data ?? []).map((t) => t.id as string);
-  }
-
   const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   const clean = Array.from(
     new Set(
@@ -1112,75 +1102,136 @@ export async function inviteWorkspaceMembers(
     };
   }
 
+  // Cross-region DB: latency is dominated by the number of SEQUENTIAL hops, so
+  // collapse the old per-email loop (one people lookup + one upsert/insert each)
+  // into batched round-trips. Two independent reads run in parallel:
+  //   • valid teamspace ids (scoped to the caller's org), and
+  //   • every active member of the org (id+email) so we can classify each clean
+  //     email as existing-member vs new in JS — case-insensitively, which a
+  //     batched `.in()` on a raw email column can't do.
+  const [tsResult, peopleResult] = await Promise.all([
+    teamspaceIds.length > 0
+      ? supabase
+          .from("workspace_teamspaces")
+          .select("id")
+          .eq("org_id", user.org_id)
+          .in("id", teamspaceIds)
+      : Promise.resolve({ data: [] as { id: string }[] }),
+    supabase
+      .from("people")
+      .select("id, email")
+      .eq("org_id", user.org_id)
+      .eq("is_active", true),
+  ]);
+
+  const validTs = ((tsResult.data ?? []) as { id: string }[]).map((t) => t.id);
+
+  const memberIdByEmail = new Map<string, string>();
+  for (const p of (peopleResult.data ?? []) as {
+    id: string;
+    email: string | null;
+  }[]) {
+    if (p.email) memberIdByEmail.set(p.email.toLowerCase(), p.id);
+  }
+
+  const existing = clean.filter((e) => memberIdByEmail.has(e));
+  const fresh = clean.filter((e) => !memberIdByEmail.has(e));
+
   let invited = 0;
   let added = 0;
   const errors: string[] = [];
 
-  for (const email of clean) {
-    const { data: existing } = await supabase
-      .from("people")
-      .select("id")
-      .eq("org_id", user.org_id)
-      .eq("is_active", true)
-      .ilike("email", email)
-      .maybeSingle();
-    if (existing) {
-      // Existing member → grant the selected teamspaces directly.
-      for (const tsId of validTs) {
-        await supabase
-          .from("workspace_teamspace_members")
-          .upsert(
-            { teamspace_id: tsId, person_id: existing.id as string, added_by: user.id },
-            { onConflict: "teamspace_id,person_id" },
-          );
-      }
-      if (validTs.length > 0) {
-        try {
-          await createNotification(
-            existing.id as string,
+  // --- Existing members → grant the selected teamspaces in ONE upsert. ---
+  if (existing.length > 0) {
+    if (validTs.length > 0) {
+      const memberRows = existing.flatMap((email) =>
+        validTs.map((tsId) => ({
+          teamspace_id: tsId,
+          person_id: memberIdByEmail.get(email)!,
+          added_by: user.id,
+        })),
+      );
+      await supabase
+        .from("workspace_teamspace_members")
+        .upsert(memberRows, { onConflict: "teamspace_id,person_id" });
+
+      // One "access granted" notification per member, fired concurrently
+      // (best-effort — a notify failure must not fail the invite).
+      await Promise.all(
+        existing.map((email) =>
+          createNotification(
+            memberIdByEmail.get(email)!,
             user.org_id,
             "workspace_invite",
             "Teamspace access granted",
             `${user.name} gave you access to ${validTs.length} teamspace${validTs.length > 1 ? "s" : ""} in ${user.org_name}.`,
             "/workspace",
-          );
-        } catch (err) {
-          console.error("inviteWorkspaceMembers notify failed:", err);
-        }
-      }
-      added++;
-      continue;
+          ).catch((err) =>
+            console.error("inviteWorkspaceMembers notify failed:", err),
+          ),
+        ),
+      );
     }
+    added = existing.length;
+  }
 
-    // New person → base org-level invite + one row per selected teamspace.
-    const rows: {
-      org_id: string;
-      teamspace_id: string | null;
-      email: string;
-      invited_by: string | null;
-      status: string;
-    }[] = [
-      { org_id: user.org_id, teamspace_id: null, email, invited_by: user.id, status: "pending" },
+  // --- New people → ONE batched invite insert + one email each. ---
+  if (fresh.length > 0) {
+    const inviteRows = fresh.flatMap((email) => [
+      {
+        org_id: user.org_id,
+        teamspace_id: null as string | null,
+        email,
+        invited_by: user.id,
+        status: "pending",
+      },
       ...validTs.map((tsId) => ({
         org_id: user.org_id,
-        teamspace_id: tsId,
+        teamspace_id: tsId as string | null,
         email,
         invited_by: user.id,
         status: "pending",
       })),
-    ];
-    for (const row of rows) {
-      const { error } = await supabase
-        .from("workspace_teamspace_invites")
-        .insert(row);
-      if (error && error.code !== "23505" && error.code !== "42P01") {
-        console.error("inviteWorkspaceMembers insert failed:", error);
+    ]);
+
+    // Single batch insert. A re-invite (already-pending) trips the partial-
+    // unique index (23505) and Postgres rolls back the WHOLE statement, so on
+    // that one code fall back to per-row inserts that individually swallow the
+    // duplicate — preserving the old "re-inviting is a no-op" behaviour while
+    // keeping the common (all-new) path at a single round-trip. 42P01 = invites
+    // table not provisioned yet → skip silently (emails still go out).
+    const { error } = await supabase
+      .from("workspace_teamspace_invites")
+      .insert(inviteRows);
+    if (error && error.code === "23505") {
+      // Per-row inserts are independent (each swallows its own dup) — fire them
+      // concurrently so a re-invite of N rows is one round-trip, not N.
+      const fallback = await Promise.all(
+        inviteRows.map((row) =>
+          supabase.from("workspace_teamspace_invites").insert(row),
+        ),
+      );
+      for (const { error: rowErr } of fallback) {
+        if (rowErr && rowErr.code !== "23505" && rowErr.code !== "42P01") {
+          console.error("inviteWorkspaceMembers insert failed:", rowErr);
+        }
       }
+    } else if (error && error.code !== "42P01") {
+      console.error("inviteWorkspaceMembers insert failed:", error);
     }
 
-    const sent = await sendWorkspaceInviteEmail(user.name, user.org_name, email);
-    if (sent) invited++;
-    else errors.push(`${email}: email not sent (email not configured)`);
+    // Invite emails hit an external provider, not our cross-region DB — the
+    // round-trip win above is the point, so send these sequentially (one per
+    // address, as before) rather than racing concurrent dynamic imports.
+    for (const email of fresh) {
+      const sent = await sendWorkspaceInviteEmail(
+        user.name,
+        user.org_name,
+        email,
+      );
+      if (sent) invited++;
+      else errors.push(`${email}: email not sent (email not configured)`);
+    }
   }
 
   return { ok: invited + added > 0, invited, added, errors };
@@ -1257,22 +1308,21 @@ export async function removeWorkspaceMember(
 
   const supabase = await createAdminClient();
 
-  // The target must belong to the caller's org.
-  const { data: target } = await supabase
-    .from("people")
-    .select("id, org_id")
-    .eq("id", personId)
-    .maybeSingle();
+  // The target lookup (by personId) and the org's teamspace list (by org_id)
+  // are independent — fetch them together (one round-trip instead of two). We
+  // still validate the target's org before issuing any write below.
+  const [targetResult, orgTeamspacesResult] = await Promise.all([
+    supabase.from("people").select("id, org_id").eq("id", personId).maybeSingle(),
+    supabase.from("workspace_teamspaces").select("id").eq("org_id", user.org_id),
+  ]);
+
+  const target = targetResult.data;
   if (!target || (target.org_id as string) !== user.org_id) {
     return { ok: false, error: "Member not found in this workspace." };
   }
 
   // Drop their teamspace memberships in this org first.
-  const { data: orgTeamspaces } = await supabase
-    .from("workspace_teamspaces")
-    .select("id")
-    .eq("org_id", user.org_id);
-  const tsIds = (orgTeamspaces ?? []).map((t) => t.id as string);
+  const tsIds = (orgTeamspacesResult.data ?? []).map((t) => t.id as string);
   if (tsIds.length > 0) {
     await supabase
       .from("workspace_teamspace_members")
@@ -1773,21 +1823,24 @@ export async function getViewerAccessForPage(
 
 // Convenience for mutating actions: returns true iff the user can edit
 // (admin/edit) AND the page itself isn't locked. Read/comment/none and
-// locked pages all return false. Locked-page check is its own short-
-// circuit query (single column) so it doesn't compete with the access
-// resolver's RPC + permissions roundtrip.
+// locked pages all return false. The lock check and the access resolution
+// are independent, so they run in parallel (one cross-region round-trip
+// instead of two) — the common unlocked path is the hot one. Worst case we
+// resolve access for a locked page we then reject; cheap vs. a serial hop.
 export async function canEditWorkspacePage(
   pageId: string,
   user: { id: string; role: string; team_ids?: string[]; org_id: string },
 ): Promise<boolean> {
   const supabase = await createAdminClient();
-  const { data: lockRow } = await supabase
-    .from("workspace_pages")
-    .select("is_locked")
-    .eq("id", pageId)
-    .maybeSingle();
-  if (lockRow?.is_locked) return false;
-  const access = await getViewerAccessForPage(pageId, user);
+  const [lockResult, access] = await Promise.all([
+    supabase
+      .from("workspace_pages")
+      .select("is_locked")
+      .eq("id", pageId)
+      .maybeSingle(),
+    getViewerAccessForPage(pageId, user),
+  ]);
+  if (lockResult.data?.is_locked) return false;
   return access === "admin" || access === "edit";
 }
 
@@ -2310,9 +2363,18 @@ export async function getPageAncestorsForCurrentUser(
     .maybeSingle();
   if (!pageRow) return [];
   const orgId = (pageRow as { org_id: string }).org_id;
-  const user = await getCurrentUserForOrg(orgId);
+  // The per-org access check and the ancestor chain both key off orgId but not
+  // each other — run them together so the breadcrumb (every page load) pays one
+  // round-trip here instead of two. We still gate on getCurrentUserForOrg (the
+  // per-org person lookup — NOT getCurrentUser, which would resolve a multi-org
+  // user's default org and wrongly deny breadcrumbs on other orgs they belong
+  // to); the ancestors are simply discarded when access fails.
+  const [user, ancestors] = await Promise.all([
+    getCurrentUserForOrg(orgId),
+    getPageAncestors(pageId, orgId),
+  ]);
   if (!user) return [];
-  return getPageAncestors(pageId, orgId);
+  return ancestors;
 }
 
 // ============================================================
@@ -3535,12 +3597,16 @@ export async function updatePageTitle(
 ): Promise<boolean> {
   const user = await getCurrentUser();
   if (!user) return false;
-  if (!(await canEditWorkspacePage(pageId, user))) return false;
 
   const supabase = await createAdminClient();
 
-  const pageOrgId = await resolvePageOrgId(supabase, pageId);
-  if (!pageOrgId) return false;
+  // Edit gate and org resolution are independent reads on the same page —
+  // run them together so the cross-region cost is one round-trip, not two.
+  const [canEdit, pageOrgId] = await Promise.all([
+    canEditWorkspacePage(pageId, user),
+    resolvePageOrgId(supabase, pageId),
+  ]);
+  if (!canEdit || !pageOrgId) return false;
 
   const { error } = await supabase
     .from("workspace_pages")
@@ -3556,16 +3622,19 @@ export async function updatePageTitle(
   // Mirror to database_rows / workspace_databases handled by trigger
   // workspace_pages_mirror_metadata_trigger (migration 00101).
 
-  // revalidatePath busts the route's RSC payload but NOT the
-  // unstable_cache layers behind the title's downstream consumers:
-  //   - getWorkspaceTree (sidebar nav)
+  // Bust ONLY the unstable_cache layers that show this title elsewhere — each
+  // has a 60-300s TTL, so without these tag busts the breadcrumb / sidebar /
+  // parent grid / home grid keep serving the stale "Untitled":
+  //   - getWorkspaceTree     (sidebar nav + home grid)
   //   - getWorkspaceChildren (sub-pages grid on the parent)
-  //   - getPageAncestors (breadcrumb on this page + every descendant)
-  // All three have 60-300s TTLs, so without these tag busts users see
-  // the body title update while the breadcrumb / sidebar / parent grid
-  // keep serving stale "Untitled" until the TTL lapses.
-  const { revalidatePath, updateTag } = await import("next/cache");
-  revalidatePath("/org/[orgSlug]/workspace", "layout");
+  //   - getPageAncestors     (breadcrumb on this page + every descendant)
+  // We deliberately do NOT revalidatePath(..., "layout") here: from a server
+  // action that broad invalidation makes Next refetch the ENTIRE workspace
+  // layout RSC tree on every rename — the heavy duplicate `workspace?_rsc=`
+  // storm the user saw. The targeted tag busts above, plus the client's
+  // router.replace (new-slug page segment) and the tree-changed broadcast
+  // (sidebar), already refresh every surface that shows the title.
+  const { updateTag } = await import("next/cache");
   updateTag("workspace-tree");
   updateTag("workspace-children");
   updateTag("page-ancestors");
@@ -3596,20 +3665,30 @@ export async function movePageToTeamspace(
 
   const supabase = await createAdminClient();
 
-  const { data: page } = await supabase
-    .from("workspace_pages")
-    .select("id, org_id, parent_id")
-    .eq("id", pageId)
-    .single();
+  // Fetch the page and the target teamspace together — the org-match check
+  // needs page.org_id, but the reads themselves are independent, so one
+  // round-trip instead of two. (No teamspace read for a move to Private.)
+  const [pageResult, tsResult] = await Promise.all([
+    supabase
+      .from("workspace_pages")
+      .select("id, org_id, parent_id")
+      .eq("id", pageId)
+      .single(),
+    teamspaceId
+      ? supabase
+          .from("workspace_teamspaces")
+          .select("id, org_id")
+          .eq("id", teamspaceId)
+          .single()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  const page = pageResult.data;
   if (!page) return false;
   if (page.parent_id) return false;
 
   if (teamspaceId) {
-    const { data: ts } = await supabase
-      .from("workspace_teamspaces")
-      .select("id, org_id")
-      .eq("id", teamspaceId)
-      .single();
+    const ts = tsResult.data as { id: string; org_id: string } | null;
     if (!ts || ts.org_id !== page.org_id) return false;
   }
 
@@ -3852,13 +3931,22 @@ export async function createDatabaseRow(
 
   const supabase = await createAdminClient();
 
-  // Inherit org_id from the parent database — see createPage for the
-  // rationale (cross-org users would otherwise produce orphaned rows).
-  const { data: parentDb } = await supabase
-    .from("workspace_pages")
-    .select("org_id")
-    .eq("id", databaseId)
-    .single();
+  // The org_id inherit and the max-position lookup both need only databaseId
+  // and are independent, so fetch them in parallel (one cross-region hop
+  // instead of two). See createPage for why the row inherits the parent's
+  // org_id (cross-org users would otherwise produce orphaned rows).
+  const [parentDbResult, lastRowResult] = await Promise.all([
+    supabase.from("workspace_pages").select("org_id").eq("id", databaseId).single(),
+    supabase
+      .from("workspace_pages")
+      .select("position")
+      .eq("parent_id", databaseId)
+      .eq("page_type", "database_row")
+      .order("position", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  const parentDb = parentDbResult.data;
   if (!parentDb) {
     console.error(
       "Cannot create database row under non-existent database:",
@@ -3867,18 +3955,7 @@ export async function createDatabaseRow(
     return null;
   }
   const targetOrgId = parentDb.org_id;
-
-  // Get max position
-  const { data: lastRow } = await supabase
-    .from("workspace_pages")
-    .select("position")
-    .eq("parent_id", databaseId)
-    .eq("page_type", "database_row")
-    .order("position", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const position = (lastRow?.position ?? 0) + 1;
+  const position = (lastRowResult.data?.position ?? 0) + 1;
 
   const UUID_REGEX =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -4085,17 +4162,20 @@ export async function applyTemplateToPage(
   // without a re-number sweep.
   const childPages =
     (template.child_pages as { title: string; content?: unknown[] }[]) || [];
-  for (let i = 0; i < childPages.length; i++) {
-    const child = childPages[i];
-    await supabase.from("workspace_pages").insert({
-      org_id: targetOrgId,
-      parent_id: pageId,
-      title: child.title,
-      page_type: "page",
-      content: child.content || [],
-      position: (i + 1) * 1000,
-      created_by: user.id,
-    });
+  if (childPages.length > 0) {
+    // Batch the child-page inserts into one multi-row insert — a 6-child
+    // template costs 1 cross-region round-trip instead of 6 sequential ones.
+    await supabase.from("workspace_pages").insert(
+      childPages.map((child, i) => ({
+        org_id: targetOrgId,
+        parent_id: pageId,
+        title: child.title,
+        page_type: "page",
+        content: child.content || [],
+        position: (i + 1) * 1000,
+        created_by: user.id,
+      })),
+    );
   }
 
   const { revalidatePath } = await import("next/cache");
@@ -4165,11 +4245,32 @@ export async function createDatabaseRowFromTemplate(
   // from the cookie instead of the database's actual org, producing
   // orphan rows whose direct URL 404s because the route loads pages
   // with the URL's org_id. Same fix createDatabaseRow already had.
-  const { data: parentDb } = await supabase
-    .from("workspace_pages")
-    .select("org_id")
-    .eq("id", databaseId)
-    .single();
+  // These three reads are independent (parent org, the template, and the
+  // current max row position) — run them in parallel so the cross-region cost
+  // is one round-trip, not three sequential hops.
+  const [parentDbResult, templateResult, lastRowResult] = await Promise.all([
+    supabase
+      .from("workspace_pages")
+      .select("org_id")
+      .eq("id", databaseId)
+      .single(),
+    supabase
+      .from("workspace_templates")
+      .select("*")
+      .eq("id", templateId)
+      .eq("database_id", databaseId)
+      .single(),
+    supabase
+      .from("workspace_pages")
+      .select("position")
+      .eq("parent_id", databaseId)
+      .eq("page_type", "database_row")
+      .order("position", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  const parentDb = parentDbResult.data;
   if (!parentDb) {
     console.error(
       "Cannot create row from template under non-existent database:",
@@ -4179,14 +4280,7 @@ export async function createDatabaseRowFromTemplate(
   }
   const targetOrgId = parentDb.org_id;
 
-  // Fetch template
-  const { data: template, error: tErr } = await supabase
-    .from("workspace_templates")
-    .select("*")
-    .eq("id", templateId)
-    .eq("database_id", databaseId)
-    .single();
-
+  const { data: template, error: tErr } = templateResult;
   if (tErr || !template) {
     console.error("Template not found:", tErr);
     return null;
@@ -4195,17 +4289,7 @@ export async function createDatabaseRowFromTemplate(
   // Default to the template's name, then "New Page" — never "Untitled".
   const rowTitle = defaultRowTitle(title, template.name || "New Page");
 
-  // Get max position
-  const { data: lastRow } = await supabase
-    .from("workspace_pages")
-    .select("position")
-    .eq("parent_id", databaseId)
-    .eq("page_type", "database_row")
-    .order("position", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const position = (lastRow?.position ?? 0) + 1;
+  const position = (lastRowResult.data?.position ?? 0) + 1;
 
   const UUID_REGEX_TPL =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -4357,27 +4441,31 @@ export async function applyTemplateToRow(
 
   const supabase = await createAdminClient();
 
-  // Fetch the row
-  const { data: row, error: rowErr } = await supabase
-    .from("workspace_pages")
-    .select("*")
-    .eq("id", rowId)
-    .eq("org_id", user.org_id)
-    .single();
+  // Row and template are independent reads — fetch in parallel (one
+  // cross-region round-trip instead of two). `row` is only needed for its
+  // current icon (fallback when the template has none), so select just that.
+  const [rowResult, templateResult] = await Promise.all([
+    supabase
+      .from("workspace_pages")
+      .select("icon")
+      .eq("id", rowId)
+      .eq("org_id", user.org_id)
+      .single(),
+    supabase
+      .from("workspace_templates")
+      .select("*")
+      .eq("id", templateId)
+      .eq("org_id", user.org_id)
+      .single(),
+  ]);
 
+  const { data: row, error: rowErr } = rowResult;
   if (rowErr || !row) {
     console.error("Row not found:", rowErr);
     return false;
   }
 
-  // Fetch the template
-  const { data: template, error: tErr } = await supabase
-    .from("workspace_templates")
-    .select("*")
-    .eq("id", templateId)
-    .eq("org_id", user.org_id)
-    .single();
-
+  const { data: template, error: tErr } = templateResult;
   if (tErr || !template) {
     console.error("Template not found:", tErr);
     return false;
@@ -4599,12 +4687,22 @@ export async function createTemplateFromRow(
 
   const supabase = await createAdminClient();
 
-  const { data: page } = await supabase
-    .from("workspace_pages")
-    .select("id, parent_id, page_type, content, icon, org_id")
-    .eq("id", rowId)
-    .single();
+  // The row page and its canonical property values both key off rowId and are
+  // independent — fetch them together (one round-trip instead of two).
+  const [pageResult, srcRowResult] = await Promise.all([
+    supabase
+      .from("workspace_pages")
+      .select("id, parent_id, page_type, content, icon, org_id")
+      .eq("id", rowId)
+      .single(),
+    supabase
+      .from("database_rows")
+      .select("properties")
+      .eq("id", rowId)
+      .maybeSingle(),
+  ]);
 
+  const page = pageResult.data;
   if (!page || page.page_type !== "database_row" || !page.parent_id) {
     return null;
   }
@@ -4613,12 +4711,8 @@ export async function createTemplateFromRow(
   // user.org_id from the cookie, which can mismatch on cross-org nav.
   const rowOrgId = page.org_id as string;
 
-  const { data: srcRow } = await supabase
-    .from("database_rows")
-    .select("properties")
-    .eq("id", rowId)
-    .maybeSingle();
-  const srcProps = (srcRow?.properties as Record<string, unknown>) ?? {};
+  const srcProps =
+    (srcRowResult.data?.properties as Record<string, unknown>) ?? {};
 
   // Strip empty values so a half-filled row doesn't force zero-value
   // defaults onto every future row — the point of a template is sane
@@ -5179,11 +5273,15 @@ export async function createPage(
   // workspace_pages_mirror_insert_trigger (migration 00102) when
   // page_type='database'. No app-side write needed.
 
-  // Without revalidation the sidebar's page tree keeps serving its cached
-  // version and the new page appears to vanish — client navigates into
-  // the new page fine but the left rail stays stale until hard refresh.
-  const { revalidatePath, updateTag } = await import("next/cache");
-  revalidatePath("/org/[orgSlug]/workspace", "layout");
+  // Bust the data caches the new page must show through (sidebar tree, parent
+  // grid, breadcrumb). The live sidebar refreshes from the client tree-changed
+  // broadcast its callers fire — server revalidation never propagated into that
+  // client component anyway — so we DON'T revalidatePath(..., "layout") here:
+  // that only forced the CURRENT route (e.g. the home the user is creating
+  // from) to refetch its whole layout RSC right before they navigate away — a
+  // wasted heavy round-trip on every create. The tag busts keep every
+  // server-rendered surface fresh on its next read.
+  const { updateTag } = await import("next/cache");
   updateTag("workspace-tree");
   updateTag("workspace-children");
   updateTag("page-ancestors");
@@ -5444,10 +5542,12 @@ export async function archivePage(pageId: string): Promise<boolean> {
   if (!user) return false;
 
   const supabase = await createAdminClient();
-  const pageOrgId = await resolvePageOrgId(supabase, pageId);
-  if (!pageOrgId) return false;
-
-  if (!(await canMutatePageByAuthor(supabase, pageId, user))) return false;
+  // Org resolution ∥ author-mutation gate — independent reads, one round-trip.
+  const [pageOrgId, canMutate] = await Promise.all([
+    resolvePageOrgId(supabase, pageId),
+    canMutatePageByAuthor(supabase, pageId, user),
+  ]);
+  if (!pageOrgId || !canMutate) return false;
 
   const { error } = await supabase
     .from("workspace_pages")
@@ -5576,15 +5676,16 @@ export async function deletePage(
   if (!user) return false;
 
   const supabase = await createAdminClient();
-  const pageOrgId = await resolvePageOrgId(supabase, pageId);
+  // Org resolution ∥ author gate (skipped on the recursive descendant pass) —
+  // independent reads, one round-trip at the entry point.
+  const [pageOrgId, canMutate] = await Promise.all([
+    resolvePageOrgId(supabase, pageId),
+    _skipAuthCheck
+      ? Promise.resolve(true)
+      : canMutatePageByAuthor(supabase, pageId, user),
+  ]);
   if (!pageOrgId) return false;
-
-  if (
-    !_skipAuthCheck &&
-    !(await canMutatePageByAuthor(supabase, pageId, user))
-  ) {
-    return false;
-  }
+  if (!_skipAuthCheck && !canMutate) return false;
 
   // Strip this id from every relation array that references it BEFORE
   // the cascade, so rollups recompute correctly and no cell renders a
@@ -5624,9 +5725,12 @@ export async function deletePage(
 
   // Delete database properties, views if it's a database. The FK cascade
   // on database_row_values.row_id (ON DELETE CASCADE) cleans the legacy
-  // values when the page itself is deleted below.
-  await supabase.from("database_properties").delete().eq("database_id", pageId);
-  await supabase.from("database_views").delete().eq("database_id", pageId);
+  // values when the page itself is deleted below. The two deletes target
+  // unrelated tables — run them in parallel (one round-trip, not two).
+  await Promise.all([
+    supabase.from("database_properties").delete().eq("database_id", pageId),
+    supabase.from("database_views").delete().eq("database_id", pageId),
+  ]);
 
   // Delete the page itself
   const { error } = await supabase
@@ -5676,12 +5780,15 @@ export async function updatePageIcon(
 ): Promise<boolean> {
   const user = await getCurrentUser();
   if (!user) return false;
-  if (!(await canEditWorkspacePage(pageId, user))) return false;
 
   const supabase = await createAdminClient();
 
-  const pageOrgId = await resolvePageOrgId(supabase, pageId);
-  if (!pageOrgId) return false;
+  // Edit gate ∥ org resolution — independent reads, one round-trip.
+  const [canEdit, pageOrgId] = await Promise.all([
+    canEditWorkspacePage(pageId, user),
+    resolvePageOrgId(supabase, pageId),
+  ]);
+  if (!canEdit || !pageOrgId) return false;
 
   const { error } = await supabase
     .from("workspace_pages")
@@ -5696,10 +5803,17 @@ export async function updatePageIcon(
 
   // Mirror handled by trigger workspace_pages_mirror_metadata_trigger.
 
-  // Without this the Server Component cache keeps serving the old icon
-  // — users saw the change flash locally and then revert on navigate.
-  const { revalidatePath } = await import("next/cache");
-  revalidatePath("/org/[orgSlug]/workspace", "layout");
+  // Bust ONLY the caches that show this page's icon elsewhere — the icon
+  // otherwise reverts on navigate once the SC cache re-serves the old value.
+  // Same reasoning as updatePageTitle: a layout-wide revalidatePath would make
+  // Next refetch the whole workspace layout RSC on every icon change. The
+  // current page's header + breadcrumb icon are already optimistic
+  // (setPageIcon / pageIcon), and the sidebar updates from the tree-changed
+  // broadcast, so the targeted tag busts are enough.
+  const { updateTag } = await import("next/cache");
+  updateTag("workspace-tree");
+  updateTag("workspace-children");
+  updateTag("page-ancestors");
 
   return true;
 }
@@ -5743,27 +5857,22 @@ export async function movePage(
   const pageOrgId = await resolvePageOrgId(supabase, pageId);
   if (!pageOrgId) return false;
 
-  // Reject self-drop and cycle-creating drops. Walking up from
-  // newParentId, if we ever hit pageId we'd be making pageId an
-  // ancestor of itself — the sidebar and dashboard guard the
-  // self-drop case client-side, but a misbehaving caller (or an
-  // outdated client) shouldn't be able to corrupt the tree.
+  // Reject self-drop and cycle-creating drops. If pageId appears anywhere in
+  // newParentId's ancestry, making it the parent would make pageId an ancestor
+  // of itself. The old guard walked parent_id up one query per hop (up to 64
+  // sequential cross-region round-trips); get_page_ancestors resolves the whole
+  // chain root-first in a single recursive-SQL call. The chain includes
+  // newParentId itself, so this also covers the direct self-drop.
   if (newParentId === pageId) return false;
   if (newParentId) {
-    let cursor: string | null = newParentId;
-    let hops = 0;
-    while (cursor && hops < 64) {
-      if (cursor === pageId) return false;
-      const parentRow: { parent_id: string | null } | null = (
-        await supabase
-          .from("workspace_pages")
-          .select("parent_id")
-          .eq("id", cursor)
-          .maybeSingle()
-      ).data as { parent_id: string | null } | null;
-      cursor = parentRow?.parent_id ?? null;
-      hops += 1;
-    }
+    const { data: ancestors } = await supabase.rpc("get_page_ancestors", {
+      p_page_id: newParentId,
+      p_org_id: pageOrgId,
+    });
+    const ancestorIds = ((ancestors as { id: string }[]) || []).map(
+      (a) => a.id,
+    );
+    if (ancestorIds.includes(pageId)) return false;
   }
 
   // Get max position in target
@@ -5957,17 +6066,31 @@ export async function movePage(
  * a hard error rather than silently proceed, because database_properties
  * and database_views have NOT NULL FKs on workspace_database_id.
  */
+// Request-scoped memo: a database page load resolves the same page→
+// workspace_database id three times (getDatabaseProperties, getDatabaseViews,
+// getDatabaseRowsImpl all run it in parallel on the SAME pageId). React cache()
+// collapses those identical lookups to a single DB query per request, keyed by
+// pageId. Every caller already uses an admin client, so resolving with a fresh
+// admin client inside the memo is behaviour-preserving.
+const resolveWorkspaceDatabaseIdCached = cache(
+  async (pageId: string): Promise<string | null> => {
+    const admin = await createAdminClient();
+    const { data } = await admin
+      .from("workspace_databases")
+      .select("id")
+      .eq("page_id", pageId)
+      .maybeSingle();
+    return (data?.id as string) ?? null;
+  },
+);
+
 async function resolveWorkspaceDatabaseId(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
+  // Kept for call-site compatibility; the cached resolver uses its own admin
+  // client (all callers pass admin clients, so this is behaviour-preserving).
+  _supabase: unknown,
   pageId: string,
 ): Promise<string | null> {
-  const { data } = await supabase
-    .from("workspace_databases")
-    .select("id")
-    .eq("page_id", pageId)
-    .maybeSingle();
-  return (data?.id as string) ?? null;
+  return resolveWorkspaceDatabaseIdCached(pageId);
 }
 
 export async function createDatabaseProperty(

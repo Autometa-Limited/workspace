@@ -18,6 +18,11 @@ export interface CurrentUser {
   team_ids: string[]; // Teams the user belongs to
 }
 
+// Embed the person's team memberships in the SAME row fetch. getCurrentUser runs
+// on every request across a cross-region hop (~130ms each), so folding the
+// person_teams lookup into the people query saves a whole sequential round-trip
+// per request. We pull all membership rows and filter left teams in JS (a person
+// has only a handful), preserving the old `.is("left_team_at", null)` behaviour.
 const PERSON_SELECT = `
   id,
   name,
@@ -28,7 +33,8 @@ const PERSON_SELECT = `
   is_on_leave,
   auth_user_id,
   org_id,
-  organizations(name)
+  organizations(name),
+  person_teams(team_id, left_team_at)
 ` as const;
 
 interface PersonRow {
@@ -42,6 +48,14 @@ interface PersonRow {
   auth_user_id: string | null;
   org_id: string;
   organizations: { name: string } | null;
+  person_teams: { team_id: string; left_team_at: string | null }[] | null;
+}
+
+// Active (not-yet-left) team ids from the embedded person_teams rows.
+function activeTeamIds(person: PersonRow): string[] {
+  return (person.person_teams ?? [])
+    .filter((pt) => pt.left_team_at === null)
+    .map((pt) => pt.team_id);
 }
 
 /**
@@ -138,15 +152,7 @@ async function getTestStagingUser(): Promise<CurrentUser | null> {
     .single();
   const person = (data as unknown as PersonRow) ?? null;
   if (!person) return null;
-  const { data: tm } = await admin
-    .from("person_teams")
-    .select("team_id")
-    .eq("person_id", person.id)
-    .is("left_team_at", null);
-  return personRowToCurrentUser(
-    person,
-    (tm || []).map((x) => x.team_id),
-  );
+  return personRowToCurrentUser(person, activeTeamIds(person));
 }
 
 export async function getCurrentUser(): Promise<CurrentUser | null> {
@@ -207,15 +213,8 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     return null;
   }
 
-  // Fetch user's team memberships
-  const { data: teamMemberships } = await admin
-    .from("person_teams")
-    .select("team_id")
-    .eq("person_id", person.id)
-    .is("left_team_at", null);
-
-  const teamIds = (teamMemberships || []).map((pt) => pt.team_id);
-  return personRowToCurrentUser(person, teamIds);
+  // Team memberships came embedded with the person row (one round-trip).
+  return personRowToCurrentUser(person, activeTeamIds(person));
 }
 
 // Get current user for a specific org (used when accessing a specific org URL)
@@ -250,15 +249,8 @@ export async function getCurrentUserForOrg(
 
   if (!person) return null;
 
-  // Fetch user's team memberships in this org
-  const { data: teamMemberships } = await admin
-    .from("person_teams")
-    .select("team_id")
-    .eq("person_id", person.id)
-    .is("left_team_at", null);
-
-  const teamIds = (teamMemberships || []).map((pt) => pt.team_id);
-  return personRowToCurrentUser(person, teamIds);
+  // Team memberships came embedded with the person row (one round-trip).
+  return personRowToCurrentUser(person, activeTeamIds(person));
 }
 
 export async function signOut() {

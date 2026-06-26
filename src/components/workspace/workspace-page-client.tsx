@@ -35,6 +35,7 @@ import {
   filterSortSearchRows,
   type ViewFilter,
 } from "@/lib/workspace/database-rows-pipeline";
+import { broadcastWorkspaceTreeChanged } from "@/lib/workspace/tree-broadcast";
 import { cn } from "@/lib/utils";
 import { useGlobalLoading } from "@/components/ui/global-loading-bar";
 // Default Pipeline view is Table — keep it eager so first paint isn't
@@ -1496,10 +1497,16 @@ function DatabasePageView({
     if (trimmed !== page.title) {
       startTransition(async () => {
         await globalLoading.withLoading(updatePageTitle(page.id, trimmed));
+        // router.replace to the new slug refetches just THIS page segment (the
+        // shared layout is preserved, so it isn't re-fetched), updating the
+        // title + breadcrumb. The sidebar updates from the tree-changed event
+        // (a single targeted getWorkspaceTree refetch). The previous
+        // router.refresh() refetched the ENTIRE layout RSC tree on top of the
+        // navigation — the heavy duplicate `workspace?_rsc=` storm on rename.
         router.replace(
           workspacePageHref(orgSlug, { id: page.id, title: trimmed }),
         );
-        router.refresh();
+        broadcastWorkspaceTreeChanged();
       });
     }
   };
@@ -1507,7 +1514,10 @@ function DatabasePageView({
   const handleIconSelect = async (icon: string | null) => {
     setPageIcon(icon);
     await updatePageIcon(page.id, icon);
-    router.refresh();
+    // The header + breadcrumb icon are already optimistic via setPageIcon, so
+    // only the sidebar needs nudging — broadcast (one targeted tree refetch)
+    // instead of router.refresh() refetching the whole layout RSC tree.
+    broadcastWorkspaceTreeChanged();
   };
 
   const handleCoverSelect = async (cover: string) => {
@@ -2011,7 +2021,10 @@ export function WorkspacePageClient({
   const handleIconSelect = async (icon: string | null) => {
     setPageIcon(icon);
     await updatePageIcon(page.id, icon);
-    router.refresh();
+    // The header + breadcrumb icon are already optimistic via setPageIcon, so
+    // only the sidebar needs nudging — broadcast (one targeted tree refetch)
+    // instead of router.refresh() refetching the whole layout RSC tree.
+    broadcastWorkspaceTreeChanged();
   };
 
   const handleCoverSelect = async (cover: string) => {
@@ -2048,10 +2061,14 @@ export function WorkspacePageClient({
 
       startTransition(async () => {
         await globalLoading.withLoading(updatePageTitle(page.id, trimmed));
+        // Same as the database title above: navigate to the new slug (refetches
+        // only this page segment) and let the sidebar update from the
+        // tree-changed broadcast, instead of router.refresh() refetching the
+        // whole layout tree.
         router.replace(
           workspacePageHref(orgSlug, { id: page.id, title: trimmed }),
         );
-        router.refresh();
+        broadcastWorkspaceTreeChanged();
       });
     }
   };

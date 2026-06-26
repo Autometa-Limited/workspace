@@ -54,10 +54,11 @@ import {
 // ---------------------------------------------------------------------------
 type Resp = { data?: unknown; error?: unknown };
 type Op = { table: string; op: string; payload: unknown };
+type Rec = { ops: Op[]; fromCalls?: string[] };
 
 function makeSupabase(
   byTable: Record<string, Resp[]>,
-  rec: { ops: Op[] },
+  rec: Rec,
 ) {
   const queues: Record<string, Resp[]> = {};
   for (const [t, rs] of Object.entries(byTable)) queues[t] = [...rs];
@@ -90,7 +91,13 @@ function makeSupabase(
     chain.then = (resolve: (v: Resp) => unknown) => resolve(next(table));
     return chain;
   }
-  return { from: (t: string) => builder(t), rpc: vi.fn() };
+  return {
+    from: (t: string) => {
+      rec.fromCalls?.push(t);
+      return builder(t);
+    },
+    rpc: vi.fn(),
+  };
 }
 
 const OWNER = {
@@ -113,13 +120,13 @@ beforeEach(() => {
 // inviteWorkspaceMembers (bulk)
 // ===========================================================================
 describe("inviteWorkspaceMembers", () => {
-  it("invites multiple NEW emails: one invite row + one email each", async () => {
-    const rec = { ops: [] as Op[] };
+  it("invites multiple NEW emails in ONE people read + ONE batched invite insert", async () => {
+    const rec: Rec = { ops: [], fromCalls: [] };
     const supabase = makeSupabase(
       {
-        // Two people lookups (both new → null), two invite inserts.
-        people: [{ data: null }, { data: null }],
-        workspace_teamspace_invites: [{ error: null }, { error: null }],
+        // One batched membership lookup (no existing members), one batched insert.
+        people: [{ data: [] }],
+        workspace_teamspace_invites: [{ error: null }],
       },
       rec,
     );
@@ -130,12 +137,19 @@ describe("inviteWorkspaceMembers", () => {
     expect(res.ok).toBe(true);
     expect(res.invited).toBe(2);
     expect(res.added).toBe(0);
+
+    // Perf guarantee: exactly ONE people round-trip, not one-per-email.
+    expect(rec.fromCalls?.filter((t) => t === "people")).toHaveLength(1);
+
+    // Perf guarantee: ONE batch insert carrying both org-level invite rows.
     const inviteInserts = rec.ops.filter(
       (o) => o.table === "workspace_teamspace_invites" && o.op === "insert",
     );
-    expect(inviteInserts).toHaveLength(2);
+    expect(inviteInserts).toHaveLength(1);
+    expect(Array.isArray(inviteInserts[0].payload)).toBe(true);
+    expect(inviteInserts[0].payload).toHaveLength(2);
     // Org-level invite: teamspace_id NULL, scoped to caller's org.
-    expect(inviteInserts[0].payload).toMatchObject({
+    expect((inviteInserts[0].payload as unknown[])[0]).toMatchObject({
       org_id: "org-1",
       teamspace_id: null,
       status: "pending",
@@ -144,9 +158,9 @@ describe("inviteWorkspaceMembers", () => {
   });
 
   it("existing member is counted as added, not invited (no insert, no email)", async () => {
-    const rec = { ops: [] as Op[] };
+    const rec: Rec = { ops: [], fromCalls: [] };
     const supabase = makeSupabase(
-      { people: [{ data: { id: "person-2" } }] },
+      { people: [{ data: [{ id: "person-2", email: "bob@acme.com" }] }] },
       rec,
     );
     h.createAdminClient.mockResolvedValue(supabase);
@@ -161,10 +175,37 @@ describe("inviteWorkspaceMembers", () => {
     expect(h.sendEmail).not.toHaveBeenCalled();
   });
 
-  it("dedupes + drops invalid emails before sending", async () => {
-    const rec = { ops: [] as Op[] };
+  it("existing member + teamspaces → ONE batched member upsert (member × ts rows)", async () => {
+    const rec: Rec = { ops: [], fromCalls: [] };
     const supabase = makeSupabase(
-      { people: [{ data: null }], workspace_teamspace_invites: [{ error: null }] },
+      {
+        workspace_teamspaces: [{ data: [{ id: "ts-1" }, { id: "ts-2" }] }],
+        people: [{ data: [{ id: "person-2", email: "bob@acme.com" }] }],
+        workspace_teamspace_members: [{ error: null }],
+      },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+
+    const res = await inviteWorkspaceMembers(["bob@acme.com"], ["ts-1", "ts-2"]);
+
+    expect(res.added).toBe(1);
+    const upserts = rec.ops.filter(
+      (o) => o.table === "workspace_teamspace_members" && o.op === "upsert",
+    );
+    // Single upsert, 1 member × 2 teamspaces = 2 rows.
+    expect(upserts).toHaveLength(1);
+    expect(upserts[0].payload).toHaveLength(2);
+    expect((upserts[0].payload as unknown[])[0]).toMatchObject({
+      teamspace_id: "ts-1",
+      person_id: "person-2",
+    });
+  });
+
+  it("dedupes + drops invalid emails before sending", async () => {
+    const rec: Rec = { ops: [], fromCalls: [] };
+    const supabase = makeSupabase(
+      { people: [{ data: [] }], workspace_teamspace_invites: [{ error: null }] },
       rec,
     );
     h.createAdminClient.mockResolvedValue(supabase);
@@ -180,6 +221,33 @@ describe("inviteWorkspaceMembers", () => {
     expect(h.sendEmail).toHaveBeenCalledTimes(1);
   });
 
+  it("re-invite (duplicate pending) falls back to per-row insert, still sends email", async () => {
+    const rec: Rec = { ops: [], fromCalls: [] };
+    const supabase = makeSupabase(
+      {
+        people: [{ data: [] }],
+        workspace_teamspace_invites: [
+          { error: { code: "23505" } }, // batch insert hits the dup
+          { error: { code: "23505" } }, // per-row fallback dup (swallowed)
+        ],
+      },
+      rec,
+    );
+    h.createAdminClient.mockResolvedValue(supabase);
+
+    const res = await inviteWorkspaceMembers(["dup@x.io"]);
+
+    // Email still sent → invited; the duplicate never throws.
+    expect(res.invited).toBe(1);
+    const inserts = rec.ops.filter(
+      (o) => o.table === "workspace_teamspace_invites" && o.op === "insert",
+    );
+    // batch (array payload) + per-row fallback (object payload) = 2 ops.
+    expect(inserts).toHaveLength(2);
+    expect(Array.isArray(inserts[0].payload)).toBe(true);
+    expect(Array.isArray(inserts[1].payload)).toBe(false);
+  });
+
   it("no valid emails → ok:false with an error", async () => {
     h.createAdminClient.mockResolvedValue(makeSupabase({}, { ops: [] }));
     const res = await inviteWorkspaceMembers(["nope", ""]);
@@ -188,9 +256,9 @@ describe("inviteWorkspaceMembers", () => {
   });
 
   it("email send failure is reported in errors (invited not incremented)", async () => {
-    const rec = { ops: [] as Op[] };
+    const rec: Rec = { ops: [], fromCalls: [] };
     const supabase = makeSupabase(
-      { people: [{ data: null }], workspace_teamspace_invites: [{ error: null }] },
+      { people: [{ data: [] }], workspace_teamspace_invites: [{ error: null }] },
       rec,
     );
     h.createAdminClient.mockResolvedValue(supabase);

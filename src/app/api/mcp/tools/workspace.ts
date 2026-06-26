@@ -1838,15 +1838,22 @@ export async function createDatabaseRow(
     | undefined;
   const valueErrors: string[] = [];
   if (initialValues && Array.isArray(initialValues) && row) {
-    for (const v of initialValues) {
-      const normalized = await normalizeRowValueForWrite(
-        supabase,
-        v.property_id,
-        v.value,
-      );
+    // Normalize every value up front in parallel — each call only reads its own
+    // property's metadata, so the N independent reads collapse to one
+    // round-trip. The patch RPCs below MUST stay sequential: they JSONB-merge
+    // into the SAME row's properties, and concurrent merges would lost-update
+    // each other.
+    const normalizedValues = await Promise.all(
+      initialValues.map((v) =>
+        normalizeRowValueForWrite(supabase, v.property_id, v.value).then(
+          (value) => ({ property_id: v.property_id, value }),
+        ),
+      ),
+    );
+    for (const v of normalizedValues) {
       const { error: rpcError } = await supabase.rpc(
         "patch_database_row_property",
-        { p_row_id: row.id, p_property_id: v.property_id, p_value: normalized },
+        { p_row_id: row.id, p_property_id: v.property_id, p_value: v.value },
       );
       if (rpcError) valueErrors.push(`${v.property_id}: ${rpcError.message}`);
     }
