@@ -35,6 +35,23 @@ now each save real round-trips **without** the region change.
 
 ---
 
+## ✅ Done — sweep 2 (mutation gates + move + comments, build + full suite green — 1251 tests)
+
+Audited via 4 parallel passes (page-load / sidebar+search / page-CRUD /
+comments+row-writes). Implemented the safe, real *sequential-hop* wins:
+
+| Path | Change | Round-trips | Commit | Test |
+|------|--------|-------------|--------|------|
+| `updatePageTitle` / `updatePageIcon` | edit-gate ∥ org resolution | **2 → 1** | `be33446` | (gate covered by existing suites) |
+| `archivePage` / `deletePage` | org resolution ∥ author gate | **2 → 1** | `be33446` | `workspace-delete-permission.test.ts` ✅ |
+| `deletePage` | `database_properties` ∥ `database_views` delete | **2 → 1** | `be33446` | — |
+| `movePageToTeamspace` | page read ∥ teamspace read | **2 → 1** | `be33446` | — |
+| `movePage` cycle guard | per-hop parent walk → one `get_page_ancestors` RPC | **~64 → 1** | `be33446` | `workspace-movepage-hot-path.test.ts` ✅ |
+| `removeWorkspaceMember` | target lookup ∥ org teamspace list | **2 → 1** | `be33446` | `workspace-member-actions.test.ts` ✅ |
+| `createPageComment` | 3 notification reads batched + N sends concurrent | **~3+N → ~2** | `1b5a21c` | `workspace-comment-notify-hot-path.test.ts` ✅ |
+
+---
+
 ## ⏹️ Evaluated and rejected
 
 - **Template default-flag writes** — `createTemplate`, `updateTemplate`,
@@ -42,6 +59,15 @@ now each save real round-trips **without** the region change.
   template in the database (including the just-written default), so running it
   in parallel with the insert/update would race a default off. **Order-dependent
   → kept sequential** (correctness over a rare-path micro-opt).
+- **`deletePage` recursive descendant deletes** — parallelizing the per-child
+  recursion risks FK-ordering violations and connection-pool saturation on wide
+  trees. **Kept sequential** (the safe per-call wins above were taken instead).
+- **`getPageVersions` author fetch** — the people lookup depends on the editor
+  ids extracted from the versions read; genuinely sequential, not parallelizable.
+- **`resolveWorkspaceDatabaseId` "resolve once, share across getProps/Rows/Views"**
+  — the three already run in `Promise.all`, so resolving once in the caller adds
+  a leading sequential hop and nets the SAME wall-clock (only fewer total
+  queries). Not a latency win; skipped to avoid a churny multi-caller refactor.
 - **`computeRollups` "switch to `database_row_values`"** — AGAINST the migration
   direction. `database_rows` is canonical post-Phase 4; `*_row_values` is legacy
   and write-frozen. Do **not** repoint reads there.
@@ -58,5 +84,6 @@ now each save real round-trips **without** the region change.
 
 ---
 
-*Updated 2026-06-26. All ranked TODO items from the creation / template /
-inline-&-linked-DB audit are now done or explicitly rejected.*
+*Updated 2026-06-26. Two full audit sweeps complete (creation/template/inline-DB,
+then page-load/sidebar/CRUD/comments). All safe sequential-hop wins taken; the
+remaining levers are infra (region) or correctness-blocked (documented above).*
