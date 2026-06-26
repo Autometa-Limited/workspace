@@ -387,26 +387,26 @@ export function WorkspaceHome({
   // lands where the user asked instead of always defaulting to Private.
   const newPage = (teamspaceId: string | null = null) => {
     setCreating("page");
-    // Optimistic: allocate the id client-side and navigate immediately; the
-    // single-insert create runs in the background with the same id, so the
-    // detail page finds the row when it mounts. Mirrors handleAddRowBlank in
-    // database-table-view — avoids blocking on the cross-region round-trip
-    // (Vercel hnd1 ↔ Supabase ap-south-1) the user used to stare through.
-    const newId = crypto.randomUUID();
-    router.push(workspacePageHref("staging", { id: newId, title: "" }));
-    void createPage(null, "", "page", teamspaceId, newId).then((p) => {
+    // Keep the button busy for the whole create so its BusyInline
+    // (spinner + "Creating… NN%") is actually visible, then navigate once the
+    // row exists — same shape as newDatabase. The previous flow pushed the new
+    // URL first and created in the background, which felt instant but unmounted
+    // this view before the loader could ever paint, so the New page button had
+    // no progress feedback at all.
+    startTransition(async () => {
+      const newId = crypto.randomUUID();
+      const p = await createPage(null, "", "page", teamspaceId, newId);
       if (p) {
         broadcastWorkspaceTreeChanged();
+        router.push(workspacePageHref("staging", p));
       } else {
-        // The optimistic push already moved us to the new URL but the row
-        // never landed — surface it instead of leaving a blank 404-on-reload.
         toast.error("Couldn't create the page", {
           id: "page-create-failed",
           description: "It didn't save. Please try again.",
         });
       }
+      setCreating(null);
     });
-    setCreating(null);
   };
   const newDatabase = (teamspaceId: string | null = null) => {
     setCreating("db");
