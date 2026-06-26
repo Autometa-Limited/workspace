@@ -1,5 +1,6 @@
 "use server";
 
+import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/server";
 import { getCurrentUser, getCurrentUserForOrg } from "@/lib/data/common";
@@ -6065,17 +6066,31 @@ export async function movePage(
  * a hard error rather than silently proceed, because database_properties
  * and database_views have NOT NULL FKs on workspace_database_id.
  */
+// Request-scoped memo: a database page load resolves the same page→
+// workspace_database id three times (getDatabaseProperties, getDatabaseViews,
+// getDatabaseRowsImpl all run it in parallel on the SAME pageId). React cache()
+// collapses those identical lookups to a single DB query per request, keyed by
+// pageId. Every caller already uses an admin client, so resolving with a fresh
+// admin client inside the memo is behaviour-preserving.
+const resolveWorkspaceDatabaseIdCached = cache(
+  async (pageId: string): Promise<string | null> => {
+    const admin = await createAdminClient();
+    const { data } = await admin
+      .from("workspace_databases")
+      .select("id")
+      .eq("page_id", pageId)
+      .maybeSingle();
+    return (data?.id as string) ?? null;
+  },
+);
+
 async function resolveWorkspaceDatabaseId(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
+  // Kept for call-site compatibility; the cached resolver uses its own admin
+  // client (all callers pass admin clients, so this is behaviour-preserving).
+  _supabase: unknown,
   pageId: string,
 ): Promise<string | null> {
-  const { data } = await supabase
-    .from("workspace_databases")
-    .select("id")
-    .eq("page_id", pageId)
-    .maybeSingle();
-  return (data?.id as string) ?? null;
+  return resolveWorkspaceDatabaseIdCached(pageId);
 }
 
 export async function createDatabaseProperty(
