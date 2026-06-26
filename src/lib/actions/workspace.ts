@@ -3621,16 +3621,19 @@ export async function updatePageTitle(
   // Mirror to database_rows / workspace_databases handled by trigger
   // workspace_pages_mirror_metadata_trigger (migration 00101).
 
-  // revalidatePath busts the route's RSC payload but NOT the
-  // unstable_cache layers behind the title's downstream consumers:
-  //   - getWorkspaceTree (sidebar nav)
+  // Bust ONLY the unstable_cache layers that show this title elsewhere — each
+  // has a 60-300s TTL, so without these tag busts the breadcrumb / sidebar /
+  // parent grid / home grid keep serving the stale "Untitled":
+  //   - getWorkspaceTree     (sidebar nav + home grid)
   //   - getWorkspaceChildren (sub-pages grid on the parent)
-  //   - getPageAncestors (breadcrumb on this page + every descendant)
-  // All three have 60-300s TTLs, so without these tag busts users see
-  // the body title update while the breadcrumb / sidebar / parent grid
-  // keep serving stale "Untitled" until the TTL lapses.
-  const { revalidatePath, updateTag } = await import("next/cache");
-  revalidatePath("/org/[orgSlug]/workspace", "layout");
+  //   - getPageAncestors     (breadcrumb on this page + every descendant)
+  // We deliberately do NOT revalidatePath(..., "layout") here: from a server
+  // action that broad invalidation makes Next refetch the ENTIRE workspace
+  // layout RSC tree on every rename — the heavy duplicate `workspace?_rsc=`
+  // storm the user saw. The targeted tag busts above, plus the client's
+  // router.replace (new-slug page segment) and the tree-changed broadcast
+  // (sidebar), already refresh every surface that shows the title.
+  const { updateTag } = await import("next/cache");
   updateTag("workspace-tree");
   updateTag("workspace-children");
   updateTag("page-ancestors");
