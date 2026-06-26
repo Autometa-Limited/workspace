@@ -5798,10 +5798,17 @@ export async function updatePageIcon(
 
   // Mirror handled by trigger workspace_pages_mirror_metadata_trigger.
 
-  // Without this the Server Component cache keeps serving the old icon
-  // — users saw the change flash locally and then revert on navigate.
-  const { revalidatePath } = await import("next/cache");
-  revalidatePath("/org/[orgSlug]/workspace", "layout");
+  // Bust ONLY the caches that show this page's icon elsewhere — the icon
+  // otherwise reverts on navigate once the SC cache re-serves the old value.
+  // Same reasoning as updatePageTitle: a layout-wide revalidatePath would make
+  // Next refetch the whole workspace layout RSC on every icon change. The
+  // current page's header + breadcrumb icon are already optimistic
+  // (setPageIcon / pageIcon), and the sidebar updates from the tree-changed
+  // broadcast, so the targeted tag busts are enough.
+  const { updateTag } = await import("next/cache");
+  updateTag("workspace-tree");
+  updateTag("workspace-children");
+  updateTag("page-ancestors");
 
   return true;
 }

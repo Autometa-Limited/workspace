@@ -1514,7 +1514,10 @@ function DatabasePageView({
   const handleIconSelect = async (icon: string | null) => {
     setPageIcon(icon);
     await updatePageIcon(page.id, icon);
-    router.refresh();
+    // The header + breadcrumb icon are already optimistic via setPageIcon, so
+    // only the sidebar needs nudging — broadcast (one targeted tree refetch)
+    // instead of router.refresh() refetching the whole layout RSC tree.
+    broadcastWorkspaceTreeChanged();
   };
 
   const handleCoverSelect = async (cover: string) => {
@@ -2018,7 +2021,10 @@ export function WorkspacePageClient({
   const handleIconSelect = async (icon: string | null) => {
     setPageIcon(icon);
     await updatePageIcon(page.id, icon);
-    router.refresh();
+    // The header + breadcrumb icon are already optimistic via setPageIcon, so
+    // only the sidebar needs nudging — broadcast (one targeted tree refetch)
+    // instead of router.refresh() refetching the whole layout RSC tree.
+    broadcastWorkspaceTreeChanged();
   };
 
   const handleCoverSelect = async (cover: string) => {
