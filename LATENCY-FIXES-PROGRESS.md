@@ -66,6 +66,64 @@ the real new wins:
 
 ---
 
+## ✅ Done — sweep 4 (the RSC-refetch storm: rename / icon / create)
+
+The biggest real-world DB-query waste wasn't a single slow query — it was
+mutations forcing Next to **refetch whole route trees**, and each route refetch
+re-runs ~6 server queries (getWorkspaceTree + getTeamspaces + getFavoritePages
++ … for a route render). Fixed the three hottest:
+
+| Flow | What was happening | Fix | DB queries / action |
+|------|--------------------|-----|---------------------|
+| **Rename a page** | `router.refresh()` (full tree refetch ~6-12 q) + server `revalidatePath(layout)` auto-refetch (~6 q) + nav | router.replace (page only) + tree-changed broadcast (1 q); server busts only the 3 targeted tags | **~18-24 → ~7-12** |
+| **Change page icon** | same: router.refresh + revalidatePath(layout) | broadcast (icon already optimistic) + targeted tags | **~12-18 → ~1** |
+| **Create a page** | optimistic nav raced the insert → getWorkspacePage **retry loop** (up to 6 backoff queries) + createPage `revalidatePath(layout)` refetched the Home you're leaving (~6 q) | await create (row exists → first-try load, no retries) + drop the layout revalidate | **retry loop + ~6 wasted → 0** |
+
+Commits: `75f6b53` (rename), `c957d5c` (icon), `fd13753` (create).
+
+---
+
+## 📊 DB-query reduction — tally so far
+
+Two kinds of win. **(A) batching** independent/looped queries, and **(B)
+eliminating route refetches** (each avoided refetch saves ~6 server queries).
+
+**(A) per-operation hop/query batching**
+
+| Operation | Before → After |
+|-----------|----------------|
+| getCurrentUser (every request) | 2 → 1 |
+| getTeamspaces (every sidebar) | 2 → 1 |
+| getPageAncestorsForCurrentUser (breadcrumb) | 3 → 2 |
+| canEditWorkspacePage / title / icon gate | 2 → 1 |
+| archive / delete (gate) | 2 → 1 |
+| delete page (props+views) | 2 → 1 |
+| move-to-teamspace | 2 → 1 |
+| **move page (cycle guard)** | **~64 → 1** |
+| remove member | 2 → 1 |
+| new DB row | 2 → 1 |
+| row-from-template | 3 → 1 |
+| apply template → row / page | 2 → 1 / N → 1 |
+| **bulk invite** | **~50 → ~3** |
+| comment post | ~3+N → ~2 |
+| MCP create-row values | N → 1 |
+| invite dup fallback | N → 1 |
+
+**(B) per-operation route-refetch elimination (≈6 queries each)**
+
+| Operation | Refetches killed |
+|-----------|------------------|
+| Rename | full-tree refresh + layout auto-refetch (~2 route refetches ≈ 12-18 q) |
+| Icon change | same (~12-18 q) |
+| Page create | retry loop (≤6 q) + wasted Home layout refetch (~6 q) |
+
+**Net effect:** every page a user opens is ~3-4 sequential hops lighter (auth +
+sidebar + breadcrumb + edit gate), and the hot **rename / icon / create**
+actions each drop **a dozen-plus DB queries** by not refetching whole route
+trees. Heavy structural actions (move/bulk-invite) shed dozens of hops.
+
+---
+
 ## ⏹️ Evaluated and rejected
 
 - **Template default-flag writes** — `createTemplate`, `updateTemplate`,
@@ -96,6 +154,17 @@ the real new wins:
   PostgREST embed join, but that needs the FK relationship declared and these
   fire only on low-traffic MCP mutation endpoints. Not worth the embed-join risk
   right now.
+
+- **toggleFavoritePage `revalidatePath(layout)`** — high-frequency, BUT favorites
+  have no cache tag and no broadcast channel; the star button relies on
+  router.refresh to update the favorites list/sidebar. Narrowing it cleanly
+  would mean adding a favorites tag + broadcast (new infra), so deferred rather
+  than risk a stale favorites list.
+- **Remaining `revalidatePath(layout)` callers** (teamspace member CRUD, template
+  CRUD, archive/restore/delete/move/duplicate): either low-frequency admin
+  actions where the broad bust is acceptable, or structural changes whose flow
+  already depends on the refetch. Not narrowed — diminishing returns, rising
+  staleness risk.
 
 - **Region flip (`bom1`)** — real, biggest lever, but infra; deferred by Maryam.
 
