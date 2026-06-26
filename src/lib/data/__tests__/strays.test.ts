@@ -107,6 +107,66 @@ describe("listWorkspaceStrays", () => {
     expect(await listWorkspaceStrays("org-1")).toEqual([]);
   });
 
+  it("returns [] when the admin client throws (catch path)", async () => {
+    createAdminClient.mockRejectedValue(new Error("no client"));
+    expect(await listWorkspaceStrays("org-1")).toEqual([]);
+    expect(
+      await listWorkspaceStrays("org-1", { role: "member", personId: "u1" }),
+    ).toEqual([]);
+  });
+
+  it("fills in defaults for sparse rows + null page fields (owner view)", async () => {
+    createAdminClient.mockResolvedValue(
+      makeSupabase({
+        workspace_strays: [
+          // Sparse row: no page_id (→ no meta lookup), and missing
+          // entity_type / reason / source / resolved → every ?? default fires.
+          {
+            data: [
+              {
+                id: "sparse",
+                page_id: null,
+                detail: {},
+                created_at: "2026-06-24T00:00:00Z",
+              },
+              // Row whose page has NULL title + NULL created_by → the page-meta
+              // null fallbacks fire, and title resolves to null.
+              {
+                id: "nulls",
+                page_id: "nulltitle",
+                entity_type: "page",
+                reason: "orphan_no_parent",
+                detail: {},
+                source: "scan",
+                created_at: "2026-06-24T00:00:00Z",
+                resolved: false,
+              },
+            ],
+          },
+        ],
+        workspace_pages: [
+          { data: [{ id: "nulltitle", title: null, created_by: null }] },
+        ],
+      }),
+    );
+
+    const rows = await listWorkspaceStrays("org-1", {
+      role: "org_owner",
+      personId: "owner",
+    });
+    expect(rows).toHaveLength(2);
+    const sparse = rows.find((r) => r.id === "sparse")!;
+    expect(sparse).toMatchObject({
+      pageId: null,
+      entityType: "page", // ?? "page"
+      reason: "", // ?? ""
+      title: null, // detailTitle ?? meta?.title ?? null
+      source: "scan", // ?? "scan"
+      resolved: false, // !!undefined
+    });
+    expect(rows.find((r) => r.id === "nulls")!.title).toBeNull();
+  });
+
   it("a MEMBER sees only strays for pages they authored", async () => {
     createAdminClient.mockResolvedValue(
       makeSupabase({
@@ -174,5 +234,33 @@ describe("scanAndCountStrays", () => {
   it("returns 0 when the admin client throws", async () => {
     createAdminClient.mockRejectedValue(new Error("no client"));
     expect(await scanAndCountStrays("org-1")).toBe(0);
+  });
+
+  it("a MEMBER gets the count of only their own authored strays", async () => {
+    createAdminClient.mockResolvedValue(
+      makeSupabase({
+        workspace_strays: [
+          {
+            data: [
+              { id: "s-mine", page_id: "mine", entity_type: "page", reason: "orphan_no_parent", detail: {}, source: "scan", created_at: "2026-06-24T00:00:00Z", resolved: false },
+              { id: "s-theirs", page_id: "theirs", entity_type: "page", reason: "orphan_no_parent", detail: {}, source: "scan", created_at: "2026-06-24T00:00:00Z", resolved: false },
+            ],
+          },
+        ],
+        workspace_pages: [
+          {
+            data: [
+              { id: "mine", title: "Mine", created_by: "u1" },
+              { id: "theirs", title: "Theirs", created_by: "u2" },
+            ],
+          },
+        ],
+      }),
+    );
+    // Member path: count comes from fetchScopedStrays (their rows only), not
+    // the owner-only getUnresolvedStrayCount head-count.
+    expect(
+      await scanAndCountStrays("org-1", { role: "member", personId: "u1" }),
+    ).toBe(1);
   });
 });
