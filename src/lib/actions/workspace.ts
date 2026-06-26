@@ -1303,22 +1303,21 @@ export async function removeWorkspaceMember(
 
   const supabase = await createAdminClient();
 
-  // The target must belong to the caller's org.
-  const { data: target } = await supabase
-    .from("people")
-    .select("id, org_id")
-    .eq("id", personId)
-    .maybeSingle();
+  // The target lookup (by personId) and the org's teamspace list (by org_id)
+  // are independent — fetch them together (one round-trip instead of two). We
+  // still validate the target's org before issuing any write below.
+  const [targetResult, orgTeamspacesResult] = await Promise.all([
+    supabase.from("people").select("id, org_id").eq("id", personId).maybeSingle(),
+    supabase.from("workspace_teamspaces").select("id").eq("org_id", user.org_id),
+  ]);
+
+  const target = targetResult.data;
   if (!target || (target.org_id as string) !== user.org_id) {
     return { ok: false, error: "Member not found in this workspace." };
   }
 
   // Drop their teamspace memberships in this org first.
-  const { data: orgTeamspaces } = await supabase
-    .from("workspace_teamspaces")
-    .select("id")
-    .eq("org_id", user.org_id);
-  const tsIds = (orgTeamspaces ?? []).map((t) => t.id as string);
+  const tsIds = (orgTeamspacesResult.data ?? []).map((t) => t.id as string);
   if (tsIds.length > 0) {
     await supabase
       .from("workspace_teamspace_members")
@@ -3584,12 +3583,16 @@ export async function updatePageTitle(
 ): Promise<boolean> {
   const user = await getCurrentUser();
   if (!user) return false;
-  if (!(await canEditWorkspacePage(pageId, user))) return false;
 
   const supabase = await createAdminClient();
 
-  const pageOrgId = await resolvePageOrgId(supabase, pageId);
-  if (!pageOrgId) return false;
+  // Edit gate and org resolution are independent reads on the same page —
+  // run them together so the cross-region cost is one round-trip, not two.
+  const [canEdit, pageOrgId] = await Promise.all([
+    canEditWorkspacePage(pageId, user),
+    resolvePageOrgId(supabase, pageId),
+  ]);
+  if (!canEdit || !pageOrgId) return false;
 
   const { error } = await supabase
     .from("workspace_pages")
@@ -3645,20 +3648,30 @@ export async function movePageToTeamspace(
 
   const supabase = await createAdminClient();
 
-  const { data: page } = await supabase
-    .from("workspace_pages")
-    .select("id, org_id, parent_id")
-    .eq("id", pageId)
-    .single();
+  // Fetch the page and the target teamspace together — the org-match check
+  // needs page.org_id, but the reads themselves are independent, so one
+  // round-trip instead of two. (No teamspace read for a move to Private.)
+  const [pageResult, tsResult] = await Promise.all([
+    supabase
+      .from("workspace_pages")
+      .select("id, org_id, parent_id")
+      .eq("id", pageId)
+      .single(),
+    teamspaceId
+      ? supabase
+          .from("workspace_teamspaces")
+          .select("id, org_id")
+          .eq("id", teamspaceId)
+          .single()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  const page = pageResult.data;
   if (!page) return false;
   if (page.parent_id) return false;
 
   if (teamspaceId) {
-    const { data: ts } = await supabase
-      .from("workspace_teamspaces")
-      .select("id, org_id")
-      .eq("id", teamspaceId)
-      .single();
+    const ts = tsResult.data as { id: string; org_id: string } | null;
     if (!ts || ts.org_id !== page.org_id) return false;
   }
 
@@ -5508,10 +5521,12 @@ export async function archivePage(pageId: string): Promise<boolean> {
   if (!user) return false;
 
   const supabase = await createAdminClient();
-  const pageOrgId = await resolvePageOrgId(supabase, pageId);
-  if (!pageOrgId) return false;
-
-  if (!(await canMutatePageByAuthor(supabase, pageId, user))) return false;
+  // Org resolution ∥ author-mutation gate — independent reads, one round-trip.
+  const [pageOrgId, canMutate] = await Promise.all([
+    resolvePageOrgId(supabase, pageId),
+    canMutatePageByAuthor(supabase, pageId, user),
+  ]);
+  if (!pageOrgId || !canMutate) return false;
 
   const { error } = await supabase
     .from("workspace_pages")
@@ -5640,15 +5655,16 @@ export async function deletePage(
   if (!user) return false;
 
   const supabase = await createAdminClient();
-  const pageOrgId = await resolvePageOrgId(supabase, pageId);
+  // Org resolution ∥ author gate (skipped on the recursive descendant pass) —
+  // independent reads, one round-trip at the entry point.
+  const [pageOrgId, canMutate] = await Promise.all([
+    resolvePageOrgId(supabase, pageId),
+    _skipAuthCheck
+      ? Promise.resolve(true)
+      : canMutatePageByAuthor(supabase, pageId, user),
+  ]);
   if (!pageOrgId) return false;
-
-  if (
-    !_skipAuthCheck &&
-    !(await canMutatePageByAuthor(supabase, pageId, user))
-  ) {
-    return false;
-  }
+  if (!_skipAuthCheck && !canMutate) return false;
 
   // Strip this id from every relation array that references it BEFORE
   // the cascade, so rollups recompute correctly and no cell renders a
@@ -5688,9 +5704,12 @@ export async function deletePage(
 
   // Delete database properties, views if it's a database. The FK cascade
   // on database_row_values.row_id (ON DELETE CASCADE) cleans the legacy
-  // values when the page itself is deleted below.
-  await supabase.from("database_properties").delete().eq("database_id", pageId);
-  await supabase.from("database_views").delete().eq("database_id", pageId);
+  // values when the page itself is deleted below. The two deletes target
+  // unrelated tables — run them in parallel (one round-trip, not two).
+  await Promise.all([
+    supabase.from("database_properties").delete().eq("database_id", pageId),
+    supabase.from("database_views").delete().eq("database_id", pageId),
+  ]);
 
   // Delete the page itself
   const { error } = await supabase
@@ -5740,12 +5759,15 @@ export async function updatePageIcon(
 ): Promise<boolean> {
   const user = await getCurrentUser();
   if (!user) return false;
-  if (!(await canEditWorkspacePage(pageId, user))) return false;
 
   const supabase = await createAdminClient();
 
-  const pageOrgId = await resolvePageOrgId(supabase, pageId);
-  if (!pageOrgId) return false;
+  // Edit gate ∥ org resolution — independent reads, one round-trip.
+  const [canEdit, pageOrgId] = await Promise.all([
+    canEditWorkspacePage(pageId, user),
+    resolvePageOrgId(supabase, pageId),
+  ]);
+  if (!canEdit || !pageOrgId) return false;
 
   const { error } = await supabase
     .from("workspace_pages")
@@ -5807,27 +5829,22 @@ export async function movePage(
   const pageOrgId = await resolvePageOrgId(supabase, pageId);
   if (!pageOrgId) return false;
 
-  // Reject self-drop and cycle-creating drops. Walking up from
-  // newParentId, if we ever hit pageId we'd be making pageId an
-  // ancestor of itself — the sidebar and dashboard guard the
-  // self-drop case client-side, but a misbehaving caller (or an
-  // outdated client) shouldn't be able to corrupt the tree.
+  // Reject self-drop and cycle-creating drops. If pageId appears anywhere in
+  // newParentId's ancestry, making it the parent would make pageId an ancestor
+  // of itself. The old guard walked parent_id up one query per hop (up to 64
+  // sequential cross-region round-trips); get_page_ancestors resolves the whole
+  // chain root-first in a single recursive-SQL call. The chain includes
+  // newParentId itself, so this also covers the direct self-drop.
   if (newParentId === pageId) return false;
   if (newParentId) {
-    let cursor: string | null = newParentId;
-    let hops = 0;
-    while (cursor && hops < 64) {
-      if (cursor === pageId) return false;
-      const parentRow: { parent_id: string | null } | null = (
-        await supabase
-          .from("workspace_pages")
-          .select("parent_id")
-          .eq("id", cursor)
-          .maybeSingle()
-      ).data as { parent_id: string | null } | null;
-      cursor = parentRow?.parent_id ?? null;
-      hops += 1;
-    }
+    const { data: ancestors } = await supabase.rpc("get_page_ancestors", {
+      p_page_id: newParentId,
+      p_org_id: pageOrgId,
+    });
+    const ancestorIds = ((ancestors as { id: string }[]) || []).map(
+      (a) => a.id,
+    );
+    if (ancestorIds.includes(pageId)) return false;
   }
 
   // Get max position in target
