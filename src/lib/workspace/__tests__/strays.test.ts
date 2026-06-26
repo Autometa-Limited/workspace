@@ -19,9 +19,15 @@ function makeSupabase(byTable: Record<string, Resp[]>, calls: Call[]) {
 
   function builder(table: string) {
     const chain: Record<string, unknown> = {};
-    for (const m of ["select", "eq", "is", "in", "order", "limit"]) {
+    for (const m of ["select", "eq", "in", "order", "limit"]) {
       chain[m] = () => chain;
     }
+    // Record `.is(column, value)` filters so tests can assert the query shape
+    // (e.g. the orphan scan must filter created_by IS NULL).
+    chain.is = (column: unknown, value: unknown) => {
+      calls.push({ table, op: "is", values: { column, value } });
+      return chain;
+    };
     chain.upsert = (values: unknown, options: unknown) => {
       calls.push({ table, op: "upsert", values, options });
       return chain;
@@ -116,6 +122,29 @@ describe("scanWorkspaceStrays", () => {
       reason: "orphan_no_parent",
       source: "scan",
     });
+  });
+
+  it("only scans creator-LESS top-level teamspace-less pages (Private pages, which have a creator, are not strays)", async () => {
+    const calls: Call[] = [];
+    const supabase = makeSupabase(
+      {
+        workspace_pages: [{ data: [] }],
+        workspace_strays: [{ data: [] }], // auto-resolve select
+      },
+      calls,
+    );
+
+    await scanWorkspaceStrays(supabase as never, "org-1");
+
+    // The orphan query must filter parent_id, teamspace_id, AND created_by all
+    // NULL — the created_by guard is what keeps legitimate Private pages
+    // (created_by set, reachable by their creator) out of the stray surface.
+    const isFilters = calls
+      .filter((c) => c.table === "workspace_pages" && c.op === "is")
+      .map((c) => (c.values as { column: string }).column);
+    expect(isFilters).toContain("parent_id");
+    expect(isFilters).toContain("teamspace_id");
+    expect(isFilters).toContain("created_by");
   });
 
   it("auto-resolves open strays whose page is no longer an orphan", async () => {

@@ -70,13 +70,21 @@ export async function scanWorkspaceStrays(
   orgId: string,
 ): Promise<number> {
   // Orphan = real content page/database, not archived, with no parent AND no
-  // teamspace → unreachable governing teamspace.
+  // teamspace AND no creator. The created_by filter is the crux: a top-level
+  // teamspace-less page WITH a creator is a legitimate *Private* page — its
+  // creator (and org_owners) open it fine (getWorkspacePage returns
+  // `rootCreatedBy === user.id` for the null-teamspace case), so it is NOT
+  // broken and must not be flagged. Only a creator-LESS such page is truly
+  // unreachable for everyone but the org_owner — the MCP/import orphan this
+  // surface exists to catch. Without this filter every Private page got
+  // mis-flagged as a stray and surfaced to its own creator.
   const { data: orphans, error } = await supabase
     .from("workspace_pages")
     .select("id, title, page_type")
     .eq("org_id", orgId)
     .is("parent_id", null)
     .is("teamspace_id", null)
+    .is("created_by", null)
     .eq("is_archived", false)
     .in("page_type", ["page", "database"]);
 
