@@ -1086,17 +1086,6 @@ export async function inviteWorkspaceMembers(
 
   const supabase = await createAdminClient();
 
-  // Keep only teamspace ids that belong to the caller's org.
-  let validTs: string[] = [];
-  if (teamspaceIds.length > 0) {
-    const { data } = await supabase
-      .from("workspace_teamspaces")
-      .select("id")
-      .eq("org_id", user.org_id)
-      .in("id", teamspaceIds);
-    validTs = (data ?? []).map((t) => t.id as string);
-  }
-
   const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   const clean = Array.from(
     new Set(
@@ -1112,75 +1101,132 @@ export async function inviteWorkspaceMembers(
     };
   }
 
+  // Cross-region DB: latency is dominated by the number of SEQUENTIAL hops, so
+  // collapse the old per-email loop (one people lookup + one upsert/insert each)
+  // into batched round-trips. Two independent reads run in parallel:
+  //   • valid teamspace ids (scoped to the caller's org), and
+  //   • every active member of the org (id+email) so we can classify each clean
+  //     email as existing-member vs new in JS — case-insensitively, which a
+  //     batched `.in()` on a raw email column can't do.
+  const [tsResult, peopleResult] = await Promise.all([
+    teamspaceIds.length > 0
+      ? supabase
+          .from("workspace_teamspaces")
+          .select("id")
+          .eq("org_id", user.org_id)
+          .in("id", teamspaceIds)
+      : Promise.resolve({ data: [] as { id: string }[] }),
+    supabase
+      .from("people")
+      .select("id, email")
+      .eq("org_id", user.org_id)
+      .eq("is_active", true),
+  ]);
+
+  const validTs = ((tsResult.data ?? []) as { id: string }[]).map((t) => t.id);
+
+  const memberIdByEmail = new Map<string, string>();
+  for (const p of (peopleResult.data ?? []) as {
+    id: string;
+    email: string | null;
+  }[]) {
+    if (p.email) memberIdByEmail.set(p.email.toLowerCase(), p.id);
+  }
+
+  const existing = clean.filter((e) => memberIdByEmail.has(e));
+  const fresh = clean.filter((e) => !memberIdByEmail.has(e));
+
   let invited = 0;
   let added = 0;
   const errors: string[] = [];
 
-  for (const email of clean) {
-    const { data: existing } = await supabase
-      .from("people")
-      .select("id")
-      .eq("org_id", user.org_id)
-      .eq("is_active", true)
-      .ilike("email", email)
-      .maybeSingle();
-    if (existing) {
-      // Existing member → grant the selected teamspaces directly.
-      for (const tsId of validTs) {
-        await supabase
-          .from("workspace_teamspace_members")
-          .upsert(
-            { teamspace_id: tsId, person_id: existing.id as string, added_by: user.id },
-            { onConflict: "teamspace_id,person_id" },
-          );
-      }
-      if (validTs.length > 0) {
-        try {
-          await createNotification(
-            existing.id as string,
+  // --- Existing members → grant the selected teamspaces in ONE upsert. ---
+  if (existing.length > 0) {
+    if (validTs.length > 0) {
+      const memberRows = existing.flatMap((email) =>
+        validTs.map((tsId) => ({
+          teamspace_id: tsId,
+          person_id: memberIdByEmail.get(email)!,
+          added_by: user.id,
+        })),
+      );
+      await supabase
+        .from("workspace_teamspace_members")
+        .upsert(memberRows, { onConflict: "teamspace_id,person_id" });
+
+      // One "access granted" notification per member, fired concurrently
+      // (best-effort — a notify failure must not fail the invite).
+      await Promise.all(
+        existing.map((email) =>
+          createNotification(
+            memberIdByEmail.get(email)!,
             user.org_id,
             "workspace_invite",
             "Teamspace access granted",
             `${user.name} gave you access to ${validTs.length} teamspace${validTs.length > 1 ? "s" : ""} in ${user.org_name}.`,
             "/workspace",
-          );
-        } catch (err) {
-          console.error("inviteWorkspaceMembers notify failed:", err);
-        }
-      }
-      added++;
-      continue;
+          ).catch((err) =>
+            console.error("inviteWorkspaceMembers notify failed:", err),
+          ),
+        ),
+      );
     }
+    added = existing.length;
+  }
 
-    // New person → base org-level invite + one row per selected teamspace.
-    const rows: {
-      org_id: string;
-      teamspace_id: string | null;
-      email: string;
-      invited_by: string | null;
-      status: string;
-    }[] = [
-      { org_id: user.org_id, teamspace_id: null, email, invited_by: user.id, status: "pending" },
+  // --- New people → ONE batched invite insert + one email each. ---
+  if (fresh.length > 0) {
+    const inviteRows = fresh.flatMap((email) => [
+      {
+        org_id: user.org_id,
+        teamspace_id: null as string | null,
+        email,
+        invited_by: user.id,
+        status: "pending",
+      },
       ...validTs.map((tsId) => ({
         org_id: user.org_id,
-        teamspace_id: tsId,
+        teamspace_id: tsId as string | null,
         email,
         invited_by: user.id,
         status: "pending",
       })),
-    ];
-    for (const row of rows) {
-      const { error } = await supabase
-        .from("workspace_teamspace_invites")
-        .insert(row);
-      if (error && error.code !== "23505" && error.code !== "42P01") {
-        console.error("inviteWorkspaceMembers insert failed:", error);
+    ]);
+
+    // Single batch insert. A re-invite (already-pending) trips the partial-
+    // unique index (23505) and Postgres rolls back the WHOLE statement, so on
+    // that one code fall back to per-row inserts that individually swallow the
+    // duplicate — preserving the old "re-inviting is a no-op" behaviour while
+    // keeping the common (all-new) path at a single round-trip. 42P01 = invites
+    // table not provisioned yet → skip silently (emails still go out).
+    const { error } = await supabase
+      .from("workspace_teamspace_invites")
+      .insert(inviteRows);
+    if (error && error.code === "23505") {
+      for (const row of inviteRows) {
+        const { error: rowErr } = await supabase
+          .from("workspace_teamspace_invites")
+          .insert(row);
+        if (rowErr && rowErr.code !== "23505" && rowErr.code !== "42P01") {
+          console.error("inviteWorkspaceMembers insert failed:", rowErr);
+        }
       }
+    } else if (error && error.code !== "42P01") {
+      console.error("inviteWorkspaceMembers insert failed:", error);
     }
 
-    const sent = await sendWorkspaceInviteEmail(user.name, user.org_name, email);
-    if (sent) invited++;
-    else errors.push(`${email}: email not sent (email not configured)`);
+    // Invite emails hit an external provider, not our cross-region DB — the
+    // round-trip win above is the point, so send these sequentially (one per
+    // address, as before) rather than racing concurrent dynamic imports.
+    for (const email of fresh) {
+      const sent = await sendWorkspaceInviteEmail(
+        user.name,
+        user.org_name,
+        email,
+      );
+      if (sent) invited++;
+      else errors.push(`${email}: email not sent (email not configured)`);
+    }
   }
 
   return { ok: invited + added > 0, invited, added, errors };
