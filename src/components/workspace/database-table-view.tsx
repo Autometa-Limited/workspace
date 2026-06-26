@@ -44,6 +44,7 @@ import {
   updateRowValue,
   updateDatabaseView,
   getRelatedDatabaseRows,
+  getRelatedRowTitles,
   getAllWorkspacePagesFlat,
 } from "@/lib/actions/workspace";
 import type { DatabaseTemplate } from "@/lib/actions/workspace";
@@ -2401,6 +2402,59 @@ export function DatabaseTableView({
   const titleProp = properties.find((p) => p.type === "title");
   const otherProps = properties.filter((p) => p.type !== "title");
 
+  // Relation cells hold an array of related-row ids; the human titles live in
+  // another database, so they aren't in `values`. The server can pre-supply
+  // them via `relatedRowTitles`, but the paginated row loaders don't — which
+  // left read-only relation cells rendering "..." (the editable picker masked
+  // this with its own options fallback). Resolve any still-unknown ids on the
+  // client in ONE batched round-trip (getRelatedRowTitles → `.in(id)`), only
+  // when relation properties actually exist, and merge them in. Server-supplied
+  // titles win; an `attemptedRef` ensures ids that don't resolve (e.g. a
+  // deleted related row) are never refetched, so this can't loop.
+  const relationPropIds = useMemo(
+    () => properties.filter((p) => p.type === "relation").map((p) => p.id),
+    [properties],
+  );
+  const [fetchedRelatedTitles, setFetchedRelatedTitles] = useState<
+    Record<string, string>
+  >({});
+  const mergedRelatedTitles = useMemo(
+    () => ({ ...fetchedRelatedTitles, ...(relatedRowTitles ?? {}) }),
+    [fetchedRelatedTitles, relatedRowTitles],
+  );
+  const attemptedRelationIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (relationPropIds.length === 0) return;
+    const missingSet = new Set<string>();
+    for (const rowVals of Object.values(values)) {
+      for (const propId of relationPropIds) {
+        const v = rowVals?.[propId];
+        if (!Array.isArray(v)) continue;
+        for (const id of v as unknown[]) {
+          if (
+            typeof id === "string" &&
+            id &&
+            !mergedRelatedTitles[id] &&
+            !attemptedRelationIds.current.has(id)
+          ) {
+            missingSet.add(id);
+          }
+        }
+      }
+    }
+    if (missingSet.size === 0) return;
+    const missing = Array.from(missingSet);
+    missing.forEach((id) => attemptedRelationIds.current.add(id));
+    let cancelled = false;
+    void getRelatedRowTitles(missing).then((map) => {
+      if (cancelled || !map || Object.keys(map).length === 0) return;
+      setFetchedRelatedTitles((prev) => ({ ...prev, ...map }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [values, relationPropIds, mergedRelatedTitles]);
+
   // Group-by state. Notion-parity: rows can be grouped by any property
   // whose values form a clean set of buckets (select, status, person,
   // checkbox, date). Persisted on the view's config so the choice
@@ -3200,7 +3254,7 @@ export function DatabaseTableView({
                                 value={rowValues[prop.id]}
                                 rowId={row.id}
                                 people={people}
-                                relatedRowTitles={relatedRowTitles}
+                                relatedRowTitles={mergedRelatedTitles}
                                 row={row}
                                 orgId={orgId}
                                 onSaved={handleRefresh}
@@ -3275,7 +3329,7 @@ export function DatabaseTableView({
                                 value={rowValues[prop.id]}
                                 rowId={row.id}
                                 people={people}
-                                relatedRowTitles={relatedRowTitles}
+                                relatedRowTitles={mergedRelatedTitles}
                                 row={row}
                                 onSaved={handleRefresh}
                                 rowValues={rowValues}
