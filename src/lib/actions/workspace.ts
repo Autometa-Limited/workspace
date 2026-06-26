@@ -1203,10 +1203,14 @@ export async function inviteWorkspaceMembers(
       .from("workspace_teamspace_invites")
       .insert(inviteRows);
     if (error && error.code === "23505") {
-      for (const row of inviteRows) {
-        const { error: rowErr } = await supabase
-          .from("workspace_teamspace_invites")
-          .insert(row);
+      // Per-row inserts are independent (each swallows its own dup) — fire them
+      // concurrently so a re-invite of N rows is one round-trip, not N.
+      const fallback = await Promise.all(
+        inviteRows.map((row) =>
+          supabase.from("workspace_teamspace_invites").insert(row),
+        ),
+      );
+      for (const { error: rowErr } of fallback) {
         if (rowErr && rowErr.code !== "23505" && rowErr.code !== "42P01") {
           console.error("inviteWorkspaceMembers insert failed:", rowErr);
         }
@@ -2358,9 +2362,18 @@ export async function getPageAncestorsForCurrentUser(
     .maybeSingle();
   if (!pageRow) return [];
   const orgId = (pageRow as { org_id: string }).org_id;
-  const user = await getCurrentUserForOrg(orgId);
+  // The per-org access check and the ancestor chain both key off orgId but not
+  // each other — run them together so the breadcrumb (every page load) pays one
+  // round-trip here instead of two. We still gate on getCurrentUserForOrg (the
+  // per-org person lookup — NOT getCurrentUser, which would resolve a multi-org
+  // user's default org and wrongly deny breadcrumbs on other orgs they belong
+  // to); the ancestors are simply discarded when access fails.
+  const [user, ancestors] = await Promise.all([
+    getCurrentUserForOrg(orgId),
+    getPageAncestors(pageId, orgId),
+  ]);
   if (!user) return [];
-  return getPageAncestors(pageId, orgId);
+  return ancestors;
 }
 
 // ============================================================
