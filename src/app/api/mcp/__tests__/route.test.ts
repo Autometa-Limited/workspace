@@ -352,4 +352,75 @@ describe("POST /api/mcp — audit logging", () => {
       reason: "circular",
     });
   });
+
+  it("log carries org id, actor person id, and a sane duration", async () => {
+    await POST(req({ ...ORG_KEY, body: { tool: "list_pages" } }));
+    await flush();
+    expect(h.logInserts[0]).toMatchObject({ org_id: "o1", actor_person_id: "p1" });
+    const dur = h.logInserts[0].duration_ms as number;
+    expect(dur).toBeGreaterThanOrEqual(0);
+    expect(dur).toBeLessThan(60_000); // elapsed (now - startedAt), not now + startedAt
+  });
+
+  it("legacy non-Error throw logs the 'Tool execution failed' fallback", async () => {
+    h.executeTool.mockRejectedValue("string-failure"); // not an Error instance
+    const res = await POST(req({ ...ORG_KEY, body: { tool: "list_pages" } }));
+    expect(res.status).toBe(500);
+    await flush();
+    expect(h.logInserts[0]).toMatchObject({
+      http_status: 500,
+      error: "Tool execution failed",
+    });
+  });
+});
+
+// ── Extra contract assertions that kill the remaining route mutants. ─────────
+describe("POST /api/mcp — JSON-RPC contract edges", () => {
+  const rpc = (method: string, params?: unknown, id: unknown = 1) =>
+    req({ ...ORG_KEY, body: { jsonrpc: "2.0", id, method, params } });
+
+  it("tools/call defaults arguments to {} and logs status 200 + duration", async () => {
+    h.executeTool.mockResolvedValue({ data: "ok" });
+    await POST(rpc("tools/call", { name: "x" })); // no `arguments`
+    expect(h.executeTool).toHaveBeenCalledWith(
+      "x",
+      {},
+      expect.any(Object),
+      expect.any(Object),
+    );
+    await flush();
+    expect(h.logInserts[0].http_status).toBe(200);
+    expect(h.logInserts[0].duration_ms as number).toBeLessThan(60_000);
+  });
+
+  it("tools/call error result is a text block (not isError-only)", async () => {
+    h.executeTool.mockResolvedValue({ error: "nope" });
+    const r = (await (await POST(rpc("tools/call", { name: "x" }))).json()).result;
+    expect(r.isError).toBe(true);
+    expect(r.content[0].type).toBe("text");
+    expect(r.content[0].text).toBe("Error: nope");
+  });
+
+  it("tools/call without a name → exact 'Missing tool name', id preserved (incl. 0)", async () => {
+    const j = await (await POST(rpc("tools/call", {}))).json();
+    expect(j.error.code).toBe(-32600);
+    expect(j.error.message).toBe("Missing tool name");
+    // id ?? null must preserve a falsy-but-present id like 0.
+    const zero = await (await POST(rpc("tools/call", {}, 0))).json();
+    expect(zero.id).toBe(0);
+  });
+
+  it("internal error from a non-Error throw → 'Internal error'", async () => {
+    h.executeTool.mockRejectedValue("boom-string");
+    const j = await (await POST(rpc("tools/call", { name: "x" }))).json();
+    expect(j.error.code).toBe(-32603);
+    expect(j.error.message).toBe("Internal error");
+  });
+
+  it("'initialized' / 'notifications/initialized' return an empty result envelope", async () => {
+    const a = await (await POST(rpc("initialized", undefined, 1))).json();
+    expect(a).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+    const b = await (await POST(rpc("notifications/initialized", undefined, 2))).json();
+    expect(b).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+  });
 });
