@@ -4215,11 +4215,32 @@ export async function createDatabaseRowFromTemplate(
   // from the cookie instead of the database's actual org, producing
   // orphan rows whose direct URL 404s because the route loads pages
   // with the URL's org_id. Same fix createDatabaseRow already had.
-  const { data: parentDb } = await supabase
-    .from("workspace_pages")
-    .select("org_id")
-    .eq("id", databaseId)
-    .single();
+  // These three reads are independent (parent org, the template, and the
+  // current max row position) — run them in parallel so the cross-region cost
+  // is one round-trip, not three sequential hops.
+  const [parentDbResult, templateResult, lastRowResult] = await Promise.all([
+    supabase
+      .from("workspace_pages")
+      .select("org_id")
+      .eq("id", databaseId)
+      .single(),
+    supabase
+      .from("workspace_templates")
+      .select("*")
+      .eq("id", templateId)
+      .eq("database_id", databaseId)
+      .single(),
+    supabase
+      .from("workspace_pages")
+      .select("position")
+      .eq("parent_id", databaseId)
+      .eq("page_type", "database_row")
+      .order("position", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  const parentDb = parentDbResult.data;
   if (!parentDb) {
     console.error(
       "Cannot create row from template under non-existent database:",
@@ -4229,14 +4250,7 @@ export async function createDatabaseRowFromTemplate(
   }
   const targetOrgId = parentDb.org_id;
 
-  // Fetch template
-  const { data: template, error: tErr } = await supabase
-    .from("workspace_templates")
-    .select("*")
-    .eq("id", templateId)
-    .eq("database_id", databaseId)
-    .single();
-
+  const { data: template, error: tErr } = templateResult;
   if (tErr || !template) {
     console.error("Template not found:", tErr);
     return null;
@@ -4245,17 +4259,7 @@ export async function createDatabaseRowFromTemplate(
   // Default to the template's name, then "New Page" — never "Untitled".
   const rowTitle = defaultRowTitle(title, template.name || "New Page");
 
-  // Get max position
-  const { data: lastRow } = await supabase
-    .from("workspace_pages")
-    .select("position")
-    .eq("parent_id", databaseId)
-    .eq("page_type", "database_row")
-    .order("position", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const position = (lastRow?.position ?? 0) + 1;
+  const position = (lastRowResult.data?.position ?? 0) + 1;
 
   const UUID_REGEX_TPL =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -4407,27 +4411,31 @@ export async function applyTemplateToRow(
 
   const supabase = await createAdminClient();
 
-  // Fetch the row
-  const { data: row, error: rowErr } = await supabase
-    .from("workspace_pages")
-    .select("*")
-    .eq("id", rowId)
-    .eq("org_id", user.org_id)
-    .single();
+  // Row and template are independent reads — fetch in parallel (one
+  // cross-region round-trip instead of two). `row` is only needed for its
+  // current icon (fallback when the template has none), so select just that.
+  const [rowResult, templateResult] = await Promise.all([
+    supabase
+      .from("workspace_pages")
+      .select("icon")
+      .eq("id", rowId)
+      .eq("org_id", user.org_id)
+      .single(),
+    supabase
+      .from("workspace_templates")
+      .select("*")
+      .eq("id", templateId)
+      .eq("org_id", user.org_id)
+      .single(),
+  ]);
 
+  const { data: row, error: rowErr } = rowResult;
   if (rowErr || !row) {
     console.error("Row not found:", rowErr);
     return false;
   }
 
-  // Fetch the template
-  const { data: template, error: tErr } = await supabase
-    .from("workspace_templates")
-    .select("*")
-    .eq("id", templateId)
-    .eq("org_id", user.org_id)
-    .single();
-
+  const { data: template, error: tErr } = templateResult;
   if (tErr || !template) {
     console.error("Template not found:", tErr);
     return false;
@@ -4649,12 +4657,22 @@ export async function createTemplateFromRow(
 
   const supabase = await createAdminClient();
 
-  const { data: page } = await supabase
-    .from("workspace_pages")
-    .select("id, parent_id, page_type, content, icon, org_id")
-    .eq("id", rowId)
-    .single();
+  // The row page and its canonical property values both key off rowId and are
+  // independent — fetch them together (one round-trip instead of two).
+  const [pageResult, srcRowResult] = await Promise.all([
+    supabase
+      .from("workspace_pages")
+      .select("id, parent_id, page_type, content, icon, org_id")
+      .eq("id", rowId)
+      .single(),
+    supabase
+      .from("database_rows")
+      .select("properties")
+      .eq("id", rowId)
+      .maybeSingle(),
+  ]);
 
+  const page = pageResult.data;
   if (!page || page.page_type !== "database_row" || !page.parent_id) {
     return null;
   }
@@ -4663,12 +4681,8 @@ export async function createTemplateFromRow(
   // user.org_id from the cookie, which can mismatch on cross-org nav.
   const rowOrgId = page.org_id as string;
 
-  const { data: srcRow } = await supabase
-    .from("database_rows")
-    .select("properties")
-    .eq("id", rowId)
-    .maybeSingle();
-  const srcProps = (srcRow?.properties as Record<string, unknown>) ?? {};
+  const srcProps =
+    (srcRowResult.data?.properties as Record<string, unknown>) ?? {};
 
   // Strip empty values so a half-filled row doesn't force zero-value
   // defaults onto every future row — the point of a template is sane
