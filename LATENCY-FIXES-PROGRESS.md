@@ -52,6 +52,20 @@ comments+row-writes). Implemented the safe, real *sequential-hop* wins:
 
 ---
 
+## ✅ Done — sweep 3 (breadcrumb, invite fallback, MCP row create — build + suite green, 1252 tests)
+
+Audited 3 more parallel passes (DB read/rollup, backlinks/search/favorites/nav,
+shell layout/teamspace-home/MCP/notifications). Most surfaces already optimal;
+the real new wins:
+
+| Path | Change | Round-trips | Commit |
+|------|--------|-------------|--------|
+| `getPageAncestorsForCurrentUser` (breadcrumb, every page) | after the org_id read, run access check ∥ ancestor RPC | **3 → 2** | `914bae2` |
+| `inviteWorkspaceMembers` 23505 fallback | per-row re-insert loop → `Promise.all` (distinct rows, no shared-row race) | **N → 1** | `914bae2` |
+| MCP `createDatabaseRow` initial values | normalize all values in parallel (patches stay sequential — JSONB-merge race) | **N reads → 1** | `14aa95c` |
+
+---
+
 ## ⏹️ Evaluated and rejected
 
 - **Template default-flag writes** — `createTemplate`, `updateTemplate`,
@@ -71,6 +85,18 @@ comments+row-writes). Implemented the safe, real *sequential-hop* wins:
 - **`computeRollups` "switch to `database_row_values`"** — AGAINST the migration
   direction. `database_rows` is canonical post-Phase 4; `*_row_values` is legacy
   and write-frozen. Do **not** repoint reads there.
+- **`getPageAncestorsForCurrentUser` "use getCurrentUser instead of getCurrentUserForOrg"** — would let the org-resolution overlap the page read, but getCurrentUser resolves a multi-org user's *default* org, so a member viewing a page in another org they belong to would get an empty breadcrumb. Kept the per-org lookup; only overlapped it with the ancestor RPC instead.
+- **MCP createDatabaseRow "Promise.all the patches"** — the patch RPCs JSONB-merge into the SAME row; concurrent merges lost-update each other. Only the independent *normalize reads* were parallelized; patches stay sequential.
+
+## Deferred (low value, some risk — revisit if MCP write latency matters)
+
+- **MCP org-gate helpers** `isViewInOrg` / `isPropertyInOrg` / `canMutatePageByAuthor`
+  (`api/mcp/tools/workspace.ts`): each does two sequential reads (child → parent
+  org). B depends on A so not `Promise.all`-able; collapsible to one via a
+  PostgREST embed join, but that needs the FK relationship declared and these
+  fire only on low-traffic MCP mutation endpoints. Not worth the embed-join risk
+  right now.
+
 - **Region flip (`bom1`)** — real, biggest lever, but infra; deferred by Maryam.
 
 ---
