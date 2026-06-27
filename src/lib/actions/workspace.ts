@@ -51,6 +51,11 @@ export interface WorkspacePage {
   // Trailing editor content for pages that host an inline database.
   // Also optional because sidebar/tree queries skip it.
   content_after?: unknown[];
+  // Monotonic stamp bumped ONLY by external (non-editor) content writes — MCP
+  // tools writing page.content. The editor compares it against the rev it last
+  // seeded the Yjs room from and force-reseeds when the DB is newer, so an MCP
+  // edit wins over a stale/cached room. 0 = never externally written.
+  content_external_rev?: number;
   parent_id: string | null;
   teamspace_id: string | null;
   page_type: "page" | "database" | "database_row";

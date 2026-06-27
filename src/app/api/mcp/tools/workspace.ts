@@ -957,12 +957,31 @@ export async function updateWorkspacePage(
     .single();
   if (error) return { error: error.message };
 
-  // Content writes: invalidate the Liveblocks room so the editor
-  // re-seeds from page.content on next open. Safe-by-default —
-  // skipped if anyone is currently editing the page. See
-  // src/lib/workspace/liveblocks-rooms.ts.
+  // Content writes: two-pronged so the editor actually shows this write.
   let roomReset: { deleted: string[]; skipped_active: string[] } | undefined;
   if (args.content !== undefined) {
+    // (a) Bump a monotonic content revision. The editor records the rev it
+    //     last seeded its Yjs room from; on its next mount it sees the DB rev
+    //     is newer and force-reseeds from page.content — this is what makes an
+    //     MCP edit win even when the room flush below is skipped (a live
+    //     editor) OR the client's IndexedDB-cached Yjs doc resurrects on
+    //     reload (which a server-side room delete cannot evict). Isolated +
+    //     best-effort: a missing column (migration 00013 not yet applied) must
+    //     NOT fail the content write that already succeeded above.
+    const { error: revErr } = await supabase
+      .from("workspace_pages")
+      .update({ content_external_rev: Date.now() })
+      .eq("id", args.id as string)
+      .eq("org_id", ctx.orgId);
+    if (revErr) {
+      console.warn(
+        "[update_workspace_page] content_external_rev bump skipped:",
+        revErr.message,
+      );
+    }
+
+    // (b) Flush the Liveblocks room so a NON-cached next viewer cold-starts
+    //     from page.content. Safe-by-default — skipped if anyone is editing.
     roomReset = await deleteLiveblocksRoomsForPage(args.id as string);
   }
   // Realtime push so /share viewers of this page update live on MCP edits.
