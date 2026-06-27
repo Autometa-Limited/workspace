@@ -68,7 +68,22 @@ export async function deleteLiveblocksRoomsForPage(
   }
 
   const liveblocks = new Liveblocks({ secret });
-  const roomIds = [`${ROOM_PREFIX}${pageId}`, `${ROOM_PREFIX}${pageId}-after`];
+  // A page id can back FOUR distinct editor rooms depending on page_type:
+  //   - regular page / database page → `workspace-<id>` (+ `-after` trailing)
+  //   - database_row (Notion-style row body) → `workspace-row-<id>` (+ `-after`)
+  // database-row-detail.tsx mounts the row editor on the `-row-` namespace, so
+  // flushing only `workspace-<id>` left every database ROW's real room stale —
+  // MCP content writes appeared in the DB but the editor kept re-seeding the
+  // old Yjs doc on refresh (the reported "text gayeb on refresh" on daily
+  // notes). We don't know the page_type here, so flush all four; deleting a
+  // room that doesn't exist is a harmless 404 no-op (handled below), and the
+  // skip-if-active guard still protects whichever room is genuinely live.
+  const roomIds = [
+    `${ROOM_PREFIX}${pageId}`,
+    `${ROOM_PREFIX}${pageId}-after`,
+    `${ROOM_PREFIX}row-${pageId}`,
+    `${ROOM_PREFIX}row-${pageId}-after`,
+  ];
   const deleted: string[] = [];
   const skippedActive: string[] = [];
 
