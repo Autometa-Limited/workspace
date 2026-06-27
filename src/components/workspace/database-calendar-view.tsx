@@ -34,7 +34,7 @@ import { CaretRight as ChevronRight } from "@phosphor-icons/react/dist/csr/Caret
 import { ArrowSquareOut } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { Plus } from "@phosphor-icons/react/dist/csr/Plus";
 import { CircleNotch as Spinner } from "@phosphor-icons/react/dist/csr/CircleNotch";
-import { parseDateValue } from "@/lib/utils/date-property";
+import { parseDateValue, fromInputs } from "@/lib/utils/date-property";
 import {
   parsePropertyOptions,
   getStatusBadgeColor,
@@ -43,7 +43,10 @@ import {
   syncDatabaseToMyGoogleCalendar,
   getMyGoogleCalendarStatus,
 } from "@/lib/actions/google-calendar";
-import { createDatabaseProperty } from "@/lib/actions/workspace";
+import {
+  createDatabaseProperty,
+  createDatabaseRow,
+} from "@/lib/actions/workspace";
 
 interface DatabaseCalendarViewProps {
   properties: DatabaseProperty[];
@@ -109,6 +112,10 @@ export function DatabaseCalendarView({
   const [syncing, startSyncTransition] = useTransition();
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [addingDate, startAddDate] = useTransition();
+  const [addingEvent, startAddEvent] = useTransition();
+  // Date key (YYYY-MM-DD) of the cell whose "+" is mid-create, so we
+  // can show a spinner on just that day instead of the whole grid.
+  const [creatingKey, setCreatingKey] = useState<string | null>(null);
   // Whether the current user has a connected Google Calendar. null =
   // still checking on mount; false = not connected (show Connect);
   // true = connected (show Manage in Calendar).
@@ -181,6 +188,41 @@ export function DatabaseCalendarView({
     startAddDate(async () => {
       await createDatabaseProperty(databaseId, { name: "Date", type: "date" });
       router.refresh();
+    });
+  };
+
+  // Click the day-cell "+" → create a new row (event/ticket) dated to
+  // that day, then open it so the user can fill in the details. Reuses
+  // createDatabaseRow with an initial value for the date property — the
+  // same path the board view uses to create a row pre-set to a column.
+  // We await the insert (which uses the pre-allocated id) BEFORE
+  // navigating, so the row exists when the detail page loads and we
+  // avoid the getWorkspacePage retry loop that an optimistic nav hits.
+  const handleAddEventOnDay = (date: Date) => {
+    if (!databaseId || !dateProp || addingEvent) return;
+    const key = formatDateKey(date);
+    // Store the same local Y-M-D the grid keys on, as a UTC-midnight ISO
+    // string (the shape the date picker writes via fromInputs) so the new
+    // row groups back onto the day that was clicked.
+    const iso = fromInputs(key, null);
+    const newId = crypto.randomUUID();
+    setCreatingKey(key);
+    startAddEvent(async () => {
+      try {
+        const row = await createDatabaseRow(
+          databaseId,
+          "",
+          [{ propertyId: dateProp.id, value: iso }],
+          newId,
+        );
+        if (row) {
+          router.push(workspacePageHref(orgSlug, row));
+        } else {
+          setCreatingKey(null);
+        }
+      } catch {
+        setCreatingKey(null);
+      }
     });
   };
 
@@ -461,24 +503,30 @@ export function DatabaseCalendarView({
                 i % 7 === 0 && "border-l",
               )}
             >
-              {/* Hover "+" affordance — placeholder for future
-                  "create row on this date" action. Sits in the
-                  middle of the cell so it's discoverable but
-                  doesn't compete with content. */}
-              <button
-                type="button"
-                className="absolute inset-x-0 top-1/2 -translate-y-1/2 mx-auto h-6 w-6 rounded bg-muted/80 border border-border text-muted-foreground opacity-0 group-hover/cell:opacity-100 transition-opacity hidden sm:flex items-center justify-center cursor-pointer hover:text-foreground hover:bg-muted"
-                style={{ marginInline: "auto" }}
-                title="Add event on this day (coming soon)"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  // Placeholder — wires up when Phase 4 lands the
-                  // inline-create gesture. For now: no-op so the
-                  // button isn't misleading.
-                }}
-              >
-                <Plus className="h-3 w-3" />
-              </button>
+              {/* Hover "+" affordance — creates a new row (event/
+                  ticket) dated to this day and opens it. Sits in the
+                  middle of the cell so it's discoverable but doesn't
+                  compete with content. Only meaningful on a real DB
+                  (databaseId present); preview stubs leave it inert. */}
+              {databaseId && (
+                <button
+                  type="button"
+                  className="absolute inset-x-0 top-1/2 -translate-y-1/2 mx-auto h-6 w-6 rounded bg-muted/80 border border-border text-muted-foreground opacity-0 group-hover/cell:opacity-100 transition-opacity hidden sm:flex items-center justify-center cursor-pointer hover:text-foreground hover:bg-muted disabled:opacity-100 disabled:cursor-wait"
+                  style={{ marginInline: "auto" }}
+                  title="Add an event on this day"
+                  disabled={addingEvent}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleAddEventOnDay(day.date);
+                  }}
+                >
+                  {creatingKey === key && addingEvent ? (
+                    <Spinner className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Plus className="h-3 w-3" />
+                  )}
+                </button>
+              )}
 
               {/* Date number — first day of the month also shows "May 1" style */}
               <div className="flex justify-end px-1 mb-1">

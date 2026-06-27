@@ -25,10 +25,6 @@ import {
   createDatabaseProperty,
   ensureSubpageTemplatesForRow,
 } from "@/lib/actions/workspace";
-import {
-  createNotification,
-  sendWorkspaceAlert,
-} from "@/lib/workspace/notify";
 import type { SimplePerson } from "@/lib/types/people";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -1271,11 +1267,7 @@ export function DatabaseRowDetail({
 
   const displayProps = properties.filter((p) => p.type !== "title");
 
-  const handleUpdate = (
-    propertyId: string,
-    value: unknown,
-    assignedPersonIds?: string[],
-  ) => {
+  const handleUpdate = (propertyId: string, value: unknown) => {
     // Optimistic update
     setValues((prev) => ({ ...prev, [propertyId]: value }));
 
@@ -1300,46 +1292,11 @@ export function DatabaseRowDetail({
         router.refresh();
       }
 
-      // Send notifications for newly assigned people
-      if (assignedPersonIds && assignedPersonIds.length > 0 && currentUserId) {
-        const notifyIds: string[] = [];
-        const pageUrl = `https://v2okr.vercel.app/workspace/${page.id}`;
-        for (const personId of assignedPersonIds) {
-          if (personId !== currentUserId) {
-            notifyIds.push(personId);
-            await createNotification(
-              personId,
-              page.org_id,
-              "workspace_assigned",
-              `${currentUserName || "Someone"} assigned you in "${page.title}"`,
-              undefined,
-              workspacePageHref(orgSlug, page),
-              {
-                event: "assignment",
-                actorName: currentUserName || "Someone",
-                pageTitle: page.title || "a row",
-                pageUrl,
-              },
-            );
-          }
-        }
-
-        if (notifyIds.length > 0) {
-          console.log("[assignment] calling sendWorkspaceAlert", {
-            notifyIds,
-            pageId: page.id,
-            orgId: page.org_id,
-          });
-          sendWorkspaceAlert(
-            page.org_id,
-            "assignment",
-            currentUserName || "Someone",
-            notifyIds,
-            page.title || "a row",
-            pageUrl,
-          ).catch((err) => console.error("sendWorkspaceAlert failed:", err));
-        }
-      }
+      // Assignment notifications are now fired server-side inside
+      // updateRowValue (the single source for every surface — table /
+      // board / calendar / this detail page). Doing it here too would
+      // double-ping the workspace chat channel (sendWorkspaceAlert has no
+      // dedup), so the client no longer notifies.
     });
   };
 
