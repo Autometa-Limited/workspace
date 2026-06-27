@@ -13,6 +13,7 @@ import {
   getRowSubpages,
   getPageCommentCount,
   getPageBacklinks,
+  getOrgPeople,
 } from "@/lib/data/workspace";
 import {
   isPageFavorited,
@@ -140,6 +141,7 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
       commentCount,
       templates,
       backlinks,
+      people,
     ] = await Promise.all([
       getDatabaseProperties(page.parent_id),
       getRowValues(pageId),
@@ -148,6 +150,10 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
       getPageCommentCount(pageId),
       getDatabaseTemplates(page.parent_id, orgId),
       getPageBacklinks(pageId),
+      // Org members for the person-property picker (assignees). Cached
+      // (tag "people", 300s) + request-memoized, so this rides the same
+      // parallel batch with no extra cross-region latency.
+      getOrgPeople(orgId),
     ]);
 
     return (
@@ -157,7 +163,7 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
           properties={properties}
           values={rowValues}
           subpages={subpages}
-          people={[]}
+          people={people}
           orgSlug={orgSlug}
           currentUserId={currentUserId}
           currentUserName={currentUserName}
@@ -173,7 +179,7 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
   // ── Database page: the table/board/calendar needs its properties, rows and
   // views; without them the database renders empty. ───────────────────────────
   if (page.page_type === "database") {
-    const [properties, rowsData, views, allChildren, templates] =
+    const [properties, rowsData, views, allChildren, templates, people] =
       await Promise.all([
         getDatabaseProperties(pageId),
         // Fast first paint: only the first 100 rows block SSR. If the database
@@ -182,6 +188,9 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
         getDatabaseViews(pageId),
         getWorkspaceChildren(pageId),
         getDatabaseTemplates(pageId, orgId),
+        // Org members for the person-property picker (table/board/calendar
+        // assignee cells). Cached + memoized → no extra cross-region hop.
+        getOrgPeople(orgId),
       ]);
     const childPages = allChildren.filter((p) => p.page_type === "page");
 
@@ -195,6 +204,7 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
           rowsComplete={rowsData.complete}
           views={views}
           childPages={childPages}
+          people={people}
           orgSlug={orgSlug}
           breadcrumbs={breadcrumbs}
           currentUserId={currentUserId}
