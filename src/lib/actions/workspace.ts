@@ -3816,7 +3816,7 @@ export async function updateRowValue(
   const { broadcastPageUpdate } = await import("@/lib/realtime/broadcast");
   const { data: rowPage } = await supabase
     .from("workspace_pages")
-    .select("parent_id")
+    .select("parent_id, title")
     .eq("id", rowId)
     .maybeSingle();
   await Promise.all([
@@ -3825,6 +3825,72 @@ export async function updateRowValue(
       ? broadcastPageUpdate(rowPage.parent_id as string)
       : Promise.resolve(),
   ]);
+
+  // Person property → notify newly-assigned people (in-app + email + chat).
+  // This is the SINGLE source for assignment notifications, so every surface
+  // that edits a person cell inline (table / board / calendar) notifies the
+  // same way the row-detail page does — that client-side path was the only
+  // one wired before, so inline assigns silently notified nobody.
+  //
+  // The added-ids diff is computed against oldRowResult (fetched pre-patch).
+  // The whole fan-out runs in after() — POST-response — so the write returns
+  // with exactly the latency it had before; notifications never sit on the
+  // user's critical path. Recipients are notified regardless of teamspace
+  // visibility (an assignee is expected to be a workspace member already).
+  if (prop?.type === "person") {
+    const toIdArray = (raw: unknown): string[] =>
+      Array.isArray(raw)
+        ? (raw as unknown[]).map(String)
+        : raw
+          ? [String(raw)]
+          : [];
+    const oldProps =
+      (oldRowResult.data?.properties as Record<string, unknown>) ?? {};
+    const oldIds = toIdArray(oldProps[propertyId]);
+    const newIds = toIdArray(value);
+    const addedIds = newIds.filter(
+      (id) => !oldIds.includes(id) && id !== user.id,
+    );
+
+    if (addedIds.length > 0) {
+      const orgId = user.org_id;
+      const actorName = user.name || "Someone";
+      const rowTitle = (rowPage?.title as string | null) || "a row";
+      const link = `/workspace/${rowId}`;
+      const pageUrl = `https://v2okr.vercel.app${link}`;
+      const { after } = await import("next/server");
+      after(async () => {
+        try {
+          const { createNotification, sendWorkspaceAlert } = await import(
+            "@/lib/workspace/notify"
+          );
+          await Promise.allSettled([
+            ...addedIds.map((personId) =>
+              createNotification(
+                personId,
+                orgId,
+                "workspace_assigned",
+                `${actorName} assigned you in "${rowTitle}"`,
+                undefined,
+                link,
+                { event: "assignment", actorName, pageTitle: rowTitle, pageUrl },
+              ),
+            ),
+            sendWorkspaceAlert(
+              orgId,
+              "assignment",
+              actorName,
+              addedIds,
+              rowTitle,
+              pageUrl,
+            ),
+          ]);
+        } catch (err) {
+          console.error("[assignment] notify fan-out failed:", err);
+        }
+      });
+    }
+  }
 
   return true;
 }
