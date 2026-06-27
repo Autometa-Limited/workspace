@@ -135,9 +135,9 @@ describe("updateRowValue — person assignment notifications", () => {
     expect(title).toContain("Olive Owner");
     expect(title).toContain("Ticket A");
 
-    // Channel/email fan-out fires once with the same single recipient.
-    expect(h.sendWorkspaceAlert).toHaveBeenCalledTimes(1);
-    expect(h.sendWorkspaceAlert.mock.calls[0][3]).toEqual(["newbie"]);
+    // Google Chat blast is intentionally skipped for assignments — in-app +
+    // email (both inside createNotification) only.
+    expect(h.sendWorkspaceAlert).not.toHaveBeenCalled();
   });
 
   it("does not notify when nobody new was added", async () => {

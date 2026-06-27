@@ -3861,11 +3861,14 @@ export async function updateRowValue(
       const { after } = await import("next/server");
       after(async () => {
         try {
-          const { createNotification, sendWorkspaceAlert } = await import(
-            "@/lib/workspace/notify"
-          );
-          await Promise.allSettled([
-            ...addedIds.map((personId) =>
+          // In-app bell + email only. The Google Chat blast (sendWorkspaceAlert
+          // channel message + per-person DM) is intentionally NOT called for
+          // assignments — assignees get the inbox notification and an email,
+          // not a chat ping. createNotification still owns the in-app insert
+          // (preference-aware, 5-min deduped) and the email fire.
+          const { createNotification } = await import("@/lib/workspace/notify");
+          await Promise.allSettled(
+            addedIds.map((personId) =>
               createNotification(
                 personId,
                 orgId,
@@ -3876,15 +3879,7 @@ export async function updateRowValue(
                 { event: "assignment", actorName, pageTitle: rowTitle, pageUrl },
               ),
             ),
-            sendWorkspaceAlert(
-              orgId,
-              "assignment",
-              actorName,
-              addedIds,
-              rowTitle,
-              pageUrl,
-            ),
-          ]);
+          );
         } catch (err) {
           console.error("[assignment] notify fan-out failed:", err);
         }
