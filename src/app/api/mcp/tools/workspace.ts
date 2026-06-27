@@ -189,10 +189,76 @@ async function broadcastRowAndParent(
 // database_row's `content` (which is read back directly when the page-blocks
 // read flag is off), the editor can't render them and the page shows blank.
 // Normalize every block (recursively) so it's a valid BlockNote block.
+// Every block type the workspace editor's schema (mention.tsx) can render:
+// BlockNote defaults MINUS audio/file (file re-added as FileBlockEnhanced),
+// plus the custom blocks and multi-column. Any type NOT here makes BlockNote
+// throw "Error creating document from blocks" and blanks the whole page, so
+// normalizeBlock degrades an unknown type to a paragraph (keeping its text)
+// rather than letting an LLM/MCP client's invented type break the editor.
+// KEEP IN SYNC with mention.tsx baseSchema when adding a block to the schema.
+const KNOWN_BLOCK_TYPES = new Set<string>([
+  "paragraph", "heading", "quote", "bulletListItem", "numberedListItem",
+  "checkListItem", "toggleListItem", "codeBlock", "table", "image", "video",
+  "file", "divider", "column", "columnList",
+  "databaseEmbed", "callout", "pdfEmbed", "webBookmark", "numberChart",
+  "tableOfContents", "formBlock", "barChart", "lineChart", "donutChart",
+  "linkedView", "pageLink", "syncedBlock", "embed", "breadcrumb",
+  "actionButton", "equation",
+]);
+
 export function normalizeBlock(raw: unknown): Record<string, unknown> {
   const b =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const type = typeof b.type === "string" ? b.type : "paragraph";
+  let type = typeof b.type === "string" ? b.type : "paragraph";
+  // LLM/MCP clients routinely emit non-canonical heading types like
+  // "heading1" / "h2" / "header3". BlockNote's schema has a SINGLE "heading"
+  // block with a `level` prop (1-3) — an unknown type such as "heading1" makes
+  // the editor reject the block, so the page renders blank in the editor even
+  // though the content sits in the DB (the "MCP content not on the editor
+  // lines" bug). Map the common aliases to canonical { type: "heading", level }.
+  let aliasLevel: number | undefined;
+  const headingAlias = /^(?:heading|h|header)[\s_-]*([123])$/i.exec(type);
+  if (headingAlias) {
+    aliasLevel = Number(headingAlias[1]);
+    type = "heading";
+  } else {
+    // Other non-canonical block types LLM/MCP clients commonly emit. Mapping
+    // them to BlockNote's real type names stops the editor rejecting the whole
+    // document ("Error creating document from blocks") on any of them. Keyed by
+    // a case/space/underscore/dash-insensitive form; only known aliases are
+    // remapped, so canonical types and custom blocks (databaseEmbed, callout,
+    // …) pass through untouched.
+    const key = type.toLowerCase().replace(/[\s_-]+/g, "");
+    const TYPE_ALIASES: Record<string, string> = {
+      bulletlist: "bulletListItem",
+      bullet: "bulletListItem",
+      ul: "bulletListItem",
+      unorderedlist: "bulletListItem",
+      unordered: "bulletListItem",
+      listitem: "bulletListItem",
+      li: "bulletListItem",
+      numberedlist: "numberedListItem",
+      orderedlist: "numberedListItem",
+      ol: "numberedListItem",
+      numbered: "numberedListItem",
+      ordered: "numberedListItem",
+      todo: "checkListItem",
+      task: "checkListItem",
+      checkbox: "checkListItem",
+      checklist: "checkListItem",
+      code: "codeBlock",
+      codeblock: "codeBlock",
+      pre: "codeBlock",
+      blockquote: "quote",
+      img: "image",
+    };
+    if (TYPE_ALIASES[key]) type = TYPE_ALIASES[key];
+  }
+  // Final whitelist guard: after alias-mapping, ANY type the editor schema
+  // doesn't know is degraded to a paragraph (its text is preserved by the
+  // content handling below). This is the catch-all that keeps a never-seen
+  // LLM block type from blanking the page — validation for "any case".
+  if (!KNOWN_BLOCK_TYPES.has(type)) type = "paragraph";
   const existingProps =
     b.props && typeof b.props === "object"
       ? (b.props as Record<string, unknown>)
@@ -203,7 +269,10 @@ export function normalizeBlock(raw: unknown): Record<string, unknown> {
     textAlignment: "left",
     ...existingProps,
   };
-  if (type === "heading" && props.level == null) props.level = 1;
+  if (type === "heading") {
+    if (aliasLevel != null) props.level = aliasLevel;
+    else if (props.level == null) props.level = 1;
+  }
   if (type === "checkListItem" && props.checked == null) props.checked = false;
 
   // Inline content. Most blocks carry an inline array; BlockNote *table*
