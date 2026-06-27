@@ -192,7 +192,19 @@ async function broadcastRowAndParent(
 export function normalizeBlock(raw: unknown): Record<string, unknown> {
   const b =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const type = typeof b.type === "string" ? b.type : "paragraph";
+  let type = typeof b.type === "string" ? b.type : "paragraph";
+  // LLM/MCP clients routinely emit non-canonical heading types like
+  // "heading1" / "h2" / "header3". BlockNote's schema has a SINGLE "heading"
+  // block with a `level` prop (1-3) — an unknown type such as "heading1" makes
+  // the editor reject the block, so the page renders blank in the editor even
+  // though the content sits in the DB (the "MCP content not on the editor
+  // lines" bug). Map the common aliases to canonical { type: "heading", level }.
+  let aliasLevel: number | undefined;
+  const headingAlias = /^(?:heading|h|header)[\s_-]*([123])$/i.exec(type);
+  if (headingAlias) {
+    aliasLevel = Number(headingAlias[1]);
+    type = "heading";
+  }
   const existingProps =
     b.props && typeof b.props === "object"
       ? (b.props as Record<string, unknown>)
@@ -203,7 +215,10 @@ export function normalizeBlock(raw: unknown): Record<string, unknown> {
     textAlignment: "left",
     ...existingProps,
   };
-  if (type === "heading" && props.level == null) props.level = 1;
+  if (type === "heading") {
+    if (aliasLevel != null) props.level = aliasLevel;
+    else if (props.level == null) props.level = 1;
+  }
   if (type === "checkListItem" && props.checked == null) props.checked = false;
 
   // Inline content. Most blocks carry an inline array; BlockNote *table*

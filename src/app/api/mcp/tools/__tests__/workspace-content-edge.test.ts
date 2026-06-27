@@ -33,6 +33,7 @@ import {
   moveWorkspacePage,
   archiveWorkspacePage,
   deleteWorkspacePage,
+  normalizeBlockContent,
 } from "../workspace";
 import type { UserContext, ToolResult } from "../types";
 
@@ -114,6 +115,49 @@ beforeEach(() => {
 // ===========================================================================
 // update_workspace_page — content normalisation edge cases
 // ===========================================================================
+describe("normalizeBlockContent — heading alias canonicalisation", () => {
+  type Blk = { type: string; props?: Record<string, unknown> };
+  const norm = (blocks: unknown[]) => {
+    const r = normalizeBlockContent(blocks);
+    if ("error" in r) throw new Error(r.error);
+    return r.blocks as Blk[];
+  };
+
+  it("maps heading1 / heading2 / heading3 → heading with the right level", () => {
+    const out = norm([
+      { type: "heading1", content: "A" },
+      { type: "heading2", content: "B" },
+      { type: "heading3", content: "C" },
+    ]);
+    expect(out.map((b) => b.type)).toEqual(["heading", "heading", "heading"]);
+    expect(out.map((b) => b.props?.level)).toEqual([1, 2, 3]);
+  });
+
+  it("maps short/spaced aliases (h2, 'header 3', heading_1) too", () => {
+    const out = norm([
+      { type: "h2", content: "x" },
+      { type: "header 3", content: "y" },
+      { type: "heading_1", content: "z" },
+    ]);
+    expect(out.map((b) => b.type)).toEqual(["heading", "heading", "heading"]);
+    expect(out.map((b) => b.props?.level)).toEqual([2, 3, 1]);
+  });
+
+  it("preserves a canonical heading (type 'heading' + level) unchanged", () => {
+    const out = norm([{ type: "heading", props: { level: 2 }, content: "h" }]);
+    expect(out[0].type).toBe("heading");
+    expect(out[0].props?.level).toBe(2);
+  });
+
+  it("does NOT touch unrelated types (paragraph, bulletListItem)", () => {
+    const out = norm([
+      { type: "paragraph", content: "p" },
+      { type: "bulletListItem", content: "b" },
+    ]);
+    expect(out.map((b) => b.type)).toEqual(["paragraph", "bulletListItem"]);
+  });
+});
+
 describe("updateWorkspacePage — content normalisation", () => {
   it("(1) parses a JSON STRING of an array and stores it as an array", async () => {
     const captured: Captured[] = [];

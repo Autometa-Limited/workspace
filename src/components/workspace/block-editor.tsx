@@ -788,6 +788,28 @@ export function BlockEditor({
       const block = raw as Record<string, unknown>;
       if (!block || typeof block !== "object") continue;
 
+      // Non-canonical heading types ("heading1" / "h2" / "header3") — common in
+      // MCP/LLM-written content. BlockNote's schema has one "heading" block with
+      // a `level` prop; an unknown type like "heading1" throws "Error creating
+      // document from blocks" and blanks the WHOLE page (the reported "MCP
+      // content shows in SSR but not on the editor" bug). Rewrite to the
+      // canonical shape so existing content renders without a data migration.
+      const headingAlias =
+        typeof block.type === "string"
+          ? /^(?:heading|h|header)[\s_-]*([123])$/i.exec(block.type)
+          : null;
+      if (headingAlias) {
+        const bprops = (
+          block.props && typeof block.props === "object" ? block.props : {}
+        ) as Record<string, unknown>;
+        normalized.push({
+          ...(block as object),
+          type: "heading",
+          props: { ...bprops, level: Number(headingAlias[1]) },
+        } as unknown as PartialBlock);
+        continue;
+      }
+
       // Legacy `pageLink` block (68+ instances in production from earlier
       // imports). The block type was never registered with mentionSchema
       // so BlockNote rejects the whole document. Convert to a paragraph
