@@ -183,6 +183,52 @@ describe("updateWorkspacePage — content normalisation", () => {
     expect((update?.payload as Record<string, unknown>).content).toEqual([]);
   });
 
+  it("(3b) bumps content_external_rev on a content write (editor reseed stamp)", async () => {
+    const captured: Captured[] = [];
+    const supabase = makeSeqSupabase(
+      { workspace_pages: [{ data: { id: "p1", title: "X" } }] },
+      { captured },
+    );
+    const before = Date.now();
+
+    const res = await updateWorkspacePage(
+      { id: "p1", content: [{ type: "paragraph", content: "hi" }] },
+      ctx,
+      supabase as never,
+    );
+    expect(res.error).toBeUndefined();
+
+    // A second update carries the monotonic rev — this is what makes the editor
+    // reseed past a stale/cached Yjs room on the next mount.
+    const revUpdate = captured.find(
+      (c) =>
+        c.op === "update" &&
+        "content_external_rev" in (c.payload as Record<string, unknown>),
+    );
+    expect(revUpdate).toBeTruthy();
+    const rev = (revUpdate!.payload as Record<string, number>)
+      .content_external_rev;
+    expect(typeof rev).toBe("number");
+    expect(rev).toBeGreaterThanOrEqual(before);
+  });
+
+  it("(3c) does NOT bump content_external_rev for a title-only update", async () => {
+    const captured: Captured[] = [];
+    const supabase = makeSeqSupabase(
+      { workspace_pages: [{ data: { id: "p1", title: "New" } }] },
+      { captured },
+    );
+
+    await updateWorkspacePage({ id: "p1", title: "New" }, ctx, supabase as never);
+
+    const revUpdate = captured.find(
+      (c) =>
+        c.op === "update" &&
+        "content_external_rev" in (c.payload as Record<string, unknown>),
+    );
+    expect(revUpdate).toBeUndefined();
+  });
+
   it("(4) returns 'No fields to update' when only id is provided", async () => {
     const captured: Captured[] = [];
     const supabase = makeSeqSupabase({}, { captured });

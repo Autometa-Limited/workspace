@@ -118,6 +118,11 @@ const DB_DEFAULT_PROPERTIES = [
 interface BlockEditorProps {
   pageId: string;
   initialContent?: unknown[];
+  // Monotonic stamp from page.content_external_rev — bumped only by external
+  // (MCP) content writes. When it exceeds the rev this Yjs room was last seeded
+  // from, the editor force-reseeds from initialContent so an MCP edit wins over
+  // a stale/cached room. Defaults to 0 (no external write → never reseeds).
+  contentExternalRev?: number;
   initialThreadsState?: string | null;
   editable?: boolean;
   currentUserId?: string;
@@ -612,6 +617,7 @@ function ConnectionBanner({
 export function BlockEditor({
   pageId,
   initialContent,
+  contentExternalRev = 0,
   initialThreadsState,
   editable = true,
   currentUserId,
@@ -1174,6 +1180,35 @@ export function BlockEditor({
       return Array.isArray(c) && c.length > 0;
     });
 
+    // Revision this room was last seeded from (stored inside the Yjs doc so it
+    // travels with the room AND its IndexedDB cache).
+    const meta = ydoc.getMap("meta");
+    const seenRev = Number(meta.get("seen_external_rev") ?? 0);
+
+    // Case C: an external (MCP) write bumped page.content_external_rev past the
+    // rev this room was last seeded from. The room holds STALE content (Case A
+    // won't fire — fragment isn't empty; Case B won't fire if that stale doc
+    // has real text), so force-replace it with the fresh server blocks and
+    // record the rev we adopted. This is what makes an MCP edit win over a
+    // stale or IndexedDB-cached Yjs room on a warm reload — a server-side room
+    // flush alone can't evict the client cache. Acts only when the room has
+    // content AND the server is provably newer, so it never clobbers live
+    // unsynced edits on a normally-collaborated page (rev unchanged there).
+    if (fragment.length > 0 && contentExternalRev > seenRev) {
+      const t = setTimeout(() => {
+        if (contentSeededRef.current) return;
+        contentSeededRef.current = true;
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (editor as any).replaceBlocks(editor.document, blocks);
+          meta.set("seen_external_rev", contentExternalRev);
+        } catch (e) {
+          console.error("[collab] external-rev reseed failed:", e);
+        }
+      }, 150);
+      return () => clearTimeout(t);
+    }
+
     // Case A: cold-start room — seed immediately on next tick so the
     // BlockNote collaboration plugin has attached.
     if (fragment.length === 0) {
@@ -1183,6 +1218,7 @@ export function BlockEditor({
         try {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           (editor as any).replaceBlocks(editor.document, blocks);
+          meta.set("seen_external_rev", contentExternalRev);
         } catch (e) {
           console.error("[collab] cold-start seed failed:", e);
         }
@@ -1215,12 +1251,13 @@ export function BlockEditor({
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (editor as any).replaceBlocks(editor.document, blocks);
+        meta.set("seen_external_rev", contentExternalRev);
       } catch (e) {
         console.error("[collab] stuck-room recovery seed failed:", e);
       }
     }, 2000);
     return () => clearTimeout(t);
-  }, [providerSynced, blocks, editor, ydoc]);
+  }, [providerSynced, blocks, editor, ydoc, contentExternalRev]);
 
   // Keep ref in sync — the Yjs threads-save effect uses this to snapshot
   // editor.document without forcing a re-run on every editor instance change.

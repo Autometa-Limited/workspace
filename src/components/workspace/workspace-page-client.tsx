@@ -2297,6 +2297,7 @@ export function WorkspacePageClient({
                     ? (page.content as unknown[])
                     : undefined
                 }
+                contentExternalRev={page.content_external_rev}
                 initialThreadsState={initialThreadsState}
                 editable={canEdit}
                 showComments={false}
