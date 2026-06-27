@@ -190,6 +190,22 @@ describe("normalizeBlockContent — heading alias canonicalisation", () => {
       "databaseEmbed",
     ]);
   });
+
+  it("degrades any UNKNOWN type to a paragraph (whitelist guard) — text preserved", () => {
+    const out = norm([
+      { type: "section", content: "kept text" },
+      { type: "callout", content: [{ type: "text", text: "c", styles: {} }] }, // custom → stays
+      { type: "totally_made_up", content: "x" },
+    ]);
+    expect(out[0].type).toBe("paragraph");
+    // text survives the degrade (so the page never silently loses the words)
+    expect(
+      ((out[0] as Record<string, unknown>).content as { text: string }[])[0]
+        .text,
+    ).toBe("kept text");
+    expect(out[1].type).toBe("callout"); // known custom block — not degraded
+    expect(out[2].type).toBe("paragraph");
+  });
 });
 
 describe("updateWorkspacePage — content normalisation", () => {
@@ -329,7 +345,7 @@ describe("updateWorkspacePage — content normalisation", () => {
     expect(captured.length).toBe(0);
   });
 
-  it("(5) normalizes an unknown block type (preserves type, adds id/props/children)", async () => {
+  it("(5) DEGRADES an unknown block type to a paragraph (text preserved, never crashes the editor)", async () => {
     const captured: Captured[] = [];
     const garbage = [{ type: "totally-fake", content: "x" }];
     const supabase = makeSeqSupabase(
@@ -342,14 +358,15 @@ describe("updateWorkspacePage — content normalisation", () => {
       ctx,
       supabase as never,
     );
-    // normalizeBlockContent keeps an unrecognised type but gives the block a
-    // valid BlockNote shape (id + props + children + inline content) so it can't
-    // crash the editor's load the way a bare {type, content:"x"} could.
+    // An unrecognised type is no longer stored verbatim (which made BlockNote
+    // throw "Error creating document from blocks" and blank the page) — the
+    // whitelist guard degrades it to a paragraph, keeping the inline text and a
+    // valid BlockNote shape (id + props + children).
     expect(res.error).toBeUndefined();
     const update = captured.find((c) => c.op === "update");
     const stored = (update?.payload as Record<string, unknown>)
       .content as Array<Record<string, unknown>>;
-    expect(stored[0].type).toBe("totally-fake");
+    expect(stored[0].type).toBe("paragraph");
     expect(typeof stored[0].id).toBe("string");
     expect(stored[0].props).toBeDefined();
     expect(stored[0].children).toEqual([]);

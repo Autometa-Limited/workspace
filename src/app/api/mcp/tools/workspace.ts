@@ -189,6 +189,23 @@ async function broadcastRowAndParent(
 // database_row's `content` (which is read back directly when the page-blocks
 // read flag is off), the editor can't render them and the page shows blank.
 // Normalize every block (recursively) so it's a valid BlockNote block.
+// Every block type the workspace editor's schema (mention.tsx) can render:
+// BlockNote defaults MINUS audio/file (file re-added as FileBlockEnhanced),
+// plus the custom blocks and multi-column. Any type NOT here makes BlockNote
+// throw "Error creating document from blocks" and blanks the whole page, so
+// normalizeBlock degrades an unknown type to a paragraph (keeping its text)
+// rather than letting an LLM/MCP client's invented type break the editor.
+// KEEP IN SYNC with mention.tsx baseSchema when adding a block to the schema.
+const KNOWN_BLOCK_TYPES = new Set<string>([
+  "paragraph", "heading", "quote", "bulletListItem", "numberedListItem",
+  "checkListItem", "toggleListItem", "codeBlock", "table", "image", "video",
+  "file", "divider", "column", "columnList",
+  "databaseEmbed", "callout", "pdfEmbed", "webBookmark", "numberChart",
+  "tableOfContents", "formBlock", "barChart", "lineChart", "donutChart",
+  "linkedView", "pageLink", "syncedBlock", "embed", "breadcrumb",
+  "actionButton", "equation",
+]);
+
 export function normalizeBlock(raw: unknown): Record<string, unknown> {
   const b =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -237,6 +254,11 @@ export function normalizeBlock(raw: unknown): Record<string, unknown> {
     };
     if (TYPE_ALIASES[key]) type = TYPE_ALIASES[key];
   }
+  // Final whitelist guard: after alias-mapping, ANY type the editor schema
+  // doesn't know is degraded to a paragraph (its text is preserved by the
+  // content handling below). This is the catch-all that keeps a never-seen
+  // LLM block type from blanking the page — validation for "any case".
+  if (!KNOWN_BLOCK_TYPES.has(type)) type = "paragraph";
   const existingProps =
     b.props && typeof b.props === "object"
       ? (b.props as Record<string, unknown>)
