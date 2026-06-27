@@ -156,6 +156,40 @@ describe("normalizeBlockContent — heading alias canonicalisation", () => {
     ]);
     expect(out.map((b) => b.type)).toEqual(["paragraph", "bulletListItem"]);
   });
+
+  it("canonicalises common non-heading aliases (list/todo/code/quote)", () => {
+    const out = norm([
+      { type: "bulletList", content: "1" },
+      { type: "numbered_list", content: "2" },
+      { type: "todo", content: "3" },
+      { type: "checkbox", content: "4" },
+      { type: "code", content: "5" },
+      { type: "blockquote", content: "6" },
+      { type: "img", props: { url: "u" } },
+    ]);
+    expect(out.map((b) => b.type)).toEqual([
+      "bulletListItem",
+      "numberedListItem",
+      "checkListItem",
+      "checkListItem",
+      "codeBlock",
+      "quote",
+      "image",
+    ]);
+  });
+
+  it("leaves canonical + custom block types (databaseEmbed) untouched", () => {
+    const out = norm([
+      { type: "numberedListItem", content: "n" },
+      { type: "codeBlock", content: "c" },
+      { type: "databaseEmbed", props: { databaseId: "db1" } },
+    ]);
+    expect(out.map((b) => b.type)).toEqual([
+      "numberedListItem",
+      "codeBlock",
+      "databaseEmbed",
+    ]);
+  });
 });
 
 describe("updateWorkspacePage — content normalisation", () => {

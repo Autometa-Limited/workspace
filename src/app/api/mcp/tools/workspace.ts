@@ -204,6 +204,38 @@ export function normalizeBlock(raw: unknown): Record<string, unknown> {
   if (headingAlias) {
     aliasLevel = Number(headingAlias[1]);
     type = "heading";
+  } else {
+    // Other non-canonical block types LLM/MCP clients commonly emit. Mapping
+    // them to BlockNote's real type names stops the editor rejecting the whole
+    // document ("Error creating document from blocks") on any of them. Keyed by
+    // a case/space/underscore/dash-insensitive form; only known aliases are
+    // remapped, so canonical types and custom blocks (databaseEmbed, callout,
+    // …) pass through untouched.
+    const key = type.toLowerCase().replace(/[\s_-]+/g, "");
+    const TYPE_ALIASES: Record<string, string> = {
+      bulletlist: "bulletListItem",
+      bullet: "bulletListItem",
+      ul: "bulletListItem",
+      unorderedlist: "bulletListItem",
+      unordered: "bulletListItem",
+      listitem: "bulletListItem",
+      li: "bulletListItem",
+      numberedlist: "numberedListItem",
+      orderedlist: "numberedListItem",
+      ol: "numberedListItem",
+      numbered: "numberedListItem",
+      ordered: "numberedListItem",
+      todo: "checkListItem",
+      task: "checkListItem",
+      checkbox: "checkListItem",
+      checklist: "checkListItem",
+      code: "codeBlock",
+      codeblock: "codeBlock",
+      pre: "codeBlock",
+      blockquote: "quote",
+      img: "image",
+    };
+    if (TYPE_ALIASES[key]) type = TYPE_ALIASES[key];
   }
   const existingProps =
     b.props && typeof b.props === "object"
