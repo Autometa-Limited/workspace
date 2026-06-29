@@ -19,7 +19,7 @@ export function PageAccessDenied({ orphan = false }: { orphan?: boolean }) {
       <ScratchCard
         className="w-full max-w-md p-3"
         hint="Scratch to find more"
-        subHint="why this page is locked"
+        subHint="one does not simply NOT scratch this"
         revealAt={0.45}
         edge="rough"
       >
