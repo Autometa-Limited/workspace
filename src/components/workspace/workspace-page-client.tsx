@@ -2318,12 +2318,15 @@ export function WorkspacePageClient({
           </div>
         </div>
 
-        {/* Empty-state quick actions — Notion-style */}
-        {isEmptyPage && (
+        {/* Empty-state quick actions — Notion-style. Mounted for every page
+            (not just empty ones) so an open "Generate template with AI" dialog
+            survives the page turning non-empty mid-generation; the bar itself is
+            gated by `visible`. */}
+        {page.page_type === "page" && (
           <EmptyPageActions
             pageId={page.id}
             orgSlug={orgSlug}
-            pageTitle={page.title}
+            visible={isEmptyPage}
           />
         )}
         {!hideBacklinks && (
