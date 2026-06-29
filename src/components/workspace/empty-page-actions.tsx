@@ -4,7 +4,6 @@ import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { Database } from "@phosphor-icons/react/dist/csr/Database";
-import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
 import { Layout as LayoutTemplate } from "@phosphor-icons/react/dist/csr/Layout";
 import { DotsThree as MoreHorizontal } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { Table as Table2 } from "@phosphor-icons/react/dist/csr/Table";
@@ -23,12 +22,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   createDatabase,
   getAllOrgTemplates,
@@ -194,12 +188,6 @@ export function EmptyPageActions({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Form — coming soon */}
-          <ComingSoonButton
-            icon={<FileText className="h-4 w-4" />}
-            label="Form"
-          />
-
           {/* Templates — apply an org template to this page */}
           <DropdownMenu onOpenChange={(o) => o && loadTemplates()}>
             <DropdownMenuTrigger asChild>
@@ -306,29 +294,6 @@ export function EmptyPageActions({
         />
       )}
     </TooltipProvider>
-  );
-}
-
-function ComingSoonButton({
-  icon,
-  label,
-}: {
-  icon: React.ReactNode;
-  label: string;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          disabled
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-sm bg-muted/30 text-foreground/40 cursor-not-allowed"
-        >
-          {icon}
-          {label}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent>Coming soon</TooltipContent>
-    </Tooltip>
   );
 }
 
