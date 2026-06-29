@@ -57,7 +57,13 @@ interface OrgTemplate {
 interface EmptyPageActionsProps {
   pageId: string;
   orgSlug: string;
-  pageTitle?: string;
+  /**
+   * Show the "Get started with" quick-action bar. The component stays mounted
+   * regardless of this flag — so an open "Generate template with AI" dialog
+   * isn't torn down when the page stops being empty (the editor persists its
+   * first block and `isEmptyPage` flips). Only the bar itself hides.
+   */
+  visible?: boolean;
 }
 
 type ViewType = "table" | "board" | "calendar";
@@ -65,6 +71,7 @@ type ViewType = "table" | "board" | "calendar";
 export function EmptyPageActions({
   pageId,
   orgSlug,
+  visible = true,
 }: EmptyPageActionsProps) {
   const router = useRouter();
   const [isCreating, setIsCreating] = useState(false);
@@ -140,6 +147,7 @@ export function EmptyPageActions({
 
   return (
     <TooltipProvider delayDuration={200}>
+      {visible && (
       <div className="max-w-4xl mx-auto px-8 pt-2 pb-6">
         <div className="text-xs text-muted-foreground/60 mb-2">
           Get started with
@@ -284,16 +292,19 @@ export function EmptyPageActions({
           </DropdownMenu>
         </div>
       </div>
-      <CreateTemplateDialog
-        open={createTemplateOpen}
-        onOpenChange={(o) => {
-          setCreateTemplateOpen(o);
-          if (!o) setCreateTemplateInitialPrompt("");
-        }}
-        initialPrompt={createTemplateInitialPrompt}
-        orgSlug={orgSlug}
-        onCreated={reloadTemplates}
-      />
+      )}
+      {createTemplateOpen && (
+        <CreateTemplateDialog
+          open={createTemplateOpen}
+          onOpenChange={(o) => {
+            setCreateTemplateOpen(o);
+            if (!o) setCreateTemplateInitialPrompt("");
+          }}
+          initialPrompt={createTemplateInitialPrompt}
+          orgSlug={orgSlug}
+          onCreated={reloadTemplates}
+        />
+      )}
     </TooltipProvider>
   );
 }
