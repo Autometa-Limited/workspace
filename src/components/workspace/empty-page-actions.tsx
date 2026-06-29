@@ -3,7 +3,6 @@
 import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { Sparkle as Sparkles } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { Database } from "@phosphor-icons/react/dist/csr/Database";
 import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
 import { Layout as LayoutTemplate } from "@phosphor-icons/react/dist/csr/Layout";
@@ -38,7 +37,6 @@ import {
 import { workspacePageHref } from "@/lib/utils/page-slug";
 import { broadcastWorkspaceTreeChanged } from "@/lib/workspace/tree-broadcast";
 import { toast } from "sonner";
-import { AskAiDialog } from "./ask-ai-dialog";
 // CreateTemplateDialog renders a BlockNote editor preview, and BlockNote
 // touches `window` during useMemo at module init. Importing eagerly inside
 // a "use client" component still gets SSR'd by Next.js (client components
@@ -67,11 +65,9 @@ type ViewType = "table" | "board" | "calendar";
 export function EmptyPageActions({
   pageId,
   orgSlug,
-  pageTitle,
 }: EmptyPageActionsProps) {
   const router = useRouter();
   const [isCreating, setIsCreating] = useState(false);
-  const [askAiOpen, setAskAiOpen] = useState(false);
   const [createTemplateOpen, setCreateTemplateOpen] = useState(false);
   const [createTemplateInitialPrompt, setCreateTemplateInitialPrompt] =
     useState("");
@@ -149,15 +145,6 @@ export function EmptyPageActions({
           Get started with
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {/* Ask AI — workspace knowledge assistant */}
-          <button
-            onClick={() => setAskAiOpen(true)}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-sm bg-muted/40 hover:bg-muted/70 text-foreground/80 hover:text-foreground transition-colors"
-          >
-            <Sparkles className="h-4 w-4" />
-            Ask AI
-          </button>
-
           {/* Database — working dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -297,16 +284,6 @@ export function EmptyPageActions({
           </DropdownMenu>
         </div>
       </div>
-      <AskAiDialog
-        open={askAiOpen}
-        onOpenChange={setAskAiOpen}
-        pageTitle={pageTitle}
-        pageId={pageId}
-        onCreateTemplate={(desc) => {
-          setCreateTemplateInitialPrompt(desc);
-          setCreateTemplateOpen(true);
-        }}
-      />
       <CreateTemplateDialog
         open={createTemplateOpen}
         onOpenChange={(o) => {
