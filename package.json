@@ -35,7 +35,7 @@
     "mobile-check": "node scripts/mobile-overflow-check.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.80.0",
+    "@anthropic-ai/sdk": "^0.91.1",
     "@blocknote/core": "^0.47.3",
     "@blocknote/react": "^0.47.3",
     "@blocknote/shadcn": "^0.47.3",
